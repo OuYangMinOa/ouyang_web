@@ -8,6 +8,8 @@ services:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
       - --providers.docker.network=ouyang-web
+      # 主機上不在 Docker 裡的服務（例如 LINE bot），路由寫在最下面的 configs
+      - --providers.file.filename=/etc/traefik/host-services.yaml
       # 只開 :443，prod 和 staging 依網址分流（app 的 router 規則是 Host(APP_HOST)，見 ../compose.yaml）。
       # 名稱 prod 是沿用舊的，staging 也走這裡；TLS 設在 entrypoint 上，app 的 router 不用另外標 tls
       - --entrypoints.prod.address=:443
@@ -29,6 +31,11 @@ services:
       - letsencrypt:/letsencrypt
     networks:
       - ouyang-web
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    configs:
+      - source: host-services
+        target: /etc/traefik/host-services.yaml
     mem_limit: 128m
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping"]
@@ -38,6 +45,31 @@ services:
 
 volumes:
   letsencrypt:
+
+# 轉給主機上用 systemd 跑的服務：經 host.docker.internal 連過去，主機上的 port 不用對外開。
+# 寫在這裡、不另外掛檔案：兩個環境的部署資料夾不同，掛載的路徑會跟著變，每次換另一個環境部署都會重建 Traefik
+configs:
+  host-services:
+    content: |
+      http:
+        routers:
+          # LINE bot（eew_linebot，主機的 :9031）的 webhook。LINE 規定要 HTTPS，所以借用這裡的憑證；
+          # 規則比 app 的 Host(ouyang.app) 長，Traefik 會先比對這條
+          linebot:
+            entryPoints: [prod]
+            rule: Host(`ouyang.app`) && Path(`/linebot/callback`)
+            middlewares: [linebot-path]
+            service: linebot
+        middlewares:
+          # bot 收 webhook 的路徑是 /callback
+          linebot-path:
+            replacePath:
+              path: /callback
+        services:
+          linebot:
+            loadBalancer:
+              servers:
+                - url: http://host.docker.internal:9031
 
 networks:
   ouyang-web:
