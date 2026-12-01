@@ -149,7 +149,7 @@ pub struct AppState {
     pub monitor: Arc<monitor::Monitor>,
     /// Threads 影片下載的 HTTP client 和每個 IP 的查詢間隔（見 threads.rs）
     pub threads: Arc<threads::Threads>,
-    /// YouTube 影片下載：yt-dlp 下載好的暫存檔（見 youtube.rs）
+    /// YouTube 影片下載：交給 yt-relay，記著哪個代碼對到哪個工作（見 youtube.rs）
     pub youtube: Arc<youtube::YouTube>,
     /// 短網址每個 IP 最多記幾次點擊（見 short_links.rs）
     pub short_link_limiter: Arc<visits::VisitLimiter>,
