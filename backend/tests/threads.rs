@@ -169,3 +169,139 @@ async fn downloads_are_private() {
     assert_eq!(app.get("/api/threads/downloads", Some(&alice)).await.body.as_array().unwrap().len(), 1);
     assert_eq!(app.get("/api/threads/downloads", Some(&bob)).await.body.as_array().unwrap().len(), 1);
 }
+
+/// 假的 yt-relay hub：`fail` 是 None 時下載成功，否則工作以這個代碼失敗（no_worker 在建立時就失敗）
+async fn fake_relay(fail: Option<&'static str>) -> String {
+    use axum::{
+        Json, Router,
+        extract::Path,
+        http::{HeaderMap, header},
+        response::IntoResponse,
+        routing::{get, post},
+    };
+    let authorized =
+        |headers: &HeaderMap| headers.get(header::AUTHORIZATION).is_some_and(|v| v == "Bearer relay-secret");
+    let router = Router::new()
+        .route(
+            "/api/jobs",
+            post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
+                assert!(authorized(&headers));
+                assert_eq!(body["kind"], "video");
+                assert_eq!(body["url"], "https://www.youtube.com/watch?v=jNQXAC9IVRw");
+                assert_eq!(body["maxDuration"], 1200);
+                if fail == Some("no_worker") {
+                    let error = json!({ "error": { "code": "no_worker", "message": "下載用的電腦都沒開" } });
+                    return (StatusCode::SERVICE_UNAVAILABLE, Json(error)).into_response();
+                }
+                (StatusCode::ACCEPTED, Json(json!({ "id": "job1", "status": "queued", "result": null, "error": null })))
+                    .into_response()
+            }),
+        )
+        .route(
+            "/api/jobs/{id}",
+            get(move |headers: HeaderMap, Path(id): Path<String>| async move {
+                assert!(authorized(&headers));
+                Json(match fail {
+                    Some(code) => json!({ "id": id, "status": "failed", "error": { "code": code, "message": "x" } }),
+                    None => json!({ "id": id, "status": "done", "error": null, "result": {
+                        "id": "jNQXAC9IVRw", "title": "Me at the zoo", "uploader": "jawed", "duration": 19,
+                        "width": 320, "height": 240, "thumbnail": "https://i.ytimg.com/vi/x.jpg", "ext": "mp4", "size": 10
+                    } }),
+                })
+            }),
+        )
+        .route(
+            "/api/jobs/{id}/file",
+            get(move |headers: HeaderMap, Path(id): Path<String>| async move {
+                assert!(authorized(&headers));
+                assert_eq!(id, "job1");
+                if headers.get(header::RANGE).is_some_and(|v| v == "bytes=2-4") {
+                    let headers = [(header::CONTENT_TYPE, "video/mp4"), (header::CONTENT_RANGE, "bytes 2-4/10")];
+                    return (StatusCode::PARTIAL_CONTENT, headers, "234").into_response();
+                }
+                ([(header::CONTENT_TYPE, "video/mp4")], "0123456789").into_response()
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    url
+}
+
+async fn app_with_relay(relay: Option<String>) -> TestApp {
+    let mut state = app().await.state;
+    state.youtube = std::sync::Arc::new(backend::youtube::YouTube::new(relay.map(|url| (url, "relay-secret".into()))));
+    TestApp { router: backend::router(state.clone(), std::path::Path::new("does-not-exist")), state }
+}
+
+/// 網頁版的呼叫方式，Host 和 X-Forwarded-Proto 跟經過 Traefik 時一樣
+async fn send(app: &TestApp, path: &str, cookie: Option<&str>, range: Option<&str>) -> axum::response::Response {
+    let mut request = Request::get(path).header("host", "ouyang.app").header("x-forwarded-proto", "https");
+    if let Some(cookie) = cookie {
+        request = request.header("cookie", cookie);
+    }
+    if let Some(range) = range {
+        request = request.header("range", range);
+    }
+    app.router.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap()
+}
+
+async fn json_of(response: axum::response::Response) -> (StatusCode, Value) {
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+const YOUTUBE: &str = "/api/threads/video?url=https%3A%2F%2Fyoutu.be%2FjNQXAC9IVRw";
+
+#[tokio::test]
+async fn youtube_downloads_through_yt_relay() {
+    let app = app_with_relay(Some(fake_relay(None).await)).await;
+    let alice = login_user(&app, "alice").await;
+
+    let (status, post) = json_of(send(&app, YOUTUBE, Some(&alice), None).await).await;
+    assert_eq!(status, StatusCode::OK, "{post}");
+    assert_eq!(post["source"], "youtube");
+    assert_eq!(post["code"], "jNQXAC9IVRw");
+    assert_eq!(post["author"], "jawed");
+    assert_eq!(post["caption"], "Me at the zoo");
+    assert_eq!(post["videos"][0]["width"], 320);
+    let url = post["videos"][0]["url"].as_str().unwrap();
+    let path = url.strip_prefix("https://ouyang.app").expect(url);
+    assert!(path.starts_with("/api/threads/files/"), "{path}");
+
+    // 檔案從 hub 轉送，不用登入；Range 原樣帶過去
+    let response = send(&app, path, None, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "video/mp4");
+    assert_eq!(response.headers()["content-disposition"], "inline; filename=\"youtube_jNQXAC9IVRw.mp4\"");
+    assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "0123456789");
+    let response = send(&app, path, None, Some("bytes=2-4")).await;
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(response.headers()["content-range"], "bytes 2-4/10");
+    assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "234");
+
+    let downloads = app.get("/api/threads/downloads", Some(&alice)).await.body;
+    assert_eq!(downloads[0]["url"], "https://www.youtube.com/watch?v=jNQXAC9IVRw");
+}
+
+#[tokio::test]
+async fn youtube_explains_why_it_cannot_download() {
+    for (relay, status, message) in [
+        (None, StatusCode::SERVICE_UNAVAILABLE, "還沒設定"),
+        (Some("no_worker"), StatusCode::SERVICE_UNAVAILABLE, "電腦沒開"),
+        (Some("age_restricted"), StatusCode::BAD_REQUEST, "年齡限制"),
+        (Some("too_long"), StatusCode::BAD_REQUEST, "20 分鐘以內"),
+        (Some("blocked"), StatusCode::SERVICE_UNAVAILABLE, "擋下"),
+    ] {
+        let url = match relay {
+            Some(code) => Some(fake_relay(Some(code)).await),
+            None => None,
+        };
+        let app = app_with_relay(url).await;
+        let alice = login_user(&app, "alice").await;
+        let (got, body) = json_of(send(&app, YOUTUBE, Some(&alice), None).await).await;
+        assert_eq!(got, status, "{relay:?}: {body}");
+        assert!(body["error"].as_str().unwrap().contains(message), "{relay:?}: {body}");
+    }
+}

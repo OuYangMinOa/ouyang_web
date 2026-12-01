@@ -5,7 +5,7 @@ import './threads.css'
 
 // 不用捷徑、直接在網頁貼網址下載（電腦、Android 也能用）。網址可以帶 ?url= 直接查。
 // 後端是捷徑用的同一支 GET /api/threads/video，網頁沒帶金鑰，用登入的帳號，查到的一樣記在下載紀錄。
-// YouTube 的網址也吃：伺服器先下載好，影片網址指向我們自己的 /api/threads/files/…（見 youtube.rs）。
+// YouTube 的網址也吃：交給 yt-relay 下載好，影片網址指向我們自己的 /api/threads/files/…（見 youtube.rs）。
 
 type Video = { url: string; thumbnail: string; width: number; height: number }
 type Post = { source: 'threads' | 'youtube'; code: string; author: string; caption: string; videos: Video[] }

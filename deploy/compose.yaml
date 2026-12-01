@@ -23,6 +23,10 @@ services:
       # 放進假 .env 的 AWS 金鑰（canarytokens.org 產生，有人拿去用會寄信通知），也放在 secrets.env；沒設定就不放（見 honeypot.rs）
       HONEYPOT_AWS_ACCESS_KEY_ID: ${HONEYPOT_AWS_ACCESS_KEY_ID:-}
       HONEYPOT_AWS_SECRET_ACCESS_KEY: ${HONEYPOT_AWS_SECRET_ACCESS_KEY:-}
+      # YouTube 下載交給 yt-relay（另一個 repo，同一台主機、同一個 ouyang-web 網路，見 backend/src/youtube.rs）。
+      # 金鑰是 yt-relay 的 secrets.env 裡 CLIENT_TOKENS 的 web 那把，放在這邊的 secrets.env；沒設定就不能下載 YouTube
+      YT_RELAY_URL: ${YT_RELAY_URL:-http://yt-relay:8080}
+      YT_RELAY_TOKEN: ${YT_RELAY_TOKEN:-}
       # 系統管理的主機監控讀主機的 /proc（整台的 CPU、記憶體、網路，以及主機上每個服務和 bot 的行程）
       HOST_PROC: /host/proc
       # AI 助手的網路搜尋：staging 和 prod 共用的 SearXNG（deploy/searxng/，deploy.sh 啟動）；設成空的就關掉搜尋
