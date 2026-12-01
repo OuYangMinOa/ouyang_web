@@ -22,7 +22,7 @@ use backend::{
     router,
     weather::{self, Weather},
     webpush::WebPush,
-    youtube::{self, YouTube},
+    youtube::YouTube,
 };
 use sqlx::{
     SqlitePool,
@@ -76,10 +76,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(dir) = env::var("MUSIC_DIR") {
         state.music_dir = dir.into();
     }
-    if let Ok(bin) = env::var("YTDLP") {
-        state.youtube = Arc::new(YouTube::new(bin));
-    }
-    youtube::spawn_cleanup(state.youtube.clone());
+    // YouTube 下載交給 yt-relay（YT_RELAY_URL、YT_RELAY_TOKEN，見 youtube.rs）
+    state.youtube = Arc::new(YouTube::from_env());
     state.weather = Arc::new(Weather::from_env());
     // 地震速報要一直連著，不等有人來看；本機的 relay 見 weather/quake.rs
     weather::quake::spawn(state.weather.clone(), env::var("EEW_RELAY_URL").ok());

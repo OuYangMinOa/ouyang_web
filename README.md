@@ -1195,7 +1195,7 @@ GET    /api/threads/video?url=<貼文或分享連結>     標頭 X-Threads-Key: 
 → 401 {"error"}                    沒帶金鑰也沒登入，或金鑰無效（有帶金鑰就只看金鑰）
 → 400 {"error"}                    不是 Threads／YouTube 的網址、找不到貼文、沒有影片（或要登入才看得到）、YouTube 影片太長或有年齡限制
 → 429 {"error","retry_after":10}   同一個 IP 10 秒只能查一次（不管成功與否），回應帶 Retry-After
-→ 503 {"error"}                    Threads 連不上；YouTube 擋下伺服器，或正在下載別的影片
+→ 503 {"error"}                    Threads 連不上；YouTube 下載用的電腦沒開、被擋下，或太多人在等
 GET    /api/threads/files/{代碼}         YouTube 下載好的 mp4（不用登入，代碼是隨機的，1 小時後失效），支援 Range
 
 GET    /api/threads/setup               {"key","shortcut_url"}   第一次來就產生金鑰（要登入）
@@ -1212,15 +1212,18 @@ DELETE /api/threads/downloads/{id}
   非公開格式，Meta 改版時要跟著調整。沒登入看不到的內容抓不到，例如引用了限制瀏覽的貼文（`quoted_attachment_post_unavailable`）。
 - 回傳的是 Meta CDN 的網址，帶簽章、幾天後失效，不用 cookie 就能下載；影片不經過我們的伺服器。
 - **YouTube**（`backend/src/youtube.rs`）：url 裡有 YouTube 影片網址（`watch?v=`、`youtu.be/`、`shorts/`、`live/`）就改走這裡，金鑰、冷卻時間、下載紀錄都共用。
-  - YouTube 的串流網址綁下載者的 IP、影音分開，所以由伺服器用 yt-dlp 下載，ffmpeg 合併成 H.264 + AAC 的 mp4（iPhone 相簿收得下），
-    yt-dlp 還要 Deno 解 YouTube 的簽章。三個執行檔都在 Docker image 裡（distroless 沒有 Python，用 PyInstaller 版的 yt-dlp，另外補 libz）。
-    本機開發要自己裝：`pip install "yt-dlp[default]" deno`，ffmpeg 放 PATH；`YTDLP` 環境變數可以指定 yt-dlp 的路徑。
-  - 只抓公開影片，最長 20 分鐘、最高 1080p、1 GB 以下，直播不行；同時只跑一個下載，超過 5 分鐘砍掉。
-  - 下載好的檔案放在暫存資料夾（容器的 `/tmp/ouyang-youtube`），回傳 `{origin}/api/threads/files/<隨機代碼>`，捷徑和網頁都從這裡拿；
-    1 小時後刪除，重開伺服器也會清空。換版時新舊容器各有自己的檔案，剛好在換版那一刻查的影片可能拿不到，重查一次就好。
-  - **YouTube 改版時 yt-dlp 會壞掉**：到 [yt-dlp releases](https://github.com/yt-dlp/yt-dlp/releases) 看新版號，改 Dockerfile 的 `YTDLP_VERSION` 重新部署。
-  - YouTube 常擋資料中心的 IP（「Sign in to confirm you're not a bot」），擋下時回 503，只能過一陣子再試。
-  - 下載和合併時 yt-dlp、Deno、ffmpeg 加起來最多大約 200 MB 記憶體（160 MB 時會卡在解析階段），跟後端算在同一個容器的 `mem_limit` 裡，所以 prod／staging 的 `MEM_LIMIT` 各加了 192 MB。
+  - YouTube 的串流網址綁下載者的 IP、影音分開，而且常擋資料中心的 IP（「Sign in to confirm you're not a bot」），伺服器自己下載不可靠。
+    所以交給 [yt-relay](https://github.com/OuYangMinOa/yt-relay)：同一台主機上的 hub（`ouyang-web` 網路上的 `http://yt-relay:8080`）
+    把工作派給家裡電腦上的 worker，worker 用那台電腦的網路跑 yt-dlp，合併成 H.264 + AAC 的 mp4（iPhone 相簿收得下）再傳回 hub。
+    yt-dlp 的安裝和更新都在 worker 那邊，這裡的 image 不用裝任何下載工具。
+  - 設定：`YT_RELAY_URL`（compose.yaml 預設 `http://yt-relay:8080`）和 `YT_RELAY_TOKEN`（yt-relay 的 `CLIENT_TOKENS` 裡 `web` 那把，放在 `secrets.env`），
+    沒設定就回 503「伺服器還沒設定 YouTube 下載」。本機開發要的話自己跑一個 hub 和 worker（見 yt-relay 的 README）。
+  - 只抓公開影片，最長 20 分鐘、最高 1080p、1 GB 以下，直播不行。最多等 10 分鐘；同時最多 3 個請求在等，再多就回 503。
+    同一部影片 hub 會共用同一個工作，捷徑逾時後重查會接上還在跑的下載。
+  - 下載好回傳 `{origin}/api/threads/files/<隨機代碼>`，捷徑和網頁都從這裡拿，後端再從 hub 轉送（Range 原樣帶過去）。
+    代碼只記在這個容器的記憶體，1 小時後失效（hub 也只留 1 小時）；換版或重開後舊的代碼拿不到，重查一次就好。
+  - 失敗時照 yt-relay 的代碼回：下載用的電腦都沒開（`no_worker`）、YouTube 擋下那台電腦（`blocked`）、hub 連不上都是 503；
+    年齡限制、私人或已刪除、太長、直播是 400。
 
 ## 短網址
 
