@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OuInterupt Privacy Policy</title>
+<style>
+  :root { color-scheme: light dark; --bg: #ffffff; --fg: #1d232c; --muted: #5b6573; --line: #dde1e7; --accent: #e8590c; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0e1013; --fg: #dde2ea; --muted: #9aa3b2; --line: #2a303a; --accent: #ff7a1a; } }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.65 "Segoe UI", system-ui, -apple-system, "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 20px 64px; }
+  h1 { font-size: 30px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 20px; margin: 36px 0 10px; }
+  .date { color: var(--muted); margin: 0 0 28px; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 56px 0; }
+  code { font-family: Consolas, "Cascadia Mono", monospace; font-size: .92em; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 15px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  .summary { border-left: 3px solid var(--accent); padding: 4px 0 4px 16px; }
+  @media (max-width: 560px) { table, tbody, tr, td, th { display: block; } thead { display: none; } td { border: 0; padding: 2px 0; } tr { border-bottom: 1px solid var(--line); padding: 8px 0; } }
+</style>
+</head>
+<body>
+<main>
+<h1>OuInterupt Privacy Policy</h1>
+<p class="date">Effective date: December 1, 2026</p>
+
+<p>OuInterupt is a developer tool that lets you pause, inspect, edit, forward or drop the HTTP requests and responses of your own browsing. This policy explains what data it touches and what happens to it.</p>
+
+<h2>Summary</h2>
+<p class="summary">OuInterupt does <strong>not</strong> collect, transmit, sell or share any data. Everything it handles stays inside your browser on your own device. It has no servers, no analytics, no telemetry and no remote code.</p>
+
+<h2>What the extension can see</h2>
+<p>Only while you turn <strong>Capture</strong> on, and only in the tabs you choose to capture, OuInterupt reads the HTTP traffic of those tabs through Chrome's <code>debugger</code> API:</p>
+<ul>
+  <li>request and response URLs, methods, status codes and headers</li>
+  <li>cookies sent with those requests</li>
+  <li>request and response bodies</li>
+</ul>
+<p>This can include personal or authentication data that websites exchange with your browser, such as login cookies or form contents. OuInterupt reads this data only to show it to you and to apply the edits you make.</p>
+<p>In the terms of the Chrome Web Store disclosure, the extension handles <strong>website content</strong>, <strong>authentication information</strong> (cookies and authorization headers in captured traffic), <strong>web history</strong> (the URLs of captured requests) and <strong>user activity</strong> (network monitoring of the captured tabs). It handles all of them only locally, as described below.</p>
+
+<h2>Where the data is kept</h2>
+<table>
+  <thead><tr><th>Data</th><th>Where</th><th>How long</th></tr></thead>
+  <tbody>
+    <tr><td>HTTP history and the intercept queue</td><td>In the extension's memory</td><td>Until you clear it, turn Capture off, or the browser or extension restarts. It is never written to disk.</td></tr>
+    <tr><td>Your settings (scope rules, skipped resource types, history limit, language and so on)</td><td><code>chrome.storage.local</code> on your device</td><td>Until you change them or uninstall the extension</td></tr>
+    <tr><td>IDs of the tabs you selected for capture</td><td><code>chrome.storage.session</code></td><td>Until the browser closes</td></tr>
+  </tbody>
+</table>
+<p>Nothing is sent over the network by the extension itself. When you press <strong>Forward</strong>, the request or response goes where it was already going (to the website or back to the page), with your edits applied. Copy URL and Copy as cURL put text on your clipboard only when you click them.</p>
+
+<h2>Permissions</h2>
+<ul>
+  <li><strong>debugger</strong>: to pause, read and modify the HTTP traffic of the tabs you capture. It is attached only while Capture is on.</li>
+  <li><strong>tabs</strong>: to list your tabs so you can choose which ones to capture, and to attach to tabs you open or navigate while Capture is on.</li>
+  <li><strong>storage</strong>: to save your settings on your device.</li>
+</ul>
+
+<h2>Sharing</h2>
+<p>OuInterupt does not share data with anyone, and it does not use or transfer data for advertising, creditworthiness or any purpose other than the tool's single purpose described above.</p>
+
+<h2>Changes</h2>
+<p>If this policy changes, the new version will be published at the same address with a new effective date.</p>
+
+<h2>Contact</h2>
+<p>Use the contact or support link on the extension's Chrome Web Store page.</p>
+
+<hr>
+
+<section lang="zh-Hant">
+<h1>OuInterupt 隱私權政策</h1>
+<p class="date">生效日期：2026 年 12 月 1 日</p>
+<p>OuInterupt 是一個開發者工具，讓你在瀏覽網站時把自己的 HTTP 請求與回應暫停下來，檢查、修改後再放行或丟棄。</p>
+<ul>
+  <li><strong>不蒐集、不傳送、不販售、不分享任何資料。</strong>所有資料都只留在你自己電腦上的瀏覽器裡。這個擴充功能沒有伺服器，沒有分析或遙測，也不載入遠端程式碼。</li>
+  <li><strong>只有在你開啟 Capture 時，而且只在你選擇的分頁裡</strong>，它才會透過 Chrome 的 <code>debugger</code> API 讀取 HTTP 流量。讀取的內容包括網址、標頭、cookie、請求與回應的內容，用途只有兩個：顯示給你看，以及套用你做的修改。</li>
+  <li>依照 Chrome 線上應用程式商店的分類，它處理的資料包括：網站內容、驗證資訊（流量中的 cookie 與授權標頭）、網路瀏覽記錄（被擷取請求的網址），以及使用者活動（監控被擷取分頁的網路流量）。這些資料全部都只在你的裝置上處理。</li>
+  <li><strong>HTTP history 和攔截佇列只存在記憶體裡</strong>，不會寫進硬碟。清除紀錄、關掉 Capture，或重新啟動瀏覽器或擴充功能時就會消失。</li>
+  <li><strong>設定</strong>存在你裝置上的 <code>chrome.storage.local</code>；<strong>你選擇要擷取的分頁編號</strong>存在 <code>chrome.storage.session</code>，關閉瀏覽器就會清掉。</li>
+  <li>按下 Forward 時，請求或回應會照原本的去向送出（送到網站，或回到網頁），只是套用了你的修改。擴充功能本身不會另外把資料傳到任何地方。</li>
+  <li>有問題請透過 Chrome 線上應用程式商店頁面上的聯絡或支援連結聯繫。</li>
+</ul>
+</section>
+</main>
+</body>
+</html>
