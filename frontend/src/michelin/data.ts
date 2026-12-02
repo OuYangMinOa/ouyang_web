@@ -1,12 +1,25 @@
 // 米其林指南台灣（2026 年版）的星級與必比登餐廳。
 // restaurants.json 是從米其林官網各餐廳頁面整理的靜態資料（名稱、地址、電話、座標、料理類型、價位），
 // 每年 7～8 月新版公布後要重新整理一次；官網沒有公開 API，所以不在執行時去抓。
+// 星級餐廳的 cost（每人大約多少錢）不是官網的，是從店家的菜單、官網或報導整理的，見 budget.ts。
 
 import RESTAURANTS_JSON from './restaurants.json'
 import { GUIDE_EDITION, REGIONS } from './regions'
 
 /** 1～3 是星等，bib 是必比登推薦 */
 export type Award = 1 | 2 | 3 | 'bib'
+
+/** 每人大約多少錢：新台幣，套餐的起價，不含一成服務費和酒水 */
+export type Cost = {
+  lunch?: number
+  dinner?: number
+  /** 補充，例如「單點為主，每人約 2,000～4,000」 */
+  note?: string
+  /** 整理的年月 YYYY-MM */
+  as_of: string
+  /** 出處 */
+  src: string
+}
 
 export type Restaurant = {
   /** 米其林網址最後一段 */
@@ -27,6 +40,8 @@ export type Restaurant = {
   cuisine: string
   /** 1～4，對應官網的 $～$$$$ */
   price: number
+  /** 每人大約多少錢（只有星級餐廳，查不到的沒有） */
+  cost?: Cost
   /** guide.michelin.com/tw/zh_TW/ 後面的路徑 */
   path: string
   /** 上一版的獎項，跟今年一樣就不寫：none 是上一版不在指南裡，selected 是上一版只是「入選」 */

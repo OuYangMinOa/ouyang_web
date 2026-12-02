@@ -49,7 +49,8 @@ const TOOLS: &[Builtin] = &[Builtin::MichelinAvailability];
 
 /// 給 AI 的使用說明：舊版在 initialize、新版在 server/discover 的結果裡
 const INSTRUCTIONS: &str = "ouyang.app 的米其林空位：使用者問台灣米其林星級餐廳哪天、幾點還能訂位時，用 michelin_availability 查\
-                            （只有星級餐廳；人數查了 2、4、6 位；時間都是台灣時間）。回答時說資料是幾點查的（checked_at）、\
+                            （只有星級餐廳；人數查了 2、4、6 位；時間都是台灣時間）。每家附上每人大約多少錢（price），\
+                            使用者講預算時給 max_budget、min_budget。回答時說資料是幾點查的（checked_at）、\
                             附上訂位連結（booking），提醒以訂位頁為準；這裡只能查，不能幫忙訂位。";
 
 /// tools/list、server/discover 的結果可以快取多久：工具只會隨著換版改變
