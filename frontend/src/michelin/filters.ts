@@ -1,5 +1,6 @@
 // 「篩選」裡的條件：料理分類、價位、想吃／吃過（獎項和搜尋在工具列上，不在這裡）
 
+import { bandsOf, type BudgetBand } from './budget'
 import { changeOf, cuisineGroupsOf, type Restaurant } from './data'
 import type { Mark } from './mine'
 
@@ -10,22 +11,22 @@ export type Tag = 'green' | 'new' | 'up'
 export type Filters = {
   /** CUISINE_GROUPS 的 key；空的是不限 */
   cuisines: ReadonlySet<string>
-  /** 1～4；空的是不限 */
-  prices: ReadonlySet<number>
+  /** 每人價位的區間（budget.ts 的 BUDGET_BANDS）；空的是不限 */
+  budgets: ReadonlySet<BudgetBand>
   tags: ReadonlySet<Tag>
   mine: MineFilter
 }
 
-export const NO_FILTERS: Filters = { cuisines: new Set(), prices: new Set(), tags: new Set(), mine: 'all' }
+export const NO_FILTERS: Filters = { cuisines: new Set(), budgets: new Set(), tags: new Set(), mine: 'all' }
 
 /** 按鈕上的數字：開了幾個條件 */
 export function filterCount(f: Filters) {
-  return f.cuisines.size + f.prices.size + f.tags.size + (f.mine === 'all' ? 0 : 1)
+  return f.cuisines.size + f.budgets.size + f.tags.size + (f.mine === 'all' ? 0 : 1)
 }
 
 /** 換條件時才重新框地圖；比對用的字串 */
 export function filterKey(f: Filters) {
-  return [[...f.cuisines].sort().join(','), [...f.prices].sort().join(','), [...f.tags].sort().join(','), f.mine].join('|')
+  return [[...f.cuisines].sort().join(','), [...f.budgets].sort().join(','), [...f.tags].sort().join(','), f.mine].join('|')
 }
 
 export function hasTag(r: Restaurant, tag: Tag) {
@@ -34,7 +35,7 @@ export function hasTag(r: Restaurant, tag: Tag) {
 
 export function passes(r: Restaurant, f: Filters, marks: ReadonlyMap<string, Mark>) {
   if (f.cuisines.size > 0 && !cuisineGroupsOf(r).some((g) => f.cuisines.has(g))) return false
-  if (f.prices.size > 0 && !f.prices.has(r.price)) return false
+  if (f.budgets.size > 0 && !bandsOf(r).some((band) => f.budgets.has(band))) return false
   if (f.tags.size > 0 && ![...f.tags].some((tag) => hasTag(r, tag))) return false
   const status = marks.get(r.id)?.status
   switch (f.mine) {

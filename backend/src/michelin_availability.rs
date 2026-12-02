@@ -335,13 +335,16 @@ fn times_text(times: &[&String]) -> String {
     if times.len() > LISTED_TIMES { format!("{}…共 {} 個", shown.join(" "), times.len()) } else { shown.join(" ") }
 }
 
-/// 一家店的基本資料：獎項、地區、訂位頁（要問店家的是官網）
+/// 一家店的基本資料：獎項、地區、價位、訂位頁（要問店家的是官網）
 fn place_view(place: &Place, map: Option<&michelin::Restaurant>, result: Option<&PartyResult>) -> Value {
     let mut view = json!({ "name": place.name });
     if let Some(r) = map {
         view["award"] = json!(r.award.label());
         view["area"] = json!(format!("{}{}", r.city, r.district));
         view["cuisine"] = json!(r.cuisine);
+        if let Some(price) = r.cost_json() {
+            view["price"] = price;
+        }
         view["map_link"] = json!(r.link());
     }
     if !place.url.is_empty() {
@@ -374,6 +377,8 @@ pub struct Query {
     pub area: String,
     /// 只要這些星等，空的是不限
     pub awards: Vec<michelin::Award>,
+    /// 每人預算：只留那一餐（16:00 前算午餐）價位在範圍裡的時段；沒有價位資料的店不列
+    pub budget: michelin::Budget,
     /// 有位子的最多列幾家
     pub limit: usize,
 }
@@ -418,6 +423,9 @@ impl Query {
         // 選的時段沒有、同樣幾天其他時段有的
         let mut elsewhere = Vec::new();
         let (mut matched, mut total, mut without, mut no_data) = (0, 0, 0, 0);
+        // 有預算時被篩掉的店：價位不在範圍裡的、沒有價位資料的
+        let (mut over_budget, mut no_price) = (0, 0);
+        let budget = self.budget;
         for place in &snapshot.restaurants {
             let map = place.id.as_deref().and_then(michelin::find);
             let name_ok = named.is_empty()
@@ -428,7 +436,25 @@ impl Query {
             if !(name_ok && area_ok && award_ok) {
                 continue;
             }
+            if !budget.is_open() {
+                match map {
+                    Some(r) if budget.fits(r) => {}
+                    Some(r) if r.cost.is_some() => {
+                        over_budget += 1;
+                        continue;
+                    }
+                    _ => {
+                        no_price += 1;
+                        continue;
+                    }
+                }
+            }
             matched += 1;
+            // 午餐、晚餐價位不一樣的店（態芮午餐 5,880、晚餐 8,880），只留價位在預算裡那一餐的時段
+            let affordable = |t: &str| {
+                budget.is_open()
+                    || map.and_then(|r| r.meal_cost(michelin::Meal::of(t))).is_some_and(|c| budget.contains(c))
+            };
             let result = place.parties.get(&self.party);
             let (mut slots, mut other, mut has_data) = (0, 0, false);
             let mut first = None;
@@ -439,16 +465,19 @@ impl Query {
             for &date in &days {
                 let day = result.and_then(|r| r.days.get(date));
                 has_data |= day.is_some();
-                let later: Vec<&String> = day
+                let upcoming: Vec<&String> = day
                     .map(|d| d.times.iter().filter(|t| format!("{date} {t}") > now_key).collect())
                     .unwrap_or_default();
+                let later: Vec<&String> = upcoming.iter().copied().filter(|t| affordable(t)).collect();
                 let chosen: Vec<&String> = later.iter().copied().filter(|t| in_time(t)).collect();
                 other += later.len() - chosen.len();
                 let Some(&earliest) = chosen.first() else {
-                    let reason = if later.is_empty() {
-                        status_label(day).to_owned()
-                    } else {
+                    let reason = if !later.is_empty() {
                         format!("選的時段沒有，其他時段有 {} 個", later.len())
+                    } else if !upcoming.is_empty() {
+                        format!("有 {} 個時段，但那一餐的價位不在預算裡", upcoming.len())
+                    } else {
+                        status_label(day).to_owned()
                     };
                     reasons.insert(date, reason);
                     continue;
@@ -493,6 +522,12 @@ impl Query {
             }
         }
         if matched == 0 {
+            if over_budget + no_price > 0 {
+                return Ok(format!(
+                    "符合的店價位都不在{}裡（{over_budget} 家超出預算、{no_price} 家沒有價位資料），可以放寬預算再查",
+                    budget.label().unwrap_or_default()
+                ));
+            }
             return Ok(if named.is_empty() {
                 "空位資料裡沒有符合的店（只有星級餐廳有查空位），可以放寬地區或星等再查".into()
             } else {
@@ -518,10 +553,19 @@ impl Query {
             "total_slots": total,
             "restaurants": restaurants,
             "page": "/michelin/availability",
-            "note": "時間都是台灣時間；new 是跟前一次查詢比新出現的時段（多半是有人取消）；空位每 3 小時查一次，能不能訂以 booking 的訂位頁為準",
+            "note": "時間都是台灣時間；new 是跟前一次查詢比新出現的時段（多半是有人取消）；空位每 3 小時查一次，能不能訂以 booking 的訂位頁為準；\
+                     price 是每人大約多少錢（新台幣，套餐的起價，不含一成服務費和酒水；as_of 是整理的年月），實際以店家公告為準",
         });
         if with_slots > self.limit {
             out["shown"] = json!(self.limit);
+        }
+        if let Some(label) = budget.label() {
+            out["budget"] = json!(label);
+            out["over_budget"] = json!(over_budget);
+            // 沒有價位資料的店不知道合不合預算，沒有列進來；告訴模型，使用者可能想知道
+            if no_price > 0 {
+                out["no_price"] = json!(no_price);
+            }
         }
         if !elsewhere.is_empty() {
             elsewhere.truncate(LISTED_ELSEWHERE);
@@ -611,8 +655,13 @@ mod tests {
             restaurant: String::new(),
             area: String::new(),
             awards: Vec::new(),
+            budget: michelin::Budget::default(),
             limit: 10,
         }
+    }
+
+    fn under(max: u32) -> michelin::Budget {
+        michelin::Budget { min: None, max: Some(max) }
     }
 
     fn date(text: &str) -> Option<NaiveDate> {
@@ -708,6 +757,57 @@ mod tests {
         assert_eq!((out["restaurants_with_slots"].clone(), out["shown"].clone()), (json!(2), json!(1)));
         assert_eq!(out["restaurants"].as_array().unwrap().len(), 1);
         assert_eq!(out["restaurants"][0]["name"], "頤宮");
+    }
+
+    #[test]
+    fn budget_keeps_the_meals_that_fit() {
+        // 頤宮午晚都是 5,380 起、JL Studio 6,880；米香 3,000 但沒讀到；最後一家地圖上沒有，沒有價位
+        let out = ask(&Query { budget: under(6000), ..base() }, "2026-12-04 12:30");
+        assert_eq!(out["restaurants_with_slots"], 1);
+        assert_eq!(out["restaurants"][0]["name"], "頤宮");
+        assert_eq!(out["restaurants"][0]["price"]["dinner"], 5380);
+        assert_eq!(out["restaurants"][0]["price"]["as_of"].as_str().map(str::len), Some(7));
+        assert_eq!((out["budget"].clone(), out["over_budget"].clone()), (json!("每人 6,000 以下"), json!(1)));
+        assert_eq!((out["no_data"].clone(), out["no_price"].clone()), (json!(1), json!(1)));
+        let out = ask(&Query { budget: michelin::Budget { min: Some(6000), max: None }, ..base() }, "2026-12-04 12:30");
+        assert_eq!(out["restaurants"][0]["name"], "JL Studio");
+        assert_eq!(out["restaurants_with_slots"], 1);
+        // 不限預算時不寫預算的欄位，價位照樣附上
+        let out = ask(&base(), "2026-12-04 12:30");
+        assert!(out.get("budget").is_none() && out.get("no_price").is_none());
+        assert_eq!(out["restaurants"][1]["price"]["lunch"], 6880);
+        let out = ask(&Query { budget: under(1000), ..base() }, "2026-12-04 12:30");
+        assert!(out.as_str().unwrap().contains("放寬預算"), "{out}");
+    }
+
+    #[test]
+    fn budget_splits_lunch_and_dinner() {
+        // 態芮午餐 5,880、晚餐 8,880：每人 6,000 以下只剩中午的時段
+        let data = json!({
+            "checked_at": "2026-12-04T11:00:00+08:00",
+            "days": ["2026-12-05"],
+            "restaurants": [{ "name": "態芮", "parties": { "2": { "source": "inline", "days": {
+                "2026-12-05": { "status": "open", "times": ["12:00", "18:00", "18:30"] } } } } }]
+        });
+        let snapshot = serde_json::from_value::<Snapshot>(data).unwrap().normalize().unwrap();
+        let now = NaiveDateTime::parse_from_str("2026-12-04 12:30", "%Y-%m-%d %H:%M").unwrap();
+        let run = |query: Query| {
+            let text = query.run(&snapshot, now).unwrap();
+            serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text))
+        };
+        let out = run(Query { budget: under(6000), ..base() });
+        assert_eq!(out["restaurants"][0]["times"], json!({ "2026-12-05": "12:00" }));
+        assert_eq!(out["total_slots"], 1);
+        // 只看晚餐：晚餐超出預算，中午的算「其他時段」
+        let out = run(Query { budget: under(6000), time: meal(DINNER), ..base() });
+        assert_eq!(out["only_other_times"], json!([{ "name": "態芮", "other_slots": 1 }]));
+        // 指定店名時寫出為什麼沒有
+        let named = Query { restaurant: "態芮".into(), budget: under(6000), time: meal(DINNER), ..base() };
+        assert_eq!(run(named)["restaurants"][0]["unavailable"]["2026-12-05"], "選的時段沒有，其他時段有 1 個");
+        let named = Query { restaurant: "態芮".into(), budget: under(6000), time: meal(DINNER), ..base() };
+        let lunch_gone = NaiveDateTime::parse_from_str("2026-12-05 13:00", "%Y-%m-%d %H:%M").unwrap();
+        let out: Value = serde_json::from_str(&named.run(&snapshot, lunch_gone).unwrap()).unwrap();
+        assert_eq!(out["restaurants"][0]["unavailable"]["2026-12-05"], "有 2 個時段，但那一餐的價位不在預算裡");
     }
 
     #[test]

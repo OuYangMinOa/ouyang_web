@@ -6,6 +6,7 @@ import { Link, useLocation } from 'react-router'
 import { errorMessage } from '../api'
 import { enablePush, permissionState, restorePush, type PushState } from '../chat/push'
 import { createThread } from '../feedback/api'
+import { asOfLabel, costSentence } from './budget'
 import {
   awardClass,
   awardLabel,
@@ -88,7 +89,7 @@ export function RestaurantCard({ r, distance, mine, onClose, ref }: Props) {
         {r.green && <span className="mich-green">綠星</span>}
         {change && <span className={`mich-change is-${change.kind}`}>{change.label}</span>}
         <span>{r.cuisine}</span>
-        <span title="價位">{'$'.repeat(r.price)}</span>
+        <span title="米其林的價位">{'$'.repeat(r.price)}</span>
         {distance !== null && <span title="直線距離">距離 {formatDistance(distance)}</span>}
         <a className="mich-guide-link" href={guideUrl(r)} target="_blank" rel="noreferrer">
           米其林介紹 ↗
@@ -98,6 +99,18 @@ export function RestaurantCard({ r, distance, mine, onClose, ref }: Props) {
         {r.address}
         {r.approx && <span className="muted">（地圖上是約略位置）</span>}
       </p>
+      {r.cost && (
+        <p className="michelin-card-cost">
+          {costSentence(r)}
+          <span className="muted">（每人，不含服務費{r.cost.note && `；${r.cost.note}`}）</span>
+          <span className="muted michelin-card-cost-src">
+            {asOfLabel(r.cost.as_of)} 整理・
+            <a href={r.cost.src} target="_blank" rel="noreferrer">
+              出處 ↗
+            </a>
+          </span>
+        </p>
+      )}
       {/* 兩顆按鈕，手機上也排得下一列 */}
       <div className="michelin-actions">
         {r.phone ? (

@@ -1,6 +1,7 @@
 // 工具列「篩選」按鈕打開的面板：浮在地圖上面，點外面或按 Esc 收起來，改了馬上套用。
 
 import { useEffect, useRef, type RefObject } from 'react'
+import { BUDGET_BANDS, bandsOf } from './budget'
 import { CUISINE_GROUPS, DROPPED, GUIDE_EDITION, cuisineGroupsOf, type Restaurant } from './data'
 import { NO_FILTERS, hasTag, type Filters, type MineFilter, type Tag } from './filters'
 import type { Mine } from './mine'
@@ -62,10 +63,13 @@ export function FilterPanel({ id, filters, onChange, inRegion, mine, onClose, to
   }, [onClose, toggle])
 
   const cuisineCounts = new Map<string, number>()
-  const priceCounts = new Map<number, number>()
+  const budgetCounts = new Map<string, number>()
+  let unpriced = 0
   for (const r of inRegion) {
     for (const g of cuisineGroupsOf(r)) cuisineCounts.set(g, (cuisineCounts.get(g) ?? 0) + 1)
-    priceCounts.set(r.price, (priceCounts.get(r.price) ?? 0) + 1)
+    const bands = bandsOf(r)
+    for (const band of bands) budgetCounts.set(band, (budgetCounts.get(band) ?? 0) + 1)
+    if (bands.length === 0) unpriced += 1
   }
   const been = inRegion.filter((r) => mine.marks.get(r.id)?.status === 'been').length
   const want = inRegion.filter((r) => mine.marks.get(r.id)?.status === 'want').length
@@ -90,21 +94,25 @@ export function FilterPanel({ id, filters, onChange, inRegion, mine, onClose, to
         </div>
       </fieldset>
       <fieldset>
-        <legend>價位</legend>
+        <legend>每人價位</legend>
         <div className="mich-chips">
-          {[1, 2, 3, 4].map((price) => (
+          {BUDGET_BANDS.map((band) => (
             <button
-              key={price}
+              key={band.key}
               type="button"
               className="mich-chip"
-              aria-pressed={filters.prices.has(price)}
-              disabled={!priceCounts.get(price) && !filters.prices.has(price)}
-              onClick={() => onChange({ ...filters, prices: toggled(filters.prices, price) })}
+              aria-pressed={filters.budgets.has(band.key)}
+              disabled={!budgetCounts.get(band.key) && !filters.budgets.has(band.key)}
+              onClick={() => onChange({ ...filters, budgets: toggled(filters.budgets, band.key) })}
             >
-              {'$'.repeat(price)} <span className="mich-count">{priceCounts.get(price) ?? 0}</span>
+              {band.label} <span className="mich-count">{budgetCounts.get(band.key) ?? 0}</span>
             </button>
           ))}
         </div>
+        <p className="muted mich-filters-note">
+          星級是從店家菜單、官網整理的套餐價（不含一成服務費），午餐、晚餐不同價的兩個區間都算；必比登照指南的標準算 1,000 以內。
+          {unpriced > 0 && `有 ${unpriced} 家查不到價位，選了價位就不會列出。`}
+        </p>
       </fieldset>
       <fieldset>
         <legend>標記</legend>
