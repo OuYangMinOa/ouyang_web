@@ -93,6 +93,82 @@ impl<'de> Deserialize<'de> for Award {
     }
 }
 
+/// 每人大約多少錢（新台幣，套餐的起價，不含一成服務費和酒水）。米其林只給 $～$$$$，
+/// 這是從店家的菜單、官網或報導整理的，只有星級餐廳有；查不到的店沒有這欄
+#[derive(Deserialize, Clone, Debug)]
+pub struct Cost {
+    pub lunch: Option<u32>,
+    pub dinner: Option<u32>,
+    /// 補充，例如「單點為主，每人約 2,000～4,000」
+    #[serde(default)]
+    pub note: Option<String>,
+    /// 整理的年月 YYYY-MM
+    pub as_of: String,
+    /// 出處
+    pub src: String,
+}
+
+/// 必比登的標準：每人 1,000 元以內（米其林指南台灣版的定義），沒有另外整理價錢
+pub const BIB_MAX_COST: u32 = 1000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Meal {
+    Lunch,
+    Dinner,
+}
+
+impl Meal {
+    /// 時段 HH:MM 是哪一餐：16:00 以前算午餐，跟空位的午餐、晚餐一樣切
+    pub fn of(clock: &str) -> Self {
+        if clock < "16:00" { Self::Lunch } else { Self::Dinner }
+    }
+}
+
+/// 每人預算的範圍（含頭尾），沒給的那頭不限
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Budget {
+    pub min: Option<u32>,
+    pub max: Option<u32>,
+}
+
+impl Budget {
+    pub fn is_open(&self) -> bool {
+        self.min.is_none() && self.max.is_none()
+    }
+
+    pub fn contains(&self, cost: u32) -> bool {
+        self.min.is_none_or(|min| cost >= min) && self.max.is_none_or(|max| cost <= max)
+    }
+
+    /// 這家有哪一餐在範圍裡；不限預算一定算
+    pub fn fits(&self, r: &Restaurant) -> bool {
+        self.is_open() || [Meal::Lunch, Meal::Dinner].into_iter().any(|m| r.meal_cost(m).is_some_and(|c| self.contains(c)))
+    }
+
+    /// 「每人 3,000 以下」「每人 2,000～4,000」「每人 6,000 以上」；不限是 None
+    pub fn label(&self) -> Option<String> {
+        match (self.min, self.max) {
+            (None, None) => None,
+            (None, Some(max)) => Some(format!("每人 {} 以下", money(max))),
+            (Some(min), None) => Some(format!("每人 {} 以上", money(min))),
+            (Some(min), Some(max)) => Some(format!("每人 {}～{}", money(min), money(max))),
+        }
+    }
+}
+
+/// 5880 → 5,880
+pub fn money(amount: u32) -> String {
+    let digits = amount.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct Restaurant {
     /// 米其林網址最後一段
@@ -113,6 +189,8 @@ pub struct Restaurant {
     pub cuisine: String,
     /// 1～4，對應 $～$$$$
     pub price: u8,
+    #[serde(default)]
+    pub cost: Option<Cost>,
     pub path: String,
     /// 上一版的獎項，跟今年一樣就沒有：`"none"` 是上一版不在指南裡，`"selected"` 是只是入選，數字是星等，`"bib"` 是必比登
     #[serde(default)]
@@ -153,6 +231,49 @@ impl Restaurant {
     pub fn link(&self) -> String {
         format!("/michelin?r={}", self.id)
     }
+
+    /// 那一餐每人大約多少：只寫了一餐的，另一餐也用它；必比登算 1,000；查不到是 None
+    pub fn meal_cost(&self, meal: Meal) -> Option<u32> {
+        match &self.cost {
+            Some(cost) => match meal {
+                Meal::Lunch => cost.lunch.or(cost.dinner),
+                Meal::Dinner => cost.dinner.or(cost.lunch),
+            },
+            None => (self.award == Award::Bib).then_some(BIB_MAX_COST),
+        }
+    }
+
+    /// 給模型看的一句話，例如「午餐 5,880、晚餐 8,880 元起（每人，不含一成服務費；2026-12 整理）」；查不到是 None
+    pub fn cost_text(&self) -> Option<String> {
+        let Some(cost) = &self.cost else {
+            return (self.award == Award::Bib).then(|| format!("每人 {} 元以內（必比登的標準）", money(BIB_MAX_COST)));
+        };
+        let amount = match (cost.lunch, cost.dinner) {
+            (Some(lunch), Some(dinner)) if lunch == dinner => format!("每人 {}", money(dinner)),
+            (Some(lunch), Some(dinner)) => format!("午餐 {}、晚餐 {}", money(lunch), money(dinner)),
+            (None, Some(dinner)) => format!("晚餐 {}", money(dinner)),
+            (Some(lunch), None) => format!("午餐 {}", money(lunch)),
+            (None, None) => return None,
+        };
+        let note = cost.note.as_deref().map(|n| format!("；{n}")).unwrap_or_default();
+        Some(format!("{amount} 元起（每人，不含一成服務費{note}；{} 整理）", cost.as_of))
+    }
+
+    /// 回傳給模型和 LINE bot 的價位：{lunch, dinner, note, as_of}；查不到是 None
+    pub fn cost_json(&self) -> Option<Value> {
+        let cost = self.cost.as_ref()?;
+        let mut value = json!({ "as_of": cost.as_of });
+        if let Some(lunch) = cost.lunch {
+            value["lunch"] = json!(lunch);
+        }
+        if let Some(dinner) = cost.dinner {
+            value["dinner"] = json!(dinner);
+        }
+        if let Some(note) = &cost.note {
+            value["note"] = json!(note);
+        }
+        Some(value)
+    }
 }
 
 pub static RESTAURANTS: LazyLock<Vec<Restaurant>> = LazyLock::new(|| {
@@ -192,7 +313,10 @@ pub struct Search {
     pub area: String,
     /// 空的是不限
     pub awards: Vec<Award>,
+    /// 米其林的價位上限 1～4（$～$$$$）
     pub max_price: Option<u8>,
+    /// 每人預算（新台幣）：午餐或晚餐有一餐在範圍裡就算；沒有價位資料的不算
+    pub budget: Budget,
     pub green_only: bool,
     /// 只要今年有變動的（新入選、升星）
     pub changed_only: bool,
@@ -206,6 +330,7 @@ impl Search {
             && fold(&self.text).split_whitespace().all(|term| fields.iter().any(|f| f.contains(term)))
             && (self.awards.is_empty() || self.awards.contains(&r.award))
             && self.max_price.is_none_or(|max| r.price <= max)
+            && self.budget.fits(r)
             && (!self.green_only || r.green)
             && (!self.changed_only || r.last.is_some())
     }
@@ -482,6 +607,61 @@ mod tests {
         // 星級高的在前
         let all = Search::default().run();
         assert!(all.windows(2).all(|w| w[0].award.rank() >= w[1].award.rank()));
+    }
+
+    #[test]
+    fn costs_of_starred_restaurants() {
+        // 星級都整理了價位，除了查不到可靠數字的這幾家；必比登不另外整理
+        let unknown: Vec<_> =
+            RESTAURANTS.iter().filter(|r| r.award != Award::Bib && r.cost.is_none()).map(|r| r.id.as_str()).collect();
+        assert_eq!(unknown, ["sur", "yu-dao", "nibbon", "sushi-an"]);
+        for r in RESTAURANTS.iter() {
+            let Some(cost) = &r.cost else { continue };
+            assert_ne!(r.award, Award::Bib, "{}", r.id);
+            assert!(cost.lunch.is_some() || cost.dinner.is_some(), "{}", r.id);
+            for amount in [cost.lunch, cost.dinner].into_iter().flatten() {
+                assert!((500..=30_000).contains(&amount), "{} {amount}", r.id);
+            }
+            assert!(cost.src.starts_with("https://"), "{}", r.id);
+            assert!(NaiveDate::parse_from_str(&format!("{}-01", cost.as_of), "%Y-%m-%d").is_ok(), "{}", r.id);
+        }
+        let tairroir = find("tairroir").unwrap();
+        assert_eq!((tairroir.meal_cost(Meal::Lunch), tairroir.meal_cost(Meal::Dinner)), (Some(5880), Some(8880)));
+        assert_eq!(
+            tairroir.cost_text().as_deref(),
+            Some("午餐 5,880、晚餐 8,880 元起（每人，不含一成服務費；2026-12 整理）")
+        );
+        // 只寫了晚餐的，午餐也用晚餐的
+        assert_eq!(find("molino-de-urdaniz").unwrap().meal_cost(Meal::Lunch), Some(5980));
+        // 必比登用指南的標準；查不到的是 None
+        let bib = RESTAURANTS.iter().find(|r| r.award == Award::Bib).unwrap();
+        assert_eq!(bib.meal_cost(Meal::Dinner), Some(BIB_MAX_COST));
+        assert_eq!(find("sur").unwrap().meal_cost(Meal::Dinner), None);
+        assert_eq!(find("sur").unwrap().cost_text(), None);
+    }
+
+    #[test]
+    fn budgets() {
+        assert_eq!((money(800), money(5880), money(1_234_567)), ("800".into(), "5,880".into(), "1,234,567".into()));
+        assert_eq!((Meal::of("15:59"), Meal::of("16:00")), (Meal::Lunch, Meal::Dinner));
+        let under = |max| Budget { min: None, max: Some(max) };
+        assert_eq!(under(3000).label().as_deref(), Some("每人 3,000 以下"));
+        assert_eq!(Budget { min: Some(2000), max: Some(4000) }.label().as_deref(), Some("每人 2,000～4,000"));
+        assert_eq!(Budget::default().label(), None);
+        assert!(under(3000).contains(3000) && !under(3000).contains(3001));
+        // 態芮午餐 5,880、晚餐 8,880：有一餐在範圍裡就算
+        let tairroir = find("tairroir").unwrap();
+        assert!(under(6000).fits(tairroir) && !under(3000).fits(tairroir));
+        // 沒有價位資料的：有預算時不算，不限預算時照樣算
+        assert!(!under(3000).fits(find("sur").unwrap()) && Budget::default().fits(find("sur").unwrap()));
+        let stars = vec![Award::Star(1), Award::Star(2), Award::Star(3)];
+        let cheap = Search { budget: under(3000), awards: stars, ..Default::default() }.run();
+        assert!(cheap.iter().any(|r| r.id == "golden-formosa"), "{cheap:?}");
+        let cheapest = |r: &Restaurant| [Meal::Lunch, Meal::Dinner].into_iter().filter_map(|m| r.meal_cost(m)).min();
+        assert!(cheap.iter().all(|r| cheapest(r).is_some_and(|c| c <= 3000)));
+        // 必比登都在 1,000 以內
+        let bib = Search { budget: under(1000), awards: vec![Award::Bib], ..Default::default() }.run();
+        assert_eq!(bib.len(), RESTAURANTS.iter().filter(|r| r.award == Award::Bib).count());
     }
 
     #[test]

@@ -53,6 +53,8 @@ pub struct Spec {
 }
 
 const DATE: &str = "YYYY-MM-DD";
+const BUDGET_MAX: &str = "每人預算上限（新台幣，套餐價、不含服務費），例如「三千以內」給 3000";
+const BUDGET_MIN: &str = "每人預算下限（新台幣），例如「想吃六千以上的」給 6000";
 
 fn event_properties() -> Value {
     json!({
@@ -234,6 +236,8 @@ pub const SPECS: &[Spec] = &[
         description: "查台灣米其林指南的星級和必比登餐廳（本站米其林地圖的資料），回傳店名、獎項、料理、價位、地址、電話和本站地圖連結。\
                       使用者想找餐廳、問某一區有什麼米其林、問某家店的電話地址時用。text 是店名或料理的關鍵字（例如「壽司」「牛肉麵」），\
                       area 是縣市或區（例如「台南」「大安區」）。mine 查使用者自己記的想吃、吃過。\
+                      price 是米其林的 $～$$$$；cost 是每人大約多少錢（星級是從店家菜單、官網整理的套餐起價，必比登是 1,000 元以內），\
+                      使用者講預算（「三千以內」）時用 max_budget、min_budget。\
                       資料是靜態整理的，營業時間要請使用者以店家公告為準；星級餐廳哪天、幾點還能訂位用 michelin_availability 查。\
                       連結是站內網址，回答時照原樣附上。",
         writes: false,
@@ -246,6 +250,8 @@ pub const SPECS: &[Spec] = &[
                     "description": "只要這些獎項：3、2、1 是星等，bib 是必比登；不給是全部"
                 },
                 "max_price": { "type": "integer", "minimum": 1, "maximum": 4, "description": "價位上限，1 到 4 對應 $ 到 $$$$" },
+                "max_budget": { "type": "integer", "minimum": 1, "description": BUDGET_MAX },
+                "min_budget": { "type": "integer", "minimum": 1, "description": BUDGET_MIN },
                 "mine": { "type": "string", "enum": ["want", "been", "not_been"], "description": "只要使用者記成想吃的、吃過的，或還沒吃過的" },
                 "changed_this_year": { "type": "boolean", "description": "只要今年（這一版）新入選或升星的；使用者問「今年新上榜」「新摘星」時用" },
                 "green": { "type": "boolean", "description": "只要綠星（永續美食）餐廳" },
@@ -262,6 +268,8 @@ pub const SPECS: &[Spec] = &[
                       「最近有沒有人取消」時用。date 是哪一天，查一段日子再給 date_to（例如週末給星期六和星期日）；\
                       meal 是 lunch（10:00–15:59）或 dinner（16:00 以後），想要更準（例如「七點左右」）改用 time_from、time_to；\
                       restaurant 是店名，有給的話沒位子的日子也會寫原因（額滿、公休…）。只有星級餐廳，沒有必比登。\
+                      每家附上 price（每人大約多少錢，午餐、晚餐分開）；使用者講預算時給 max_budget、min_budget，\
+                      只留那一餐價位在預算裡的時段，沒有價位資料的店不列（no_price 是幾家）。\
                       回答時寫出資料是幾點查的、附上 booking 訂位連結，提醒以訂位頁為準；你不能幫使用者訂位。",
         writes: false,
         parameters: || {
@@ -284,6 +292,8 @@ pub const SPECS: &[Spec] = &[
                     "type": "array", "items": { "type": "string", "enum": ["3", "2", "1"] },
                     "description": "只要這些星等，不給是全部"
                 },
+                "max_budget": { "type": "integer", "minimum": 1, "description": BUDGET_MAX },
+                "min_budget": { "type": "integer", "minimum": 1, "description": BUDGET_MIN },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 20, "description": "有位子的最多列幾家，預設 10" }
             } })
         },
@@ -328,6 +338,29 @@ fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
 
 fn parse_date(value: &str, field: &str) -> Result<NaiveDate, String> {
     NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| format!("{field} 要是 {DATE}"))
+}
+
+/// 每人預算 max_budget、min_budget：整數，模型偶爾給 3000.0 或 "3,000" 也收
+fn budget_arg(args: &Value) -> Result<michelin::Budget, String> {
+    let read = |key: &str| -> Result<Option<u32>, String> {
+        let value = &args[key];
+        if value.is_null() {
+            return Ok(None);
+        }
+        value
+            .as_u64()
+            .or_else(|| value.as_f64().filter(|f| f.fract() == 0.0 && *f >= 0.0).map(|f| f as u64))
+            .or_else(|| value.as_str().and_then(|s| s.trim().replace(',', "").parse().ok()))
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n > 0)
+            .map(Some)
+            .ok_or_else(|| format!("{key} 要是每人多少錢（新台幣），例如 3000"))
+    };
+    let budget = michelin::Budget { min: read("min_budget")?, max: read("max_budget")? };
+    if budget.min.zip(budget.max).is_some_and(|(min, max)| min > max) {
+        return Err("min_budget 不能比 max_budget 大".into());
+    }
+    Ok(budget)
 }
 
 /// 執行內建工具，回傳給模型看的結果（JSON 或一句話）
@@ -778,6 +811,7 @@ async fn michelin_search(state: &AppState, user: &CurrentUser, args: &Value) -> 
         area: arg_str(args, "area").unwrap_or_default().to_owned(),
         awards,
         max_price: args["max_price"].as_u64().and_then(|p| u8::try_from(p).ok()),
+        budget: budget_arg(args)?,
         green_only: args["green"].as_bool().unwrap_or(false),
         changed_only: args["changed_this_year"].as_bool().unwrap_or(false),
     };
@@ -816,6 +850,9 @@ async fn michelin_search(state: &AppState, user: &CurrentUser, args: &Value) -> 
                 "phone": r.display_phone(),
                 "link": r.link(),
             });
+            if let Some(cost) = r.cost_text() {
+                item["cost"] = json!(cost);
+            }
             if r.green {
                 item["green_star"] = json!(true);
             }
@@ -895,6 +932,7 @@ async fn michelin_availability(state: &AppState, args: &Value) -> ToolResult {
         restaurant: arg_str(args, "restaurant").unwrap_or_default().to_owned(),
         area: arg_str(args, "area").unwrap_or_default().to_owned(),
         awards,
+        budget: budget_arg(args)?,
         limit: args["limit"].as_u64().map_or(10, |n| n.clamp(1, 20)) as usize,
     };
     match michelin_availability::latest_snapshot(state).await.map_err(|e| e.to_string())? {

@@ -2,6 +2,7 @@
 // 家裡電腦上的爬蟲每 3 小時看一次訂位系統的公開頁面，跑完上傳；這裡把一次查詢的結果整理成每家一列。
 // 時段都是台灣時間，已經過去的（資料最多晚 3 小時）在這裡濾掉。
 
+import { inBudget, mealCost, mealOf, type BudgetRange } from './budget'
 import { RESTAURANTS, awardRank, type Restaurant } from './data'
 
 export type DayResult = {
@@ -157,10 +158,12 @@ export function timeName(filter: TimeFilter, custom: TimeRange) {
 export type DayCell = {
   date: string
   day: DayResult | undefined
-  /** 還沒過去、在選的時段裡的時段 */
+  /** 還沒過去、在選的時段裡、價位在預算裡的時段 */
   times: string[]
-  /** 還沒過去、但不在選的時段裡的有幾個 */
+  /** 還沒過去、價位在預算裡、但不在選的時段裡的有幾個 */
   outside: number
+  /** 還沒過去、但那一餐的價位不在預算裡的有幾個 */
+  overBudget: number
   fresh: Set<string>
 }
 
@@ -175,6 +178,8 @@ export type Row = {
   slots: number
   /** 被時段篩掉的有幾個（還沒過去的） */
   outside: number
+  /** 被價位篩掉的有幾個（還沒過去的） */
+  overBudget: number
   /** 選了日期時，其他天在選的時段裡有幾個；沒選日期是 0 */
   others: number
   fresh: number
@@ -188,7 +193,8 @@ export type Row = {
 
 const byId = new Map(RESTAURANTS.map((r) => [r.id, r]))
 
-/** 某個人數的結果整理成每家一列。range 是只看的時段（null 全看），date 是只看的那天（null 或不在查詢範圍裡就全看）。
+/** 某個人數的結果整理成每家一列。range 是只看的時段（null 全看），date 是只看的那天（null 或不在查詢範圍裡就全看），
+ * budget 是每人預算（null 不限；有的話只留那一餐價位在範圍裡的時段，態芮這種午晚餐不同價的分開算）。
  * 有時段的在前（最早的先），再來是只有其他時段的、只有其他天的，沒時段的照星等，沒資料的最後 */
 export function buildRows(
   data: Availability,
@@ -196,25 +202,35 @@ export function buildRows(
   now = taipeiTime(),
   range: TimeRange | null = null,
   date: string | null = null,
+  budget: BudgetRange | null = null,
 ): Row[] {
   const days = upcomingDays(data, now)
   const pick = date !== null && days.includes(date) ? date : null
   const rows = data.restaurants.map((place): Row => {
     const result = place.parties[String(party)]
+    const restaurant = place.id ? byId.get(place.id) : undefined
+    const affordable = (t: string) => {
+      if (!budget) return true
+      const cost = restaurant ? mealCost(restaurant, mealOf(t)) : null
+      return cost !== null && inBudget(cost, budget)
+    }
     let first: Row['first'] = null
     let slots = 0
     let outside = 0
+    let overBudget = 0
     let others = 0
     let fresh = 0
     const cells = days.map((d): DayCell => {
       const day = result?.days[d]
       const upcoming = (day?.times ?? []).filter((t) => `${d} ${t}` > now)
-      const times = range ? upcoming.filter((t) => t >= range.from && t <= range.to) : upcoming
+      const priced = upcoming.filter(affordable)
+      const times = range ? priced.filter((t) => t >= range.from && t <= range.to) : priced
       const cell: DayCell = {
         date: d,
         day,
         times,
-        outside: upcoming.length - times.length,
+        outside: priced.length - times.length,
+        overBudget: upcoming.length - priced.length,
         fresh: new Set((day?.new ?? []).filter((t) => times.includes(t))),
       }
       if (pick !== null && d !== pick) {
@@ -224,16 +240,18 @@ export function buildRows(
       if (times.length > 0 && !first) first = { date: d, time: times[0] }
       slots += times.length
       outside += cell.outside
+      overBudget += cell.overBudget
       fresh += cell.fresh.size
       return cell
     })
     return {
       place,
-      restaurant: place.id ? byId.get(place.id) : undefined,
+      restaurant,
       result,
       cells,
       slots,
       outside,
+      overBudget,
       others,
       fresh,
       first,

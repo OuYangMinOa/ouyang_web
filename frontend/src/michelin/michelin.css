@@ -716,6 +716,26 @@ a.mich-guide-link:hover {
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+/* 價位接在地址下面，兩行之間不要空太開 */
+.michelin-card-address:has(+ .michelin-card-cost) {
+  margin-bottom: 2px;
+}
+.michelin-card-cost {
+  margin: 0 0 10px;
+  color: var(--text-h);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.michelin-card-cost .muted {
+  font-size: 12px;
+}
+.michelin-card-cost a {
+  color: var(--accent);
+}
+/* 「2026/12 整理・出處」一起換行 */
+.michelin-card-cost-src {
+  white-space: nowrap;
+}
 
 .michelin-actions {
   display: flex;
@@ -1409,6 +1429,10 @@ a.mich-me-login {
 }
 .mich-av-name a:hover {
   text-decoration: underline;
+}
+/* 價位不要從「每人」中間斷開 */
+.mich-av-cost {
+  white-space: nowrap;
 }
 a.mich-av-book {
   flex-shrink: 0;
