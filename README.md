@@ -1550,7 +1550,8 @@ PUT /api/michelin/availability   爬蟲上傳，標頭 X-Michelin-Key 要等於 
 - **「新」**：跟同一家、同一人數、同一天上一次讀到的時段比，新出現的才算（和爬蟲自己的報表同一個算法，`publish.py` 從爬蟲的 `history.sqlite3` 算）。
 - **AI 助手**：內建工具 `michelin_availability` 讀同一份最新的結果，可以問「12/5 晚上兩個人哪家有位」「頤宮哪天有位」，
   見[AI 助手](#ai-助手ai)的內建工具。自己的 AI（Claude、ChatGPT、Cursor…）也能透過本站的 MCP 伺服器查同一份，見 [MCP](#mcp)。
-- TableCheck 列的是可以選的時間，方案和座位要進訂位頁確認；Noline 的公開日曆是備援，超過 1 小時沒同步的不用。
+- TableCheck 的時間清單會列出已經沒桌位的時間，所以爬蟲每餐再查一次訂位頁按「Find availability」時用的座位查詢，
+  只算一般座位（不含包廂、外帶）；時間清單有列但沒座位的那天算額滿。套餐方案還是要進訂位頁確認；Noline 的公開日曆是備援，超過 1 小時沒同步的不用。
 
 ## LoL 世界賽
 
