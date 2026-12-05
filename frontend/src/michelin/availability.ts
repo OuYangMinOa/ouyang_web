@@ -7,7 +7,7 @@ import { RESTAURANTS, awardRank, type Restaurant } from './data'
 
 export type DayResult = {
   /** open、book：可訂；full：額滿；closed：公休；booking-off：沒開放線上訂位；
-   * selectable：TableCheck 列出可選的時間；date_unselectable：訂位頁跳過這天 */
+   * selectable：TableCheck 查過座位的時間（時間清單沒列就沒有時段）；date_unselectable：訂位頁跳過這天 */
   status: string
   /** 這個人數可訂的時間 HH:MM */
   times: string[]
