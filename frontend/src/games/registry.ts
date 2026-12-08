@@ -213,6 +213,17 @@ export const GAMES: GameInfo[] = [
     fullscreen: true,
   },
   {
+    id: 'raid',
+    name: '星穹討伐',
+    icon: '🌌',
+    blurb: '整個畫面都是戰場的 3D 合作打王：飄在雲海上的星穹祭壇，1～4 個法師一起討伐沉睡的渾天巨像。炎術士、霜語者、雷行者、聖詠者四種流派各有四招，不同元素打在一起會引發元素反應；看地上的預告閃開巨像的天掌、光束、流星雨和震波，打滿韌性讓它癱瘓，倒下的隊友可以救起來。巨像有三個階段、三種難度，人不夠可以加電腦隊友。鍵盤滑鼠、手機觸控、遊戲手把都能玩。',
+    tags: ['單人', '線上', '合作', '電腦', '3D'],
+    category: '多人對戰',
+    component: lazyPage(() => import('./raid')),
+    lobby: { kind: 'party', players: '1～4 人，可以加電腦' },
+    fullscreen: true,
+  },
+  {
     id: 'towerdefense',
     name: '迷宮塔防',
     icon: '🏰',

@@ -40,6 +40,7 @@ mod party;
 mod puyo;
 mod puyo_scores;
 mod racing;
+mod raid;
 mod registration;
 mod short_links;
 mod tetris;

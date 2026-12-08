@@ -1,0 +1,452 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { ChatBox, Countdown, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
+import { load, save } from '../shared/storage'
+import { Segmented } from '../shared/ui'
+import type { Party } from '../shared/useParty'
+import type { QualitySetting } from './game'
+import { seatName, type RaidParty, type RaidView } from './online'
+import { BOSS_NAME, CLASS_IDS, CLASSES, DIFFICULTIES, formatTime, PHASE_NAMES, QUALITIES, type ClassId } from './spec'
+
+/** 選單、選流派、記分板、結算、對戰中的選單（連線和開局在 index.tsx） */
+
+type RaidRoom = Party<RaidParty>
+
+const DIFFICULTY_NOTE = {
+  easy: '巨像的血比較少、出招慢、傷害低；倒下後魂火會讓你自己站起來 2 次（單人 3 次）。',
+  normal: '標準的強度；魂火 1 次（單人 2 次）。',
+  hard: '巨像的血更多、出招更快、傷害更高，還會多出幾招；多人時沒有魂火，倒下只能靠隊友救（單人 1 次）。',
+} as const
+
+/** 房主選難度；其他人看得到但不能改 */
+function Options({ party }: { party: RaidRoom }) {
+  const room = party.room
+  if (!room) return null
+  const options = room.options
+  const locked = !party.isHost || room.phase === 'playing'
+  return (
+    <>
+      <Segmented
+        label="難度"
+        value={options.difficulty}
+        options={DIFFICULTIES}
+        onChange={(difficulty) => party.setOptions({ ...options, difficulty })}
+        disabled={locked}
+      />
+      <p className="muted raid-help">{DIFFICULTY_NOTE[options.difficulty]}</p>
+      {!party.isHost && <p className="muted raid-help">難度由房主決定。</p>}
+    </>
+  )
+}
+
+const CLASS_OPTIONS = CLASS_IDS.map((cls) => ({ value: cls, label: `${CLASSES[cls].icon} ${CLASSES[cls].name}` }))
+
+/** 一個流派的介紹：定位、血量、四招 */
+export function ClassCard({ cls, touch }: { cls: ClassId; touch: boolean }) {
+  const c = CLASSES[cls]
+  const keys = touch ? ['按住', '技能', '技能', '大招'] : ['左鍵', 'Q', 'E', 'R']
+  return (
+    <div className={`raid-card ${cls}`}>
+      <div className="raid-card-head">
+        <strong>
+          {c.icon} {c.name}
+        </strong>
+        <span className="chip subtle">{c.role}</span>
+        <span className="muted">生命 {c.hp}</span>
+      </div>
+      <p>{c.blurb}</p>
+      <ul className="raid-spells">
+        {c.spells.map((s, i) => (
+          <li key={s.name}>
+            <span className="raid-spell-icon" aria-hidden="true">
+              {s.icon}
+            </span>
+            <span>
+              <strong>{s.name}</strong>
+              <kbd>{keys[i]}</kbd>
+              {i > 0 && <small className="muted">{i === 3 ? '存滿能量' : `冷卻 ${s.cd} 秒`}</small>}
+              <br />
+              <span className="muted">{s.blurb}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** 操作說明和玩法 */
+function ControlsHelp({ touch }: { touch: boolean }) {
+  return (
+    <div className="raid-help">
+      <p>
+        {touch
+          ? '左下拖曳移動，右半邊拖曳瞄準。按住右下最大的那顆施法（按著也能拖曳瞄準，準星會往巨像靠過去一點），旁邊是兩招技能和大招；「衝刺」可以穿過攻擊（最多存三次），「跳」在空中還能再跳一次。隊友倒下時靠過去按住「救人」。'
+          : 'WASD 移動、滑鼠瞄準、按住左鍵施法、Q／E 技能、R 大招（要先存滿能量）。Shift 或右鍵衝刺：衝的瞬間打不到你，最多存三次；空白鍵跳，空中再按一次二段跳。隊友倒下時靠過去按住 F 把他救起來。Tab 看戰況、Esc 叫出選單，也可以接遊戲手把。'}
+      </p>
+      <p>
+        紅色的區域是巨像接下來要打的地方：圈圈填滿的那一刻打下去。往外擴的震波要跳過去，掃過來的光束和光柱用衝刺穿過去。
+        把<strong>韌性</strong>打滿巨像會癱瘓幾秒，這時候傷害最高；它放「天光」時胸口的<strong>核心</strong>會露出來，打核心和頭的傷害比較高。
+      </p>
+      <p>
+        不同元素先後打在巨像身上會引發<strong>元素反應</strong>：火和霜是「融解」「蒸發」（那一下傷害高很多）、火和雷是「超載」、霜和雷是「超導」（之後幾秒大家的傷害都變高）或「碎冰」（韌性掉很多），光打在帶著元素的巨像上是「共鳴」（全隊回一點血）。和不同流派的朋友一起打傷害高很多。
+      </p>
+    </div>
+  )
+}
+
+/** 選單上的流派介紹：四個切換著看，加上操作說明 */
+function ClassGuide({ touch }: { touch: boolean }) {
+  const [cls, setCls] = useState<ClassId>('pyro')
+  return (
+    <section className="raid-guide">
+      <Segmented label="流派介紹" value={cls} options={CLASS_OPTIONS} onChange={setCls} />
+      <ClassCard cls={cls} touch={touch} />
+      <details className="raid-details">
+        <summary>怎麼玩</summary>
+        <ControlsHelp touch={touch} />
+      </details>
+    </section>
+  )
+}
+
+/** 房間裡有一局正在打、自己不在場上：可以觀戰，房主可以中止 */
+function InProgress({ party, onWatch }: { party: RaidRoom; onWatch: () => void }) {
+  return (
+    <section className="party-lobby">
+      <h2>討伐進行中</h2>
+      <p>這局結束後就可以開下一局。</p>
+      <div className="raid-actions">
+        <button type="button" onClick={onWatch}>
+          觀戰
+        </button>
+        {party.isHost && (
+          <button type="button" className="secondary" onClick={() => window.confirm('中止這一局，大家回到大廳？') && party.abort()}>
+            中止這局
+          </button>
+        )}
+      </div>
+    </section>
+  )
+}
+
+/** 選單畫面：還沒進房間時建立／加入（也可以一鍵自己打、帶電腦隊友），進了房間是大廳和聊天 */
+export function OnlineMenu({
+  party,
+  touch,
+  onWatch,
+  onPractice,
+}: {
+  party: RaidRoom
+  touch: boolean
+  onWatch: () => void
+  /** 馬上開打：帶幾個電腦隊友 */
+  onPractice: (bots: number) => void
+}) {
+  if (!party.code) {
+    return (
+      <>
+        <PartyEntry party={party}>
+          <p className="raid-help">
+            飄在雲海上的星穹祭壇，沉睡的{BOSS_NAME}醒了。1～4 個人一起把它打倒：開一個房間把連結傳給朋友，人不夠可以加電腦隊友，也可以自己一個人挑戰。
+          </p>
+          <button type="button" className="secondary" onClick={() => onPractice(0)} disabled={party.busy}>
+            單人挑戰
+          </button>
+          <button type="button" className="secondary" onClick={() => onPractice(3)} disabled={party.busy}>
+            帶 3 個電腦隊友
+          </button>
+        </PartyEntry>
+        <ClassGuide touch={touch} />
+      </>
+    )
+  }
+  return (
+    <>
+      <PartyHeader party={party} shareTitle="一起來打星穹討伐" />
+      <PartyNotice party={party} />
+      {party.room?.phase === 'playing' ? (
+        <>
+          <InProgress party={party} onWatch={onWatch} />
+          <ChatBox party={party} />
+        </>
+      ) : party.room ? (
+        <>
+          <PartyLobby
+            party={party}
+            options={<Options party={party} />}
+            hint={<p className="raid-help">按開始後有 25 秒選流派，大家都準備好就開打。對戰中不能暫停。</p>}
+          />
+          <ClassGuide touch={touch} />
+          <ChatBox party={party} />
+        </>
+      ) : (
+        !party.error && <p className="muted">連線中…</p>
+      )}
+    </>
+  )
+}
+
+/** 選流派：每個人選一個，按「準備好了」就不能換 */
+export function ClassSelect({ party, view, touch, onLeave }: { party: RaidRoom; view: RaidView; touch: boolean; onLeave: () => void }) {
+  const me = view.you
+  const ready = view.select?.ready ?? []
+  const done = me !== null && ready[me] === true
+  const mine: ClassId = me !== null ? (view.players[me]?.cls ?? 'pyro') : 'pyro'
+  const [shown, setShown] = useState<ClassId>(mine)
+  const cls = me !== null ? mine : shown
+  const humans = view.players.map((p, s) => ({ p, s })).filter(({ p }) => !p.bot)
+  const readyCount = humans.filter(({ s }) => ready[s]).length
+  const taken = (c: ClassId) => view.players.filter((p) => p.cls === c).length
+  return (
+    <div className="raid-layer raid-select">
+      <div className="raid-panel">
+        <div className="raid-select-head">
+          <h2>{me === null ? '大家在選流派' : '選你的流派'}</h2>
+          {view.select && (
+            <span className="raid-chip raid-select-timer" role="timer">
+              <Countdown ms={view.select.endsIn} stamp={view} />
+            </span>
+          )}
+        </div>
+        <div className="raid-classes" role="radiogroup" aria-label="流派">
+          {CLASS_IDS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              role="radio"
+              aria-checked={c === cls}
+              className={`raid-class ${c}${c === cls ? ' active' : ''}`}
+              disabled={me !== null && (done || !party.connected)}
+              onClick={() => (me !== null ? party.act({ type: 'class', class: c }) : setShown(c))}
+            >
+              <span className="raid-class-icon" aria-hidden="true">
+                {CLASSES[c].icon}
+              </span>
+              <strong>{CLASSES[c].name}</strong>
+              <small>{CLASSES[c].role}</small>
+              {taken(c) > 0 && <em>{taken(c)} 人</em>}
+            </button>
+          ))}
+        </div>
+        <ClassCard cls={cls} touch={touch} />
+        <ul className="raid-roster">
+          {view.players.map((p, s) => (
+            <li key={s} className={`${p.cls}${s === me ? ' me' : ''}`}>
+              <span aria-hidden="true">{CLASSES[p.cls].icon}</span>
+              <span className="raid-name">{seatName(party, s)}</span>
+              <small className="muted">{CLASSES[p.cls].name}</small>
+              {p.bot ? <span className="chip subtle">電腦</span> : ready[s] ? <span className="raid-ok">✓ 好了</span> : <span className="muted">選擇中</span>}
+            </li>
+          ))}
+        </ul>
+        <details className="raid-details">
+          <summary>怎麼玩</summary>
+          <ControlsHelp touch={touch} />
+        </details>
+        {me === null && <p className="raid-help">你在觀戰，大家選好就開打。</p>}
+        {!party.connected && <p className="error">連線中斷，重新連線中…</p>}
+        <PartyNotice party={party} />
+        <div className="raid-actions raid-sticky">
+          <button type="button" className="secondary" onClick={() => window.confirm('離開這個房間？') && onLeave()}>
+            離開
+          </button>
+          {me !== null && (
+            <button type="button" className="raid-start" disabled={done || !party.connected} onClick={() => party.act({ type: 'ready' })}>
+              {done ? `等其他人（${readyCount}/${humans.length}）` : '準備好了'}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** 戰況：每個人的傷害、治療、倒下幾次 */
+export function Scoreboard({ party, view }: { party: RaidRoom; view: RaidView }) {
+  const top = Math.max(1, ...view.players.map((p) => p.damage))
+  return (
+    <table className="responsive raid-table">
+      <thead>
+        <tr>
+          <th>法師</th>
+          <th>傷害</th>
+          <th>治療</th>
+          <th>承受</th>
+          <th>倒下</th>
+          <th>救人</th>
+          <th>元素反應</th>
+          <th>討伐</th>
+        </tr>
+      </thead>
+      <tbody>
+        {view.players.map((p, s) => (
+          <tr key={s} className={`${p.cls}${s === view.you ? ' me' : ''}`}>
+            <td data-label="法師" className="primary">
+              <span aria-hidden="true">{CLASSES[p.cls].icon}</span> {seatName(party, s)}
+              <small className="muted"> {CLASSES[p.cls].name}</small>
+              {p.bot && <span className="chip subtle">電腦</span>}
+              {p.down && !view.ended && <span className="muted">（倒下）</span>}
+            </td>
+            <td data-label="傷害">
+              <span className="raid-dmg-bar" style={{ ['--k' as string]: (p.damage / top).toFixed(3) }}>
+                {p.damage.toLocaleString()}
+              </span>
+            </td>
+            <td data-label="治療">{p.healing.toLocaleString()}</td>
+            <td data-label="承受">{p.taken.toLocaleString()}</td>
+            <td data-label="倒下">{p.downs}</td>
+            <td data-label="救人">{p.revives}</td>
+            <td data-label="元素反應">{p.reactions}</td>
+            <td data-label="討伐">{p.clears}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+/** 評價：照討伐時間和倒下的次數 */
+function grade(view: RaidView): string {
+  const downs = view.players.reduce((n, p) => n + p.downs, 0)
+  const mins = view.clock / 60_000
+  let rank = mins < 3.5 ? 0 : mins < 5 ? 1 : mins < 7.5 ? 2 : 3
+  if (downs > view.players.length) rank++
+  if (downs === 0 && rank > 0) rank--
+  return ['S', 'A', 'B', 'C', 'C'][rank]
+}
+
+/** 結算：贏了沒、打多久、每個人的表現，下面接著「再來一局」的大廳 */
+export function Results({ party, view, onLeave }: { party: RaidRoom; view: RaidView; onLeave: () => void }) {
+  const key = `raid:best:${view.difficulty}:${view.players.length}`
+  // 自己這台裝置的最快紀錄（照難度和人數分開記）；結算畫面出現時讀一次
+  const [old] = useState(() => load<number | null>(key, null))
+  const beaten = view.won && view.you !== null && (old === null || view.clock < old)
+  const record = { best: beaten ? view.clock : old, fresh: beaten && old !== null }
+  useEffect(() => {
+    if (beaten) save(key, view.clock)
+  }, [beaten, key, view.clock])
+  const by = (pick: (p: RaidView['players'][number]) => number) => {
+    const best = view.players.map((p, s) => ({ v: pick(p), s })).sort((a, b) => b.v - a.v)[0]
+    return best && best.v > 0 ? best : null
+  }
+  const damage = by((p) => p.damage)
+  const healing = by((p) => p.healing)
+  const revives = by((p) => p.revives)
+  const hpLeft = Math.ceil((view.boss.hp / Math.max(1, view.boss.maxHp)) * 100)
+  const difficulty = DIFFICULTIES.find((d) => d.value === view.difficulty)?.label ?? ''
+  return (
+    <div className="raid-layer raid-center">
+      <div className={`raid-panel raid-result${view.won ? ' won' : ' lost'}`}>
+        <h2>{view.won ? '討伐成功！' : '討伐失敗…'}</h2>
+        {view.won ? (
+          <p className="raid-final">
+            <span className="raid-grade">{grade(view)}</span>
+            <span>
+              {difficulty}・用時 <strong>{formatTime(view.clock)}</strong>
+              {record.fresh && <em> 新紀錄！</em>}
+              <br />
+              <span className="muted">
+                癱瘓巨像 {view.staggers} 次
+                {view.best !== null && `・房間最快 ${formatTime(view.best)}`}
+                {record.best !== null && `・你的最快 ${formatTime(record.best)}`}
+              </span>
+            </span>
+          </p>
+        ) : (
+          <p className="raid-final">
+            <span>
+              {BOSS_NAME}還剩 <strong>{hpLeft}%</strong> 生命（第{['一', '二', '三'][view.boss.phase - 1]}階段・{PHASE_NAMES[view.boss.phase - 1]}），撐了 {formatTime(view.clock)}。
+              <br />
+              <span className="muted">試試不同流派的組合、多用衝刺穿過攻擊，或把難度調低一點。</span>
+            </span>
+          </p>
+        )}
+        {(damage || healing || revives) && (
+          <p className="raid-mvp">
+            {damage && (
+              <span>
+                最高傷害：<strong>{seatName(party, damage.s)}</strong>（{damage.v.toLocaleString()}）
+              </span>
+            )}
+            {healing && (
+              <span>
+                最多治療：<strong>{seatName(party, healing.s)}</strong>（{healing.v.toLocaleString()}）
+              </span>
+            )}
+            {revives && (
+              <span>
+                救人最多：<strong>{seatName(party, revives.s)}</strong>（{revives.v} 次）
+              </span>
+            )}
+          </p>
+        )}
+        <Scoreboard party={party} view={view} />
+        <PartyLobby party={party} options={<Options party={party} />} />
+        <PartyNotice party={party} />
+        <details className="raid-details">
+          <summary>聊天</summary>
+          <ChatBox party={party} />
+        </details>
+        <div className="raid-actions raid-sticky">
+          <button type="button" className="secondary" onClick={onLeave}>
+            離開房間
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** 對戰中按 Esc：比賽不會停，只是打開選單 */
+export function PauseMenu({
+  party,
+  touch,
+  sensitivity,
+  onSensitivity,
+  quality,
+  onQuality,
+  onResume,
+  onLeave,
+  extra,
+}: {
+  party: RaidRoom
+  touch: boolean
+  sensitivity: number
+  onSensitivity: (v: number) => void
+  quality: QualitySetting
+  onQuality: (q: QualitySetting) => void
+  onResume: () => void
+  onLeave: () => void
+  extra?: ReactNode
+}) {
+  return (
+    <div className="raid-layer raid-center">
+      <div className="raid-panel raid-pause">
+        <h2>選單</h2>
+        <p className="raid-help">線上對戰不會暫停，你的角色還站在原地！</p>
+        <button type="button" onClick={onResume}>
+          回到對戰
+        </button>
+        <label className="raid-range">
+          <span>瞄準靈敏度 {sensitivity.toFixed(1)}</span>
+          <input type="range" min={0.3} max={2.5} step={0.1} value={sensitivity} onChange={(e) => onSensitivity(Number(e.target.value))} />
+        </label>
+        <Segmented label="畫質" value={quality} options={QUALITIES} onChange={onQuality} />
+        {extra}
+        <details className="raid-details">
+          <summary>怎麼玩</summary>
+          <ControlsHelp touch={touch} />
+        </details>
+        <ChatBox party={party} />
+        {party.isHost && (
+          <button type="button" className="secondary" onClick={() => window.confirm('中止這一局，大家回到大廳？') && party.abort()}>
+            中止這局
+          </button>
+        )}
+        <button type="button" className="secondary" onClick={() => window.confirm('離開這個房間？') && onLeave()}>
+          離開房間
+        </button>
+      </div>
+    </div>
+  )
+}
