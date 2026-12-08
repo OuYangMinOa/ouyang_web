@@ -1,0 +1,1768 @@
+/* 星穹討伐：整個畫面都是遊戲，蓋住網站的頁首和側邊欄；儀表、選單浮在 3D 畫面上。
+   面板、儀表的底色和字用網站的顏色（亮色、深色、各種風格都跟著變）；四個流派的顏色用 --ev-* 和 --warn。 */
+.raid-root {
+  --r-pad: 12px;
+  --r-top: max(var(--r-pad), env(safe-area-inset-top));
+  --r-bottom: max(var(--r-pad), env(safe-area-inset-bottom));
+  --r-left: max(var(--r-pad), env(safe-area-inset-left));
+  --r-right: max(var(--r-pad), env(safe-area-inset-right));
+  --r-glass: color-mix(in srgb, var(--surface) 84%, transparent);
+  --r-line: color-mix(in srgb, var(--border) 85%, transparent);
+  --raid-fire: var(--ev-orange);
+  --raid-frost: var(--ev-blue);
+  --raid-storm: var(--ev-purple);
+  --raid-light: var(--warn);
+  /* 直接疊在 3D 畫面上的字和記號（準星、傷害數字、倒數的大字）：場景永遠是夜空，
+     所以這一組不跟著主題變，亮色和深色都用一樣的亮色 */
+  --r-ink: rgb(255 255 255 / 0.96);
+  --r-ink-shadow: rgb(0 0 0 / 0.85);
+  --r-on-fire: #ffa25e;
+  --r-on-frost: #8fe2ff;
+  --r-on-storm: #cdb6ff;
+  --r-on-light: #ffe89c;
+  --r-on-heal: #9dffb4;
+  --r-on-hurt: #ff7b7b;
+  --r-on-warn: #ffd166;
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text-h);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.raid-view,
+.raid-view canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.raid-root [hidden] {
+  display: none !important;
+}
+
+.raid-root .pyro {
+  --cls: var(--raid-fire);
+}
+.raid-root .cryo {
+  --cls: var(--raid-frost);
+}
+.raid-root .storm {
+  --cls: var(--raid-storm);
+}
+.raid-root .lumen {
+  --cls: var(--raid-light);
+}
+
+/* 載入中：3D 畫面做出來之前蓋住整個畫面 */
+.raid-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  box-sizing: border-box;
+  padding: var(--r-top) var(--r-right) var(--r-bottom) var(--r-left);
+  background: var(--bg);
+  color: var(--text);
+  text-align: center;
+}
+.raid-loading strong {
+  font-size: 22px;
+  color: var(--text-h);
+}
+.raid-loading span {
+  max-width: 28em;
+  font-size: 14px;
+  line-height: 1.6;
+  text-wrap: balance;
+}
+.raid-loading-bar {
+  width: min(260px, 70%);
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+.raid-loading-bar::after {
+  content: '';
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: raid-loading 1.1s ease-in-out infinite;
+}
+@keyframes raid-loading {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.raid-chip {
+  background: var(--r-glass);
+  border: 1px solid var(--r-line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: var(--text-h);
+}
+
+/* 上方：左邊離開，右邊按鈕 */
+.raid-top {
+  position: absolute;
+  top: var(--r-top);
+  left: var(--r-left);
+  right: var(--r-right);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 7;
+}
+.raid-top > * {
+  pointer-events: auto;
+}
+.raid-top-start,
+.raid-top-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.raid-top .raid-chip {
+  padding: 8px 12px;
+  font-weight: 700;
+  font-size: 14px;
+}
+button.raid-icon {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 12px;
+  font-size: 18px;
+  line-height: 1;
+  background: var(--r-glass);
+  color: var(--text-h);
+  border: 1px solid var(--r-line);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+button.raid-icon:hover,
+button.raid-icon.on {
+  border-color: var(--accent);
+}
+
+/* ───────── 儀表 ───────── */
+.raid-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 巨像：名字、血、韌性、身上的元素、正在出的招 */
+.raid-boss {
+  position: absolute;
+  top: var(--r-top);
+  left: 50%;
+  width: min(580px, calc(100% - 420px));
+  transform: translateX(-50%);
+  display: grid;
+  gap: 5px;
+}
+.raid-boss-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--r-ink);
+  text-shadow: 0 1px 4px var(--r-ink-shadow);
+  font-size: 13px;
+}
+.raid-boss-head strong {
+  font-size: 17px;
+  letter-spacing: 0.08em;
+}
+.raid-boss-phase {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 12px;
+}
+.raid-boss-num {
+  margin-left: auto;
+  font-weight: 700;
+}
+.raid-time {
+  min-width: 3.2em;
+  text-align: right;
+  opacity: 0.85;
+}
+.raid-boss-hp,
+.raid-stagger,
+.raid-me-hp,
+.raid-party-hp,
+.raid-party-ult,
+.raid-mark-bar,
+.raid-revive b,
+.raid-fallen b {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: var(--r-glass);
+  border: 1px solid var(--r-line);
+  box-sizing: border-box;
+}
+.raid-boss-hp > *,
+.raid-stagger > i,
+.raid-me-hp > i,
+.raid-me-hp > b,
+.raid-party-hp > *,
+.raid-party-ult > i,
+.raid-mark-bar > i,
+.raid-revive i,
+.raid-fallen i,
+.raid-atk > i {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+.raid-boss-hp {
+  height: 16px;
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+.raid-boss-hp > b {
+  background: color-mix(in srgb, var(--text-h) 55%, transparent);
+}
+.raid-boss-hp > i {
+  background: linear-gradient(90deg, var(--danger), color-mix(in srgb, var(--danger) 70%, var(--warn)));
+}
+.raid-boss.p2 .raid-boss-hp > i {
+  background: linear-gradient(90deg, var(--raid-storm), var(--danger));
+}
+.raid-boss.p3 .raid-boss-hp > i {
+  background: linear-gradient(90deg, var(--danger), var(--raid-fire));
+}
+.raid-boss.immune .raid-boss-hp > i {
+  background: var(--text);
+}
+/* 換階段的地方 */
+.raid-boss-hp > em {
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  inset-inline: auto;
+  transform: none;
+  background: var(--surface);
+  opacity: 0.8;
+}
+.raid-stagger {
+  height: 13px;
+  border-radius: 7px;
+}
+.raid-stagger > i {
+  background: var(--warn);
+}
+.raid-stagger.broken > i {
+  background: var(--ok);
+}
+.raid-stagger > span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 700;
+  color: var(--text-h);
+}
+.raid-boss.exposed .raid-stagger,
+.raid-boss.staggered .raid-stagger {
+  border-color: var(--ok);
+  animation: raid-pulse 0.7s ease-in-out infinite alternate;
+}
+.raid-status {
+  display: flex;
+  gap: 4px;
+  min-height: 0;
+}
+.raid-status > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--r-glass);
+  border: 1px solid var(--r-line);
+  font-size: 12px;
+  color: var(--text-h);
+}
+.raid-status small {
+  font-size: 11px;
+}
+.raid-atk {
+  position: relative;
+  justify-self: center;
+  overflow: hidden;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 5px 14px;
+  border-radius: 10px;
+  background: var(--r-glass);
+  border: 1px solid var(--danger);
+  box-shadow: var(--shadow);
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text);
+}
+.raid-atk > i {
+  background: color-mix(in srgb, var(--danger) 26%, transparent);
+}
+.raid-atk strong,
+.raid-atk span {
+  position: relative;
+}
+.raid-atk strong {
+  margin-right: 8px;
+  color: var(--danger);
+  font-size: 15px;
+}
+.raid-atk.nova {
+  border-width: 2px;
+  font-size: 15px;
+  animation: raid-pulse 0.5s ease-in-out infinite alternate;
+}
+
+/* 隊伍：左邊一排 */
+.raid-party {
+  position: absolute;
+  top: calc(var(--r-top) + 56px);
+  left: var(--r-left);
+  display: grid;
+  gap: 6px;
+  width: 168px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.raid-party > li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: var(--r-glass);
+  border: 1px solid var(--r-line);
+  border-left: 3px solid var(--cls, var(--r-line));
+  color: var(--text-h);
+}
+.raid-party > li.me {
+  border-color: var(--accent);
+  border-left-color: var(--cls);
+}
+.raid-party > li.down {
+  border-color: var(--danger);
+  animation: raid-pulse 0.6s ease-in-out infinite alternate;
+}
+.raid-party-icon {
+  font-size: 18px;
+  line-height: 1;
+}
+.raid-party-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.raid-party-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 700;
+}
+.raid-party-hp {
+  height: 7px;
+  border-radius: 4px;
+}
+.raid-party-hp > i {
+  background: var(--ok);
+}
+/* 護盾：疊在血條上緣的一條 */
+.raid-party-hp > b,
+.raid-me-hp > b {
+  bottom: auto;
+  height: 40%;
+  background: var(--raid-light);
+}
+.raid-party > li.down .raid-party-hp > i {
+  background: var(--danger);
+}
+.raid-party-ult {
+  height: 4px;
+  border-radius: 2px;
+}
+.raid-party-ult > i {
+  background: var(--cls, var(--accent));
+}
+.raid-party > li.ult .raid-party-ult {
+  box-shadow: 0 0 6px var(--cls);
+}
+.raid-party > li.down .raid-party-ult > i {
+  background: var(--ok);
+}
+
+/* 自己：衝刺、血、四招 */
+.raid-me {
+  position: absolute;
+  left: 50%;
+  bottom: var(--r-bottom);
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: min(360px, calc(100% - 24px));
+}
+.raid-dashes {
+  display: flex;
+  gap: 5px;
+}
+.raid-dashes > i {
+  width: 34px;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--r-ink), var(--r-ink)) no-repeat;
+  background-size: 100% 100%;
+  box-shadow: 0 0 0 1px var(--r-ink-shadow);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+.raid-me-hp {
+  width: 100%;
+  height: 20px;
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.raid-me-hp > i {
+  background: var(--ok);
+}
+.raid-me.low .raid-me-hp > i {
+  background: var(--danger);
+}
+.raid-me.low .raid-me-hp {
+  animation: raid-pulse 0.5s ease-in-out infinite alternate;
+}
+.raid-me-hp > span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-h);
+}
+.raid-slots {
+  display: flex;
+  gap: 8px;
+}
+.raid-slot {
+  --k: 0;
+  position: relative;
+  width: 58px;
+  height: 58px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: var(--r-glass);
+  border: 2px solid var(--r-line);
+  box-shadow: var(--shadow);
+  color: var(--text-h);
+}
+.raid-slot.ready {
+  border-color: var(--cls, var(--accent));
+}
+.raid-me .raid-slot.ready {
+  border-color: var(--cls);
+}
+.raid-slot.ult.ready {
+  animation: raid-glow 0.9s ease-in-out infinite alternate;
+}
+.raid-slot.charging,
+.raid-slot.active {
+  border-color: var(--accent);
+}
+/* 冷卻：一塊順時針轉走的遮罩 */
+.raid-slot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  background: conic-gradient(transparent calc((1 - var(--k)) * 360deg), var(--scrim) 0);
+  opacity: calc(min(1, var(--k) * 1000));
+}
+.raid-slot-icon {
+  font-size: 26px;
+  line-height: 1;
+}
+.raid-slot-cd {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--r-ink);
+  text-shadow: 0 1px 3px var(--r-ink-shadow);
+}
+.raid-slot kbd {
+  position: absolute;
+  top: -8px;
+  left: -6px;
+  z-index: 2;
+  min-width: 18px;
+  padding: 1px 4px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.3;
+  text-align: center;
+}
+.raid-slot-name {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--r-ink);
+  text-shadow: 0 1px 3px var(--r-ink-shadow);
+}
+.raid-root:not(.touch) .raid-me {
+  bottom: calc(var(--r-bottom) + 18px);
+}
+
+/* 準星 */
+.raid-cross {
+  position: absolute;
+  left: 50%;
+  top: calc(50% - var(--r-lift, 0px));
+  width: 0;
+  height: 0;
+}
+.raid-cross > i {
+  position: absolute;
+  left: -2px;
+  top: -2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--r-ink);
+  box-shadow: 0 0 2px var(--r-ink-shadow);
+}
+.raid-cross > b {
+  position: absolute;
+  left: -13px;
+  top: -13px;
+  width: 26px;
+  height: 26px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--r-ink);
+  opacity: 0.55;
+  box-shadow:
+    0 0 2px var(--r-ink-shadow),
+    inset 0 0 2px var(--r-ink-shadow);
+  transition:
+    transform 0.1s,
+    border-color 0.1s;
+}
+.raid-cross.on1 > b {
+  opacity: 0.95;
+  transform: scale(0.85);
+}
+.raid-cross.on2 > b {
+  opacity: 1;
+  border-color: var(--r-on-warn);
+  transform: scale(0.7);
+}
+.raid-cross.on3 > b {
+  opacity: 1;
+  border-color: var(--r-on-storm);
+  transform: scale(0.8);
+}
+/* 打中了：一個叉 */
+.raid-cross.hit::before,
+.raid-cross.hit::after {
+  content: '';
+  position: absolute;
+  left: -11px;
+  top: -1px;
+  width: 22px;
+  height: 2px;
+  background: var(--r-ink);
+  box-shadow: 0 0 2px var(--r-ink-shadow);
+  transform: rotate(45deg);
+}
+.raid-cross.hit::after {
+  transform: rotate(-45deg);
+}
+.raid-cross.hit.crit::before,
+.raid-cross.hit.crit::after {
+  left: -15px;
+  width: 30px;
+  height: 3px;
+  background: var(--r-on-warn);
+}
+.raid-charge {
+  --k: 0;
+  position: absolute;
+  left: 50%;
+  top: calc(50% - var(--r-lift, 0px));
+  width: 54px;
+  height: 54px;
+  margin: -27px 0 0 -27px;
+  border-radius: 50%;
+  background: conic-gradient(var(--r-on-fire) calc(var(--k) * 360deg), transparent 0);
+  mask: radial-gradient(circle, transparent 21px, #000 22px);
+  -webkit-mask: radial-gradient(circle, transparent 21px, #000 22px);
+}
+.raid-charge.full {
+  background: var(--r-on-warn);
+  animation: raid-pulse 0.25s ease-in-out infinite alternate;
+}
+
+/* 警告：跳！離開紅圈！快躲進結界！ */
+.raid-alert {
+  position: absolute;
+  left: 50%;
+  top: calc(38% - var(--r-lift, 0px));
+  transform: translateX(-50%);
+  padding: 4px 18px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--danger) 82%, transparent);
+  color: var(--on-accent);
+  font-size: clamp(20px, 4.2vmin, 34px);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  animation: raid-pulse 0.3s ease-in-out infinite alternate;
+}
+.raid-alert.jump {
+  background: color-mix(in srgb, var(--warn) 88%, transparent);
+}
+
+.raid-revive,
+.raid-fallen {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  padding: 8px 16px;
+  border-radius: 12px;
+  background: var(--r-glass);
+  border: 1px solid var(--r-line);
+  box-shadow: var(--shadow);
+  color: var(--text-h);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+}
+.raid-revive {
+  top: 72%;
+  border-color: var(--ok);
+}
+.raid-fallen {
+  top: 40%;
+  border-color: var(--danger);
+}
+.raid-fallen strong {
+  font-size: 22px;
+  color: var(--danger);
+}
+.raid-revive b,
+.raid-fallen b {
+  width: 180px;
+  max-width: 100%;
+  height: 8px;
+  border-radius: 4px;
+}
+.raid-revive i,
+.raid-fallen i {
+  background: var(--ok);
+}
+
+/* 跟著場景的標記 */
+.raid-mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  color: var(--r-ink);
+  text-shadow: 0 1px 3px var(--r-ink-shadow);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  will-change: transform;
+}
+.raid-mark-icon {
+  font-size: 18px;
+  line-height: 1;
+}
+.raid-mark-icon:empty,
+.raid-mark-name:empty {
+  display: none;
+}
+.raid-mark-bar {
+  width: 46px;
+  height: 5px;
+  border-radius: 3px;
+}
+.raid-mark-bar > i {
+  background: var(--ok);
+}
+.raid-mark.ally .raid-mark-name {
+  color: color-mix(in srgb, var(--cls, var(--r-ink)) 45%, var(--r-ink));
+}
+.raid-mark.down .raid-mark-icon {
+  font-size: 24px;
+  animation: raid-pulse 0.5s ease-in-out infinite alternate;
+}
+.raid-mark.down .raid-mark-name {
+  color: var(--r-on-hurt);
+}
+.raid-mark.safe .raid-mark-name {
+  color: var(--r-on-heal);
+  font-size: 14px;
+}
+.raid-mark.safe .raid-mark-icon {
+  font-size: 26px;
+}
+.raid-mark.safe .raid-mark-bar > i,
+.raid-mark.add .raid-mark-bar > i {
+  background: var(--danger);
+}
+.raid-mark.dew .raid-mark-bar,
+.raid-mark.ally.off {
+  display: none;
+}
+.raid-mark.add:not(.off) .raid-mark-icon,
+.raid-mark.add:not(.off) .raid-mark-name {
+  display: none;
+}
+.raid-mark-arrow {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  margin: -6px 0 0 -5px;
+  border-style: solid;
+  border-width: 6px 0 6px 10px;
+  border-color: transparent transparent transparent var(--r-ink);
+  filter: drop-shadow(0 0 2px var(--r-ink-shadow));
+  display: none;
+}
+.raid-mark.off .raid-mark-arrow {
+  display: block;
+}
+
+/* 傷害數字（game.ts 直接放進畫面） */
+.raid-numbers {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+.raid-num {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-size: 1em;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--r-ink);
+  opacity: 0.8;
+  text-shadow:
+    0 1px 0 var(--r-ink-shadow),
+    0 0 4px var(--r-ink-shadow);
+  will-change: transform, opacity;
+}
+.raid-num.mine {
+  font-size: 1.4em;
+}
+.raid-num.e0 {
+  color: var(--r-on-fire);
+}
+.raid-num.e1 {
+  color: var(--r-on-frost);
+}
+.raid-num.e2 {
+  color: var(--r-on-storm);
+}
+.raid-num.e3 {
+  color: var(--r-on-light);
+}
+.raid-num.crit,
+.raid-num.weak {
+  font-size: 1.8em;
+}
+.raid-num.dot {
+  font-size: 0.87em;
+  opacity: 0.75;
+}
+.raid-num.react {
+  font-size: 1.6em;
+  color: var(--r-ink);
+  letter-spacing: 0.04em;
+}
+.raid-num.hurt {
+  color: var(--r-on-hurt);
+  font-size: 1.6em;
+}
+.raid-num.heal {
+  color: var(--r-on-heal);
+  font-size: 1.13em;
+}
+
+/* 大字：倒數、巨像甦醒、癱瘓、換階段 */
+.raid-countdown,
+.raid-intro,
+.raid-banner {
+  position: absolute;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  color: var(--r-ink);
+  text-shadow: 0 4px 16px var(--r-ink-shadow);
+  text-align: center;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.raid-countdown {
+  top: 36%;
+  font-size: clamp(64px, 16vmin, 140px);
+  font-weight: 800;
+  animation: raid-pop 0.9s ease-out both;
+}
+.raid-intro {
+  top: 30%;
+  animation: raid-fade 1.2s ease-out both;
+}
+.raid-intro strong,
+.raid-banner strong {
+  font-size: clamp(30px, 7vmin, 64px);
+  letter-spacing: 0.2em;
+  margin-right: -0.2em;
+}
+.raid-intro span,
+.raid-banner span {
+  font-size: clamp(14px, 2.6vmin, 20px);
+  letter-spacing: 0.3em;
+  margin-right: -0.3em;
+}
+.raid-banner {
+  top: 21%;
+  animation: raid-banner 2.8s ease-out both;
+}
+.raid-banner.good strong {
+  color: var(--r-on-warn);
+}
+.raid-banner.danger strong {
+  color: var(--r-on-hurt);
+}
+.raid-toast {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--r-top) + 118px);
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 8px 16px;
+  font-weight: 700;
+  font-size: 14px;
+  pointer-events: none;
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+  text-align: center;
+  animation: raid-in 0.2s ease-out;
+}
+.raid-ready-note {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--r-bottom) + 150px);
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 6px 14px;
+  font-size: 13px;
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+  text-align: center;
+  pointer-events: none;
+}
+.raid-watch {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--r-bottom) + 12px);
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+}
+.raid-watch button {
+  min-height: 40px;
+}
+.raid-offline {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--r-top) + 160px);
+  transform: translateX(-50%);
+  z-index: 7;
+  padding: 6px 14px;
+  color: var(--danger);
+}
+
+/* 點一下鎖定滑鼠 */
+button.raid-click {
+  position: absolute;
+  left: 50%;
+  top: 58%;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  display: grid;
+  gap: 4px;
+  padding: 14px 22px;
+  border-radius: 14px;
+  background: var(--r-glass);
+  color: var(--text-h);
+  border: 1px solid var(--accent);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+button.raid-click strong {
+  font-size: 17px;
+}
+button.raid-click span {
+  font-size: 13px;
+  color: var(--text);
+}
+
+/* ───────── 選單、選流派、戰況、結算 ───────── */
+.raid-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  box-sizing: border-box;
+  padding: calc(var(--r-top) + 54px) var(--r-right) var(--r-bottom) var(--r-left);
+  pointer-events: none;
+}
+.raid-center {
+  align-items: center;
+  justify-content: center;
+  padding-top: var(--r-top);
+  background: var(--scrim);
+  pointer-events: auto;
+}
+.raid-panel {
+  pointer-events: auto;
+  touch-action: pan-y;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(480px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: 18px 20px 20px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface) 93%, transparent);
+  border: 1px solid var(--r-line);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--text);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.raid-panel h1,
+.raid-panel h2,
+.raid-panel h3 {
+  margin: 0;
+  color: var(--text-h);
+}
+.raid-panel p {
+  margin: 0;
+}
+.raid-title {
+  font-size: 26px;
+}
+.raid-help {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+}
+div.raid-help {
+  display: grid;
+  gap: 8px;
+}
+.raid-details > summary {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--text-h);
+}
+.raid-details[open] > summary {
+  margin-bottom: 6px;
+}
+.raid-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.raid-actions button {
+  flex: 1 1 auto;
+  min-height: 44px;
+}
+/* 主要按鈕黏在面板底部 */
+.raid-sticky {
+  position: sticky;
+  bottom: -20px;
+  margin: 0 -20px -20px;
+  padding: 10px 20px 20px;
+  background: linear-gradient(transparent, var(--surface) 30%);
+}
+button.raid-start {
+  min-height: 52px;
+  font-size: 18px;
+  font-weight: 700;
+}
+.raid-guide {
+  display: grid;
+  gap: 10px;
+}
+
+/* 流派的介紹 */
+.raid-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--cls);
+  background: color-mix(in srgb, var(--cls) 7%, var(--surface));
+}
+.raid-card p {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.raid-card-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.raid-card-head strong {
+  font-size: 17px;
+  color: var(--text-h);
+}
+.raid-card-head .muted {
+  margin-left: auto;
+  font-size: 13px;
+}
+.raid-spells {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.raid-spells li {
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  gap: 8px;
+  align-items: start;
+}
+.raid-spell-icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  border: 1px solid var(--cls);
+  background: var(--surface);
+  font-size: 18px;
+}
+.raid-spells strong {
+  color: var(--text-h);
+}
+.raid-spells kbd {
+  margin: 0 6px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font: inherit;
+  font-size: 11px;
+}
+.raid-spells small {
+  font-size: 12px;
+}
+
+/* 選流派 */
+.raid-side.raid-layer,
+.raid-select {
+  justify-content: flex-start;
+}
+.raid-select .raid-panel {
+  width: min(520px, 100%);
+}
+.raid-select-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.raid-select-timer {
+  padding: 4px 12px;
+  font-weight: 700;
+}
+.raid-classes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+button.raid-class {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-height: 84px;
+  padding: 8px 4px;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text-h);
+  border: 2px solid var(--border);
+}
+button.raid-class.active {
+  border-color: var(--cls);
+  background: color-mix(in srgb, var(--cls) 14%, var(--surface));
+}
+button.raid-class:disabled {
+  opacity: 0.75;
+}
+.raid-class-icon {
+  font-size: 26px;
+  line-height: 1.1;
+}
+.raid-class strong {
+  font-size: 14px;
+}
+.raid-class small {
+  font-size: 12px;
+  color: var(--text);
+}
+.raid-class em {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  font-style: normal;
+  font-size: 11px;
+  color: var(--text);
+}
+.raid-roster {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.raid-roster li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--cls);
+  font-size: 14px;
+}
+.raid-roster li.me {
+  border-color: var(--accent);
+  border-left-color: var(--cls);
+}
+.raid-roster li > :last-child {
+  margin-left: auto;
+}
+.raid-roster .chip {
+  margin: 0 0 0 auto;
+}
+.raid-name {
+  font-weight: 700;
+  color: var(--text-h);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.raid-ok {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+/* 戰況、結算 */
+.raid-board-panel,
+.raid-result {
+  width: min(760px, 100%);
+}
+.raid-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.raid-table th,
+.raid-table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.raid-table th {
+  font-size: 13px;
+  font-weight: 500;
+}
+.raid-table td .chip {
+  margin: 0 0 0 6px;
+}
+.raid-table tr.me td.primary {
+  color: var(--accent);
+  font-weight: 700;
+}
+.raid-dmg-bar {
+  --k: 0;
+  display: inline-block;
+  min-width: 84px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--cls) 30%, transparent) calc(var(--k) * 100%), transparent 0);
+  color: var(--text-h);
+  font-weight: 700;
+}
+/* 結算裡的「再來一局」和上面的表格一樣寬 */
+.raid-result .party-lobby {
+  max-width: none;
+}
+.raid-result h2 {
+  font-size: 28px;
+}
+.raid-result.won h2 {
+  color: var(--ok);
+}
+.raid-result.lost h2 {
+  color: var(--danger);
+}
+.raid-final {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  line-height: 1.6;
+}
+.raid-final strong {
+  color: var(--text-h);
+  font-size: 18px;
+}
+.raid-final em {
+  font-style: normal;
+  font-weight: 700;
+  color: var(--accent);
+}
+.raid-grade {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  border: 2px solid var(--accent);
+  color: var(--accent);
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1;
+}
+.raid-mvp {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 14px;
+}
+.raid-mvp strong {
+  color: var(--text-h);
+}
+.raid-pause {
+  width: min(420px, 100%);
+}
+.raid-pause > button {
+  min-height: 44px;
+}
+.raid-range {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}
+.raid-range input {
+  width: 100%;
+  min-height: 40px;
+}
+
+/* ───────── 手機觸控：左下搖桿、右半邊拖曳瞄準、右下按鈕 ───────── */
+.raid-touch {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+.raid-touch-move,
+.raid-touch-look {
+  position: absolute;
+  bottom: 0;
+  pointer-events: auto;
+  touch-action: none;
+}
+.raid-touch-move {
+  left: 0;
+  width: 45%;
+  height: 60%;
+}
+.raid-touch-look {
+  right: 0;
+  width: 55%;
+  top: calc(var(--r-top) + 54px);
+}
+.raid-stick-hint {
+  position: absolute;
+  left: calc(var(--r-left) + 30px);
+  bottom: calc(var(--r-bottom) + 120px);
+  width: 90px;
+  height: 90px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px dashed var(--r-line);
+  color: var(--text);
+  font-size: 13px;
+  background: color-mix(in srgb, var(--surface) 30%, transparent);
+}
+.raid-stick {
+  position: fixed;
+  width: 110px;
+  height: 110px;
+  margin: -55px 0 0 -55px;
+  border-radius: 50%;
+  border: 2px solid var(--r-line);
+  background: color-mix(in srgb, var(--surface) 35%, transparent);
+  pointer-events: none;
+}
+.raid-stick span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -24px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.85;
+}
+.raid-touch-buttons {
+  position: absolute;
+  right: var(--r-right);
+  bottom: calc(var(--r-bottom) + 104px);
+  display: grid;
+  grid-template-columns: 56px 56px 84px;
+  grid-template-rows: 56px 56px 56px;
+  gap: 8px;
+  pointer-events: none;
+}
+button.raid-btn {
+  pointer-events: auto;
+  touch-action: none;
+  min-height: 0;
+  padding: 0;
+  border-radius: 16px;
+  font-size: 14px;
+  font-weight: 700;
+  background: var(--r-glass);
+  color: var(--text-h);
+  border: 1px solid var(--r-line);
+}
+button.raid-btn.fire {
+  grid-column: 3;
+  grid-row: 2 / span 2;
+  align-self: center;
+  height: 84px;
+  border-radius: 50%;
+  border: 2px solid var(--cls);
+  font-size: 30px;
+}
+button.raid-btn.s2 {
+  grid-column: 3;
+  grid-row: 1;
+  font-size: 24px;
+}
+button.raid-btn.s1 {
+  grid-column: 2;
+  grid-row: 2;
+  font-size: 24px;
+}
+button.raid-btn.ult {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 24px;
+  border-color: var(--cls);
+}
+button.raid-btn.dash {
+  grid-column: 2;
+  grid-row: 3;
+}
+button.raid-btn.jump {
+  grid-column: 1;
+  grid-row: 3;
+}
+button.raid-btn.revive {
+  grid-column: 1;
+  grid-row: 2;
+  border: 2px solid var(--ok);
+  color: var(--ok);
+}
+button.raid-btn.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+/* 觸控版面：自己的血和四招縮小，放在搖桿和按鈕中間最底下那一排 */
+.raid-root.touch .raid-me {
+  width: min(250px, calc(100% - 24px));
+  gap: 4px;
+}
+.raid-root.touch .raid-me-hp {
+  height: 16px;
+}
+.raid-root.touch .raid-slot {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+}
+.raid-root.touch .raid-slot-icon {
+  font-size: 19px;
+}
+.raid-root.touch .raid-slot-name {
+  display: none;
+}
+.raid-root.touch .raid-slot-cd {
+  font-size: 13px;
+}
+.raid-root.touch .raid-ready-note {
+  bottom: auto;
+  top: 56%;
+}
+
+@keyframes raid-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -4px);
+  }
+}
+@keyframes raid-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.6);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes raid-fade {
+  from {
+    opacity: 0;
+    letter-spacing: 0.6em;
+  }
+}
+@keyframes raid-banner {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.25);
+  }
+  10% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes raid-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.6;
+  }
+}
+@keyframes raid-glow {
+  from {
+    box-shadow: 0 0 0 0 var(--cls, var(--accent));
+  }
+  to {
+    box-shadow: 0 0 14px 2px var(--cls, var(--accent));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .raid-loading-bar::after {
+    width: 100%;
+    animation: none;
+    opacity: 0.5;
+  }
+  .raid-countdown,
+  .raid-intro,
+  .raid-banner,
+  .raid-alert,
+  .raid-slot.ult.ready,
+  .raid-party > li.down,
+  .raid-me.low .raid-me-hp,
+  .raid-mark.down .raid-mark-icon,
+  .raid-boss.exposed .raid-stagger,
+  .raid-boss.staggered .raid-stagger,
+  .raid-atk.nova,
+  .raid-charge.full {
+    animation: none;
+  }
+}
+
+/* 上排放不下巨像的血條：移到按鈕下面，隊伍再往下 */
+@media (max-width: 1040px) {
+  .raid-boss {
+    top: calc(var(--r-top) + 52px);
+    width: min(580px, calc(100% - var(--r-left) - var(--r-right)));
+  }
+  .raid-party {
+    top: calc(var(--r-top) + 188px);
+    width: 132px;
+  }
+  .raid-toast {
+    top: calc(var(--r-top) + 188px);
+  }
+  .raid-offline {
+    top: calc(var(--r-top) + 228px);
+  }
+}
+
+@media (max-width: 640px), (max-height: 480px) {
+  button.raid-icon {
+    width: 40px;
+    height: 40px;
+    min-height: 40px;
+    font-size: 16px;
+  }
+  .raid-panel {
+    padding: 14px 16px 16px;
+  }
+  .raid-sticky {
+    bottom: -16px;
+    margin: 0 -16px -16px;
+    padding: 10px 16px 16px;
+  }
+  .raid-boss {
+    top: calc(var(--r-top) + 46px);
+    gap: 3px;
+  }
+  .raid-boss-head strong {
+    font-size: 14px;
+  }
+  .raid-boss-hp {
+    height: 12px;
+  }
+  .raid-stagger {
+    height: 11px;
+  }
+  .raid-atk {
+    font-size: 12px;
+    padding: 3px 10px;
+  }
+  .raid-atk strong {
+    font-size: 13px;
+  }
+  .raid-numbers {
+    font-size: 11px;
+  }
+  /* 隊伍縮小，排在巨像那一塊的下面 */
+  .raid-party {
+    top: calc(var(--r-top) + 158px);
+    width: 96px;
+    gap: 4px;
+  }
+  .raid-toast {
+    top: calc(var(--r-top) + 158px);
+  }
+  .raid-party > li {
+    padding: 3px 6px;
+  }
+  .raid-party-icon {
+    font-size: 14px;
+  }
+  .raid-party-name {
+    font-size: 11px;
+  }
+}
+
+/* 窄螢幕（直的手機） */
+@media (max-width: 520px) {
+  .raid-classes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  button.raid-class {
+    min-height: 68px;
+  }
+  .raid-touch-buttons {
+    grid-template-columns: 50px 50px 72px;
+    grid-template-rows: 50px 50px 50px;
+    gap: 6px;
+  }
+  button.raid-btn.fire {
+    height: 72px;
+  }
+  .raid-final {
+    align-items: flex-start;
+  }
+  .raid-grade {
+    width: 52px;
+    height: 52px;
+    font-size: 32px;
+  }
+}
+
+/* 橫放的手機：畫面很矮 */
+@media (max-height: 480px) {
+  .raid-layer {
+    padding-top: calc(var(--r-top) + 50px);
+  }
+  .raid-center {
+    padding-top: var(--r-top);
+  }
+  /* 巨像那一塊夾在返回鍵和右上的按鈕中間；隊伍排成兩欄、只留圖示和血條 */
+  .raid-boss {
+    top: var(--r-top);
+    left: calc(var(--r-left) + 48px);
+    right: calc(var(--r-right) + 196px);
+    width: auto;
+    max-width: 440px;
+    transform: none;
+  }
+  .raid-party {
+    top: calc(var(--r-top) + 112px);
+    grid-template-columns: repeat(2, 60px);
+    width: auto;
+    gap: 3px;
+  }
+  .raid-party > li {
+    padding: 3px 5px;
+    gap: 4px;
+  }
+  .raid-party-name {
+    display: none;
+  }
+  .raid-toast {
+    top: calc(var(--r-top) + 116px);
+  }
+  .raid-touch-buttons {
+    bottom: calc(var(--r-bottom) + 72px);
+  }
+  .raid-stick-hint {
+    bottom: calc(var(--r-bottom) + 80px);
+  }
+}
+
+/* 窄螢幕的戰況：每個人一張小卡片 */
+@media (max-width: 640px) {
+  table.responsive.raid-table tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: center;
+    gap: 2px 10px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    border-left: 3px solid var(--cls);
+  }
+  table.responsive.raid-table td {
+    display: block;
+    padding: 0;
+    border: 0;
+    font-size: 13px;
+    white-space: normal;
+  }
+  table.responsive.raid-table td[data-label]::before {
+    content: attr(data-label) ' ';
+    flex: none;
+    color: var(--text);
+  }
+  table.responsive.raid-table td.primary {
+    grid-column: 1 / -1;
+    font-size: 14px;
+  }
+  table.responsive.raid-table td.primary::before {
+    content: none;
+  }
+  .raid-dmg-bar {
+    min-width: 0;
+    padding: 0;
+    background: none;
+  }
+}

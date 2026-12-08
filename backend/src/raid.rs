@@ -1,0 +1,3381 @@
+//! 星穹討伐：1～4 人合作打一隻巨大的 boss「渾天巨像」（派對房間的遊戲，房間本身見 `party.rs`；
+//! 畫面、動畫、特效在 `frontend/src/games/raid/`）。
+//!
+//! 和機甲對戰一樣，每個人的角色在自己的瀏覽器裡跑（移動、跳、衝刺），每秒送 20 次狀態；
+//! 但 boss 是伺服器的：什麼時候出哪一招、打在哪裡、誰被打到、扣多少血，全部在這裡算，
+//! 所以每個人看到的是同一場戰鬥，重新整理也接得回來。
+//!
+//! - 時間：對局裡的時間一律是「開打後幾毫秒」（`clock`，開打前是負的），送給用戶端的也是這個，
+//!   用戶端靠 `Action::Ping` 對時。
+//! - boss 的招式（`Kind`）拆成一塊一塊「預告區」（`Zone`）：圓、扇形、往外擴的環、掃過去的光束、轉動的光柱、全場新星。
+//!   每一塊有出現的時間 `t0`、打下去的時間 `t1`（持續型的到 `t2`），整份放在 view 裡，用戶端照時間畫預告和特效。
+//!   打下去的那一刻用每個人最後回報的位置判定（範圍縮一點點，網路慢的人不吃虧）；衝刺有短暫的無敵
+//!   （衝刺次數伺服器自己數，`DASHES` 次、慢慢補），環要跳過去，新星要躲進結界。
+//! - 玩家的法術（`Class::spell`，四種流派各四招）：
+//!   - 飛出去的（炎彈、冰稜、電弧、光矢、冰槍、焚天）由施法的人的瀏覽器判斷打中哪裡（頭、核心、手、星屑），
+//!     打中了送 `Action::Hit`。伺服器檢查這一發有沒有放過（冷卻照 `Spell::cd` 數）、有沒有過期、打了幾下，傷害照表算。
+//!     核心只有露出來的時候（癱瘓、蓄光束）才算弱點。
+//!   - 放在地上或掛在身上的（隕火、霜壁、永冬、雷印、萬雷、癒光陣、聖盾、復甦聖歌…）伺服器自己算（`Field`）。
+//!   - 元素反應：火、霜、雷打中會在 boss 身上留幾秒的印記，另一種元素打上去就觸發（融解、蒸發、超載、碎冰、超導），
+//!     混著打傷害比較高；光打在有印記的 boss 上會替全隊回一點血。
+//! - 韌性：打滿（`Boss::stagger`）boss 會癱瘓幾秒，核心露出來、受到的傷害變多。
+//! - 階段：血量掉到 66%、33% 時放一次全場新星（躲進結界才不會被打），之後換下一階段：招式變多、變快。
+//! - 倒下：血歸零就倒下，隊友站在旁邊按住救人鍵幾秒可以拉起來；每個人另外有幾次「魂火」自己爬起來
+//!   （單人比較多）。所有人都倒下就輸了。
+//! - 電腦隊友完全在伺服器上跑（`Bot`）：自己走位、躲預告區、跳環、救人、放技能，
+//!   狀態和真人的一起放在 `tick` 事件裡，用戶端分不出來。
+
+use std::{
+    collections::{HashMap, VecDeque},
+    f64::consts::{PI, TAU},
+    sync::Arc,
+    time::Duration,
+};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::time::Instant;
+
+use crate::{
+    AppState,
+    party::{Ctx, Parties, PartyGame, Rng, To},
+};
+
+/// 選流派的時間
+const SELECT: Duration = Duration::from_secs(25);
+/// 選完到開打的倒數（boss 甦醒的過場）
+const COUNTDOWN: Duration = Duration::from_secs(6);
+/// 時間上限（毫秒）：到了還沒打倒就輸
+const LIMIT: f64 = 12.0 * 60_000.0;
+const MAX_SEATS: usize = 4;
+/// 場地半徑（玩家走得到的範圍，用戶端 `spec.ts` 的 `ARENA`）
+const ARENA: f64 = 40.0;
+/// boss 身體的半徑：地上的法術圈碰到這個範圍就算打到
+const BOSS_R: f64 = 6.0;
+/// boss 的血量（單人、普通）；多人照 `PARTY_HP` 放大
+const BOSS_HP: f64 = 48_000.0;
+const PARTY_HP: [f64; MAX_SEATS] = [1.0, 2.1, 3.3, 4.6];
+/// 韌性打滿要多少（單人）；多人照 `PARTY_STAGGER` 放大
+const STAGGER: f64 = 300.0;
+const PARTY_STAGGER: [f64; MAX_SEATS] = [1.0, 1.7, 2.4, 3.0];
+/// 癱瘓多久、之後多久不會再累積韌性
+const STAGGER_TIME: f64 = 6500.0;
+const STAGGER_LOCK: f64 = 6000.0;
+/// 衝刺：最多存幾次、多久補一次（用戶端 2.2 秒，寬鬆一點）、無敵多久
+const DASHES: f64 = 3.0;
+const DASH_RECHARGE: f64 = 2000.0;
+const DASH_IFRAME: f64 = 350.0;
+/// 救人：離多近、按住多久
+const REVIVE_REACH: f64 = 3.2;
+const REVIVE_TIME: f64 = 3000.0;
+/// 魂火：倒下後多久自己爬起來
+const SOUL_TIME: f64 = 5000.0;
+/// 大招要存多少、打多少傷害存 1 點、補多少血存 1 點、每秒自己漲多少
+const ULT: f64 = 100.0;
+const ULT_PER_DAMAGE: f64 = 80.0;
+const ULT_PER_HEAL: f64 = 6.0;
+const ULT_PER_SEC: f64 = 0.8;
+/// 星露（地上的補血）：補多少、場上最多幾顆
+const DEW_HEAL: f64 = 30.0;
+const DEW_MAX: usize = 3;
+/// 一則打中通知最多幾發
+const MAX_HITS: usize = 12;
+/// 狀態裡的數字最大多少（亂送的直接丟掉）
+const MAX_VALUE: f64 = 1.0e6;
+
+/// 角色狀態的數字個數：[時間（毫秒）, x, y, z, vx, vy, vz, 身體的方向, 瞄準的水平角, 瞄準的仰角, 旗標]，
+/// 伺服器只看位置和旗標，其他原封不動轉送（用戶端的編碼在 `online.ts`）
+pub const STATE_LEN: usize = 11;
+const X: usize = 1;
+const Y: usize = 2;
+const Z: usize = 3;
+const FLAGS: usize = 10;
+/// 旗標：正在衝刺、按著救人鍵
+const F_DASH: u32 = 2;
+const F_REVIVE: u32 = 4;
+
+/// 打中的部位
+const PART_BODY: u8 = 0;
+const PART_HEAD: u8 = 1;
+const PART_CORE: u8 = 2;
+const PART_HAND_L: u8 = 3;
+const PART_HAND_R: u8 = 4;
+
+/// 傷害數字的記號（用戶端照這個換顏色、加字）
+const MARK_NORMAL: u8 = 0;
+const MARK_CRIT: u8 = 1;
+const MARK_WEAK: u8 = 2;
+const MARK_DOT: u8 = 3;
+const MARK_MELT: u8 = 10;
+const MARK_VAPOR: u8 = 11;
+const MARK_OVERLOAD: u8 = 12;
+const MARK_SHATTER: u8 = 13;
+const MARK_CONDUCT: u8 = 14;
+const MARK_RESONATE: u8 = 15;
+const MARK_DETONATE: u8 = 16;
+
+fn r1(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
+fn r2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+fn r3(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// 角度收到 -π～π
+fn wrap(a: f64) -> f64 {
+    let a = (a + PI).rem_euclid(TAU) - PI;
+    if a == -PI { PI } else { a }
+}
+
+/// 從 (x, z) 看 (px, pz) 的方向：0 是 +z、π/2 是 +x（和 three.js 的 rotation.y 一樣）
+fn angle_to(x: f64, z: f64, px: f64, pz: f64) -> f64 {
+    (px - x).atan2(pz - z)
+}
+
+/// 點到「從 (x, z) 往 yaw 方向、長 len 的線段」的距離
+fn seg_dist(px: f64, pz: f64, x: f64, z: f64, yaw: f64, len: f64) -> f64 {
+    let (dx, dz) = (yaw.sin(), yaw.cos());
+    let t = ((px - x) * dx + (pz - z) * dz).clamp(0.0, len);
+    ((px - x - dx * t).powi(2) + (pz - z - dz * t).powi(2)).sqrt()
+}
+
+fn finite3(v: &[f64; 3]) -> bool {
+    v.iter().all(|n| n.is_finite() && n.abs() < MAX_VALUE)
+}
+
+/// 開局站的位置：在 boss 正面排成一小段弧（用戶端 `spec.ts` 的 `spawnOf` 一樣）
+fn spawn(seat: usize, n: usize) -> (f64, f64) {
+    let a = (seat as f64 - (n as f64 - 1.0) / 2.0) * 0.26;
+    (27.0 * a.sin(), 27.0 * a.cos())
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Difficulty {
+    Easy,
+    #[default]
+    Normal,
+    Hard,
+}
+
+impl Difficulty {
+    /// boss 打人的傷害
+    fn damage(self) -> f64 {
+        match self {
+            Self::Easy => 0.6,
+            Self::Normal => 1.0,
+            Self::Hard => 1.35,
+        }
+    }
+
+    fn hp(self) -> f64 {
+        match self {
+            Self::Easy => 0.8,
+            Self::Normal => 1.0,
+            Self::Hard => 1.25,
+        }
+    }
+
+    /// 招式的前搖放慢（大於 1）或加快
+    fn pace(self) -> f64 {
+        match self {
+            Self::Easy => 1.2,
+            Self::Normal => 1.0,
+            Self::Hard => 0.85,
+        }
+    }
+
+    /// 兩招之間停多久
+    fn gap(self) -> f64 {
+        match self {
+            Self::Easy => 1.35,
+            Self::Normal => 1.0,
+            Self::Hard => 0.7,
+        }
+    }
+
+    /// 每個人有幾次魂火
+    fn souls(self, solo: bool) -> u32 {
+        match (self, solo) {
+            (Self::Easy, true) => 3,
+            (Self::Easy, false) | (Self::Normal, true) => 2,
+            (Self::Normal, false) | (Self::Hard, true) => 1,
+            (Self::Hard, false) => 0,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Options {
+    pub difficulty: Difficulty,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Element {
+    Fire = 0,
+    Frost = 1,
+    Storm = 2,
+    Light = 3,
+}
+
+/// 流派：炎術士、霜語者、雷行者、聖詠者
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Class {
+    Pyro,
+    Cryo,
+    Storm,
+    Lumen,
+}
+
+/// 一招的數值（`frontend/src/games/raid/spec.ts` 的 `CLASSES.*.spells` 要一樣）
+struct Spell {
+    /// 冷卻（毫秒）：用戶端的九成，網路忽快忽慢時不會誤判
+    cd: f64,
+    /// 打中一下的傷害、累積的韌性；伺服器自己算的招式是 0
+    dmg: f64,
+    stagger: f64,
+    /// 一次施法最多打中幾下
+    hits: u32,
+    /// 放出去後多久內打中才算
+    life: f64,
+}
+
+const fn spell(cd: f64, dmg: f64, stagger: f64, hits: u32, life: f64) -> Spell {
+    Spell { cd: cd * 0.9, dmg, stagger, hits, life }
+}
+
+impl Class {
+    const ALL: [Self; 4] = [Self::Pyro, Self::Cryo, Self::Storm, Self::Lumen];
+
+    fn max_hp(self) -> f64 {
+        if self == Self::Cryo { 120.0 } else { 100.0 }
+    }
+
+    fn element(self) -> Element {
+        match self {
+            Self::Pyro => Element::Fire,
+            Self::Cryo => Element::Frost,
+            Self::Storm => Element::Storm,
+            Self::Lumen => Element::Light,
+        }
+    }
+
+    /// 四招：0 是普通攻擊、1 和 2 是技能、3 是大招
+    fn spell(self, slot: usize) -> Spell {
+        match (self, slot) {
+            // 炎彈（按住蓄成爆炎彈：160 傷害、14 韌性）
+            (Self::Pyro, 0) => spell(420.0, 42.0, 2.0, 1, 2500.0),
+            // 隕火：1.1 秒後砸下來，留一片火海
+            (Self::Pyro, 1) => spell(9000.0, 0.0, 0.0, 0, 0.0),
+            // 烈焰突進：衝一段、之後幾秒傷害變高
+            (Self::Pyro, 2) => spell(11_000.0, 0.0, 0.0, 0, 0.0),
+            // 焚天：持續 3.2 秒的光束，每 0.2 秒一下
+            (Self::Pyro, _) => spell(0.0, 95.0, 4.0, 17, 4400.0),
+            // 冰稜：連發
+            (Self::Cryo, 0) => spell(200.0, 28.0, 1.0, 1, 2000.0),
+            // 冰槍
+            (Self::Cryo, 1) => spell(7000.0, 360.0, 34.0, 1, 2500.0),
+            // 霜壁結界
+            (Self::Cryo, 2) => spell(16_000.0, 0.0, 0.0, 0, 0.0),
+            // 永冬
+            (Self::Cryo, _) => spell(0.0, 0.0, 0.0, 0, 0.0),
+            // 電弧：瞬間命中
+            (Self::Storm, 0) => spell(340.0, 44.0, 2.5, 1, 900.0),
+            // 雷躍
+            (Self::Storm, 1) => spell(6000.0, 0.0, 0.0, 0, 0.0),
+            // 雷印
+            (Self::Storm, 2) => spell(12_000.0, 0.0, 0.0, 0, 0.0),
+            // 萬雷
+            (Self::Storm, _) => spell(0.0, 0.0, 0.0, 0, 0.0),
+            // 光矢：打中替血最少的隊友補血，每三發一次聖光（爆擊）
+            (Self::Lumen, 0) => spell(400.0, 50.0, 3.0, 1, 2500.0),
+            // 癒光陣
+            (Self::Lumen, 1) => spell(10_000.0, 0.0, 0.0, 0, 0.0),
+            // 聖盾
+            (Self::Lumen, 2) => spell(14_000.0, 0.0, 0.0, 0, 0.0),
+            // 復甦聖歌
+            (Self::Lumen, _) => spell(0.0, 0.0, 0.0, 0, 0.0),
+        }
+    }
+}
+
+/// 爆炎彈（蓄滿的炎彈）：要按住多久（用戶端 0.8 秒）、傷害、韌性
+const CHARGE_TIME: f64 = 650.0;
+const CHARGED_DMG: f64 = 160.0;
+const CHARGED_STAGGER: f64 = 14.0;
+/// 隕火：多久後砸下來、半徑、傷害、韌性；火海燒多久、每半秒的傷害
+const METEOR_DELAY: f64 = 1100.0;
+const METEOR_R: f64 = 7.0;
+const METEOR_DMG: f64 = 340.0;
+const METEOR_STAGGER: f64 = 22.0;
+const FIRE_TIME: f64 = 4000.0;
+const FIRE_DMG: f64 = 30.0;
+/// 熾熱（烈焰突進之後）：多久、傷害倍率
+const HEAT_TIME: f64 = 6000.0;
+const HEAT: f64 = 1.25;
+/// 霜壁結界：半徑、多久、裡面的人受到的傷害剩多少
+const DOME_R: f64 = 6.0;
+const DOME_TIME: f64 = 6000.0;
+const DOME_GUARD: f64 = 0.4;
+/// 永冬：多久、每半秒的傷害；boss 的動作慢多少
+const BLIZZARD_TIME: f64 = 8000.0;
+const BLIZZARD_DMG: f64 = 100.0;
+const SLOW: f64 = 1.3;
+/// 雷躍之後幾下電弧必定爆擊、多久內；電弧每幾下一次落雷；爆擊倍率
+const SURGE_HITS: u32 = 4;
+const SURGE_TIME: f64 = 5000.0;
+const ARC_EVERY: u32 = 4;
+const CRIT: f64 = 2.5;
+/// 雷印：多久、期間全隊傷害加成、結束時引爆這段時間傷害的幾成（有上限）、韌性
+const MARK_TIME: f64 = 6000.0;
+const MARK_BONUS: f64 = 1.15;
+const MARK_SHARE: f64 = 0.25;
+const MARK_CAP: f64 = 900.0;
+const MARK_STAGGER: f64 = 15.0;
+/// 萬雷：多久、每 0.25 秒一道的傷害和韌性
+const TEMPEST_TIME: f64 = 3000.0;
+const TEMPEST_DMG: f64 = 150.0;
+const TEMPEST_STAGGER: f64 = 5.0;
+/// 光矢打中補多少；癒光陣：半徑、多久、每半秒補多少
+const ARROW_HEAL: f64 = 9.0;
+const HEAL_R: f64 = 7.0;
+const HEAL_TIME: f64 = 7000.0;
+const HEAL_TICK: f64 = 14.0;
+/// 聖盾：多遠以內的隊友、擋多少、多久
+const SHIELD_REACH: f64 = 14.0;
+const SHIELD: f64 = 60.0;
+const SHIELD_TIME: f64 = 7000.0;
+/// 復甦聖歌：倒下的人拉起來剩幾成血、站著的人補多少、無敵多久
+const HYMN_REVIVE: f64 = 0.5;
+const HYMN_HEAL: f64 = 70.0;
+const HYMN_IFRAME: f64 = 2500.0;
+/// 復甦聖歌順便打 boss 一下；光矢每幾發一次聖光
+const HYMN_SMITE: f64 = 1000.0;
+const HOLY_EVERY: u32 = 3;
+/// 元素印記留多久；兩次反應最少隔多久
+const AURA_TIME: f64 = 4500.0;
+const REACT_EVERY: f64 = 1200.0;
+/// 灼燒：每半秒的傷害
+const BURN_DMG: f64 = 6.0;
+/// 超導：boss 受到的傷害變多、多久
+const VULN: f64 = 1.15;
+const VULN_TIME: f64 = 5000.0;
+
+#[derive(Deserialize, Debug)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Action {
+    /// 自己角色現在的狀態，格式見 `STATE_LEN`
+    State {
+        #[serde(default)]
+        d: Option<[f64; STATE_LEN]>,
+    },
+    /// 施法：`slot` 是第幾招、`id` 是施法的人自己編的號碼（打中時用來對）、`o` 是法杖的位置、`dir` 是方向、
+    /// `p` 是瞄準的那一點（放在地上的法術用）、`charged` 是蓄滿的炎彈
+    Cast {
+        slot: usize,
+        id: u32,
+        o: [f64; 3],
+        dir: [f64; 3],
+        #[serde(default)]
+        p: Option<[f64; 3]>,
+        #[serde(default)]
+        charged: bool,
+    },
+    /// 打中了（同一段時間的合成一則）
+    Hit { hits: Vec<HitReport> },
+    /// 對時：伺服器只回給送的人 `{type:"pong", t, clock}`
+    Ping { t: f64 },
+    /// 選流派（開打前）
+    Class { class: Class },
+    /// 選好了
+    Ready,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct HitReport {
+    /// 哪一次施法
+    id: u32,
+    /// 打中 boss 的哪裡（`PART_*`）
+    #[serde(default)]
+    part: u8,
+    /// 打中的是星屑（它的 id）
+    #[serde(default)]
+    add: Option<u32>,
+}
+
+/// 放出去、還沒打完的一次施法
+struct CastRec {
+    id: u32,
+    slot: usize,
+    at: f64,
+    hits: u32,
+    charged: bool,
+}
+
+/// 電腦隊友（說明見檔頭）
+struct Bot {
+    x: f64,
+    z: f64,
+    y: f64,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    yaw: f64,
+    /// 繞著 boss 走的方向（1 或 -1）、下次換方向的時間
+    orbit: f64,
+    turn_at: f64,
+    /// 發現腳下危險的時間（過一下才反應，不然像作弊）
+    noticed: Option<f64>,
+    /// 下一次普通攻擊、下一次考慮放技能的時間
+    next_primary: f64,
+    next_skill: f64,
+    /// 大招存滿的時間（等太久就直接放）
+    ult_since: Option<f64>,
+    dash_until: f64,
+    reviving: bool,
+    /// 已經決定過要不要跳的環
+    rings: Vec<u32>,
+    /// 走位、瞄準有多準（0～1）
+    skill: f64,
+    /// 下一發炎彈要蓄滿
+    charging: bool,
+    next_cast: u32,
+}
+
+struct Hero {
+    class: Class,
+    hp: f64,
+    max_hp: f64,
+    shield: f64,
+    shield_until: f64,
+    down: bool,
+    /// 還剩幾次魂火；倒下後幾時自己爬起來
+    souls: u32,
+    rise_at: Option<f64>,
+    /// 被隊友救的進度（0～1）
+    revive: f64,
+    invuln_until: f64,
+    iframe_until: f64,
+    dashes: f64,
+    dash_flag: bool,
+    state: [f64; STATE_LEN],
+    fresh: bool,
+    ready_at: [f64; 4],
+    last_primary: f64,
+    ult: f64,
+    casts: VecDeque<CastRec>,
+    heat_until: f64,
+    surge: u32,
+    surge_until: f64,
+    arcs: u32,
+    /// 最近打了多少（boss 照這個挑人）
+    threat: f64,
+    damage: f64,
+    healing: f64,
+    taken: f64,
+    downs: u32,
+    revives: u32,
+    reactions: u32,
+    bot: Option<Bot>,
+}
+
+impl Hero {
+    fn new(class: Class, souls: u32, at: (f64, f64)) -> Self {
+        let mut state = [0.0; STATE_LEN];
+        state[X] = at.0;
+        state[Z] = at.1;
+        state[7] = PI;
+        state[8] = PI;
+        Self {
+            class,
+            hp: class.max_hp(),
+            max_hp: class.max_hp(),
+            shield: 0.0,
+            shield_until: 0.0,
+            down: false,
+            souls,
+            rise_at: None,
+            revive: 0.0,
+            invuln_until: 0.0,
+            iframe_until: 0.0,
+            dashes: DASHES,
+            dash_flag: false,
+            state,
+            fresh: true,
+            ready_at: [0.0; 4],
+            last_primary: -1.0e9,
+            ult: 0.0,
+            casts: VecDeque::new(),
+            heat_until: 0.0,
+            surge: 0,
+            surge_until: 0.0,
+            arcs: 0,
+            threat: 0.0,
+            damage: 0.0,
+            healing: 0.0,
+            taken: 0.0,
+            downs: 0,
+            revives: 0,
+            reactions: 0,
+            bot: None,
+        }
+    }
+
+    fn pos(&self) -> (f64, f64) {
+        (self.state[X], self.state[Z])
+    }
+
+    fn set_class(&mut self, class: Class) {
+        self.class = class;
+        self.max_hp = class.max_hp();
+        self.hp = self.max_hp;
+    }
+}
+
+/// boss 的招式
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// 掌擊：一隻手砸在一個人的位置，震波往外擴（要跳）
+    Slam,
+    /// 橫掃：正面一大片扇形（後期接著掃背面）
+    Sweep,
+    /// 星矢：每個人腳下連續幾發
+    Bolts,
+    /// 天光：核心蓄力（露出弱點）後一道光束掃過去
+    Beam,
+    /// 環震：雙手砸地，幾圈震波從中心往外擴（要跳）
+    Rings,
+    /// 流星雨：場上到處落下
+    Meteors,
+    /// 星環：幾道光柱繞著 boss 轉
+    Spokes,
+    /// 召喚星屑：時間到沒打掉會爆炸、替 boss 補血
+    Adds,
+    /// 蝕：轉階段的全場新星，要躲進結界
+    Nova,
+}
+
+#[derive(Clone, Debug)]
+enum Shape {
+    Circle {
+        x: f64,
+        z: f64,
+        r: f64,
+    },
+    Sector {
+        x: f64,
+        z: f64,
+        yaw: f64,
+        half: f64,
+        r0: f64,
+        r1: f64,
+    },
+    /// `t1` 起從中心往外擴，每秒 `v` 公尺，寬 `w`，擴到 `max`
+    Ring {
+        x: f64,
+        z: f64,
+        v: f64,
+        w: f64,
+        max: f64,
+    },
+    /// `t1`～`t2` 從 `yaw0` 掃到 `yaw1`
+    Beam {
+        x: f64,
+        z: f64,
+        yaw0: f64,
+        yaw1: f64,
+        len: f64,
+        w: f64,
+    },
+    /// `t1`～`t2` 有 `n` 道光柱從 `yaw0` 開始每秒轉 `av` 弧度
+    Spokes {
+        x: f64,
+        z: f64,
+        n: u32,
+        yaw0: f64,
+        av: f64,
+        len: f64,
+        w: f64,
+    },
+    /// `t1` 時不在任何一個結界 [x, z, r] 裡的人都被打
+    Nova {
+        safe: Vec<[f64; 3]>,
+    },
+}
+
+struct Zone {
+    id: u32,
+    /// 哪一招放的
+    atk: u32,
+    shape: Shape,
+    /// 出現、打下去、結束的時間（瞬間的招式 `t2` 等於 `t1`）
+    t0: f64,
+    t1: f64,
+    t2: f64,
+    dmg: f64,
+    /// 瞬間的招式打過了沒；環打過的座位（位元）
+    done: bool,
+    hit: u32,
+    /// 持續型的招式：每個座位下一次可以再被打的時間
+    next: [f64; MAX_SEATS],
+    /// 環上一個 tick 的半徑
+    last_r: f64,
+}
+
+impl Zone {
+    fn json(&self) -> Value {
+        let mut v = json!({ "id": self.id, "a": self.atk, "t0": self.t0.round(), "t1": self.t1.round(), "t2": self.t2.round() });
+        let o = v.as_object_mut().unwrap();
+        let mut put = |k: &str, value: Value| {
+            o.insert(k.to_owned(), value);
+        };
+        match &self.shape {
+            Shape::Circle { x, z, r } => {
+                put("k", json!("circle"));
+                put("x", json!(r2(*x)));
+                put("z", json!(r2(*z)));
+                put("r", json!(*r));
+            }
+            Shape::Sector { x, z, yaw, half, r0, r1 } => {
+                put("k", json!("sector"));
+                put("x", json!(r2(*x)));
+                put("z", json!(r2(*z)));
+                put("yaw", json!(r3(*yaw)));
+                put("half", json!(r3(*half)));
+                put("r0", json!(*r0));
+                put("r1", json!(*r1));
+            }
+            Shape::Ring { x, z, v, w, max } => {
+                put("k", json!("ring"));
+                put("x", json!(r2(*x)));
+                put("z", json!(r2(*z)));
+                put("v", json!(*v));
+                put("w", json!(*w));
+                put("max", json!(*max));
+            }
+            Shape::Beam { x, z, yaw0, yaw1, len, w } => {
+                put("k", json!("beam"));
+                put("x", json!(r2(*x)));
+                put("z", json!(r2(*z)));
+                put("yaw0", json!(r3(*yaw0)));
+                put("yaw1", json!(r3(*yaw1)));
+                put("len", json!(*len));
+                put("w", json!(*w));
+            }
+            Shape::Spokes { x, z, n, yaw0, av, len, w } => {
+                put("k", json!("spokes"));
+                put("x", json!(r2(*x)));
+                put("z", json!(r2(*z)));
+                put("n", json!(*n));
+                put("yaw0", json!(r3(*yaw0)));
+                put("av", json!(r3(*av)));
+                put("len", json!(*len));
+                put("w", json!(*w));
+            }
+            Shape::Nova { safe } => {
+                put("k", json!("nova"));
+                put("safe", json!(safe.iter().map(|s| [r2(s[0]), r2(s[1]), s[2]]).collect::<Vec<_>>()));
+            }
+        }
+        v
+    }
+
+    /// 瞬間的招式：(px, pz) 在不在範圍裡（縮一點點，貼著邊的不算）
+    fn covers(&self, px: f64, pz: f64) -> bool {
+        const GRACE: f64 = 0.35;
+        match &self.shape {
+            Shape::Circle { x, z, r } => (px - x).hypot(pz - z) <= r - GRACE,
+            Shape::Sector { x, z, yaw, half, r0, r1 } => {
+                let d = (px - x).hypot(pz - z);
+                d >= r0 + GRACE && d <= r1 - GRACE && wrap(angle_to(*x, *z, px, pz) - yaw).abs() <= half - 0.03
+            }
+            Shape::Nova { safe } => !safe.iter().any(|s| (px - s[0]).hypot(pz - s[1]) <= s[2] + GRACE),
+            _ => false,
+        }
+    }
+
+    /// 光束、光柱在 `clock` 時的角度（還沒開始、已經結束是空的）
+    fn rays(&self, clock: f64) -> Vec<f64> {
+        if clock < self.t1 || clock > self.t2 {
+            return Vec::new();
+        }
+        match &self.shape {
+            Shape::Beam { yaw0, yaw1, .. } => {
+                let k = ((clock - self.t1) / (self.t2 - self.t1).max(1.0)).clamp(0.0, 1.0);
+                vec![yaw0 + (yaw1 - yaw0) * k]
+            }
+            Shape::Spokes { n, yaw0, av, .. } => {
+                let base = yaw0 + av * (clock - self.t1) / 1000.0;
+                (0..*n).map(|i| base + TAU * f64::from(i) / f64::from(*n)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// boss 正在出的一招
+struct Attack {
+    id: u32,
+    kind: Kind,
+    t0: f64,
+    t1: f64,
+    /// 這一招放慢（大於 1）或加快了多少：用戶端照這個播動畫
+    w: f64,
+    target: Option<usize>,
+    yaw: f64,
+    /// 這招對著的那一點（掌擊砸的位置）
+    x: f64,
+    z: f64,
+    /// 用哪一隻手：0 左、1 右
+    hand: u8,
+    /// 招式裡排好的下一步（星矢的第幾發、流星的第幾顆…）
+    step: u32,
+    /// 核心露出來的時間
+    expose: Option<(f64, f64)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    /// 開場甦醒
+    Intro,
+    Idle,
+    Attack,
+    Stagger,
+    Dead,
+}
+
+struct Mark {
+    until: f64,
+    by: usize,
+    acc: f64,
+}
+
+struct Boss {
+    hp: f64,
+    max_hp: f64,
+    yaw: f64,
+    phase: u8,
+    mode: Mode,
+    /// 發呆、癱瘓到什麼時候
+    until: f64,
+    atk: Option<Attack>,
+    stagger: f64,
+    stagger_max: f64,
+    stagger_lock: f64,
+    exposed: bool,
+    immune_until: f64,
+    target: Option<usize>,
+    last: Option<Kind>,
+    /// 該轉階段了（血量過了門檻，等這一招出完）
+    shift: bool,
+    adds_at: f64,
+    hand: u8,
+    burn_until: f64,
+    burn_by: usize,
+    burn_next: f64,
+    chill_until: f64,
+    shock_until: f64,
+    vuln_until: f64,
+    slow_until: f64,
+    react_at: f64,
+    resonate_at: f64,
+    mark: Option<Mark>,
+}
+
+/// 星屑：boss 召喚的水晶
+struct Add {
+    id: u32,
+    x: f64,
+    z: f64,
+    hp: f64,
+    max_hp: f64,
+    t0: f64,
+    boom: f64,
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+enum FieldKind {
+    /// 隕火還在天上
+    Meteor,
+    Fire,
+    Dome,
+    Blizzard,
+    Tempest,
+    Heal,
+    Dew,
+}
+
+/// 玩家放在場上的東西（和地上的星露）
+struct Field {
+    id: u32,
+    kind: FieldKind,
+    seat: usize,
+    x: f64,
+    z: f64,
+    r: f64,
+    t0: f64,
+    t1: f64,
+    next: f64,
+}
+
+/// 電腦隊友還在飛的一發
+struct BotHit {
+    at: f64,
+    seat: usize,
+    id: u32,
+    part: u8,
+    add: Option<u32>,
+}
+
+/// 打在 boss 身上的一下
+struct Blow {
+    seat: usize,
+    amount: f64,
+    stagger: f64,
+    element: Element,
+    part: u8,
+    /// 持續傷害：不觸發反應、不留印記以外的效果，數字畫小一點
+    dot: bool,
+    crit: bool,
+    /// 會不會存大招（大招自己的傷害不存）
+    gain: bool,
+}
+
+pub struct Raid {
+    /// 這個房間的第幾局
+    game: u32,
+    options: Options,
+    heroes: Vec<Hero>,
+    pids: Vec<u32>,
+    select_until: Option<Instant>,
+    ready: Vec<bool>,
+    go: Instant,
+    /// 結算時的比賽時間（毫秒）；None 表示還在打
+    ended: Option<f64>,
+    won: bool,
+    boss: Boss,
+    zones: Vec<Zone>,
+    adds: Vec<Add>,
+    fields: Vec<Field>,
+    next_id: u32,
+    next_dew: f64,
+    bot_hits: Vec<BotHit>,
+    /// 這個房間累計打倒幾次（pid → 次）、最快的一次（毫秒）
+    clears: HashMap<u32, u32>,
+    best: Option<f64>,
+    /// 這一局打癱 boss 幾次
+    staggers: u32,
+    last_tick: f64,
+    hp_dirty: bool,
+    /// 這個 tick 打在 boss、星屑上的傷害：[座位, 目標（0 是 boss，其他是星屑的 id）, 傷害, 元素, 記號, 部位]
+    dealt: Vec<[f64; 6]>,
+    /// 這個 tick 玩家受到的傷害 [座位, 傷害]、補的血 [座位, 血量]
+    hurts: Vec<[f64; 2]>,
+    heals: Vec<[f64; 2]>,
+}
+
+impl Raid {
+    fn clock(&self, now: Instant) -> f64 {
+        if now >= self.go {
+            now.duration_since(self.go).as_secs_f64() * 1000.0
+        } else {
+            -(self.go.duration_since(now).as_secs_f64() * 1000.0)
+        }
+    }
+
+    fn running(&self, now: Instant) -> bool {
+        self.ended.is_none() && self.select_until.is_none() && now >= self.go
+    }
+
+    fn id(&mut self) -> u32 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    fn difficulty(&self) -> Difficulty {
+        self.options.difficulty
+    }
+
+    /// boss 現在打不打得到（開場、轉階段、倒下時不行）
+    fn vulnerable(&self, clock: f64) -> bool {
+        self.ended.is_none() && clock >= 0.0 && clock >= self.boss.immune_until && self.boss.mode != Mode::Dead
+    }
+
+    fn staggered(&self) -> bool {
+        self.boss.mode == Mode::Stagger
+    }
+
+    /// 記下一個人的狀態；亂送的數字、倒下時的直接丟掉。順便數衝刺
+    fn store(&mut self, seat: usize, d: [f64; STATE_LEN], clock: f64) {
+        if d.iter().any(|v| !v.is_finite() || v.abs() > MAX_VALUE) {
+            return;
+        }
+        let h = &mut self.heroes[seat];
+        if h.down {
+            return;
+        }
+        let dashing = d[FLAGS] as u32 & F_DASH != 0;
+        if dashing && !h.dash_flag && h.dashes >= 1.0 {
+            h.dashes -= 1.0;
+            h.iframe_until = h.iframe_until.max(clock + DASH_IFRAME);
+        }
+        h.dash_flag = dashing;
+        h.state = d;
+        h.fresh = true;
+    }
+
+    fn check_select(&mut self, ctx: &mut Ctx) {
+        let Some(until) = self.select_until else { return };
+        let all_ready = (0..self.ready.len()).all(|s| self.ready[s] || !ctx.seats[s].online);
+        if !all_ready && ctx.now < until {
+            return;
+        }
+        self.select_until = None;
+        self.go = ctx.now + COUNTDOWN;
+        self.pick_bot_classes(ctx.rng);
+        ctx.system(To::All, "渾天巨像甦醒了！躲開地上的預告、打滿韌性讓它癱瘓，倒下的隊友靠近按住救人鍵拉起來。");
+        ctx.changed();
+    }
+
+    /// 電腦挑真人沒選的流派（先補會補血的）
+    fn pick_bot_classes(&mut self, rng: &mut Rng) {
+        let mut taken: Vec<Class> = self.heroes.iter().filter(|h| h.bot.is_none()).map(|h| h.class).collect();
+        for h in self.heroes.iter_mut().filter(|h| h.bot.is_some()) {
+            let order = [Class::Lumen, Class::Pyro, Class::Cryo, Class::Storm];
+            let class = order
+                .into_iter()
+                .find(|c| !taken.contains(c))
+                .unwrap_or_else(|| Class::ALL[rng.below(Class::ALL.len())]);
+            taken.push(class);
+            h.set_class(class);
+        }
+    }
+
+    fn end(&mut self, won: bool, clock: f64, ctx: &mut Ctx) {
+        self.ended = Some(clock.max(0.0));
+        self.won = won;
+        self.zones.clear();
+        if won {
+            self.boss.mode = Mode::Dead;
+            self.boss.hp = 0.0;
+            self.boss.atk = None;
+            for pid in &self.pids {
+                *self.clears.entry(*pid).or_default() += 1;
+            }
+            let record = self.best.is_none_or(|b| clock < b);
+            if record {
+                self.best = Some(clock);
+            }
+            let secs = (clock / 1000.0).round() as u64;
+            ctx.announce(
+                To::All,
+                format!(
+                    "討伐成功！用了 {} 分 {:02} 秒{}",
+                    secs / 60,
+                    secs % 60,
+                    if record && self.game > 1 { "，刷新這個房間的紀錄！" } else { "" }
+                ),
+                "accent",
+            );
+        } else {
+            let left = (self.boss.hp / self.boss.max_hp * 100.0).ceil();
+            ctx.announce(To::All, format!("討伐失敗…渾天巨像還剩 {left:.0}% 的血量"), "danger");
+        }
+        ctx.changed();
+    }
+
+    // ───────────────────────── 打 boss ─────────────────────────
+
+    /// 打在 boss 身上：算倍率、元素反應、韌性，回傳實際的傷害
+    fn strike(&mut self, blow: Blow, clock: f64, ctx: &mut Ctx) -> f64 {
+        if !self.vulnerable(clock) {
+            return 0.0;
+        }
+        let Blow { seat, amount, element, dot, crit, gain, .. } = blow;
+        let mut part = blow.part;
+        let mut stagger = blow.stagger;
+        let mut mult = 1.0;
+        let mut flat = 0.0;
+        let mut mark = if dot { MARK_DOT } else { MARK_NORMAL };
+        if part == PART_CORE {
+            if self.boss.exposed {
+                mult *= 2.0;
+                mark = MARK_WEAK;
+            } else {
+                part = PART_BODY;
+            }
+        }
+        match part {
+            PART_HEAD => mult *= 1.3,
+            PART_HAND_L | PART_HAND_R => stagger *= 1.6,
+            _ => {}
+        }
+        if crit {
+            mult *= CRIT;
+            mark = MARK_CRIT;
+        }
+        if self.staggered() {
+            mult *= 1.5;
+        }
+        if clock < self.boss.vuln_until {
+            mult *= VULN;
+        }
+        if self.boss.mark.is_some() {
+            mult *= MARK_BONUS;
+        }
+        if clock < self.heroes[seat].heat_until {
+            mult *= HEAT;
+        }
+        // 元素反應
+        let b = &mut self.boss;
+        if !dot && clock >= b.react_at {
+            let (burn, chill, shock) = (clock < b.burn_until, clock < b.chill_until, clock < b.shock_until);
+            let reaction = match element {
+                Element::Fire if chill => {
+                    mult *= 1.5;
+                    b.chill_until = 0.0;
+                    Some(MARK_MELT)
+                }
+                Element::Fire if shock => {
+                    flat += 90.0;
+                    stagger += 10.0;
+                    b.shock_until = 0.0;
+                    Some(MARK_OVERLOAD)
+                }
+                Element::Frost if burn => {
+                    mult *= 1.4;
+                    b.burn_until = 0.0;
+                    Some(MARK_VAPOR)
+                }
+                Element::Frost if shock => {
+                    b.vuln_until = clock + VULN_TIME;
+                    b.shock_until = 0.0;
+                    Some(MARK_CONDUCT)
+                }
+                Element::Storm if burn => {
+                    flat += 90.0;
+                    stagger += 10.0;
+                    b.burn_until = 0.0;
+                    Some(MARK_OVERLOAD)
+                }
+                Element::Storm if chill => {
+                    flat += 50.0;
+                    stagger += 18.0;
+                    b.chill_until = 0.0;
+                    Some(MARK_SHATTER)
+                }
+                _ => None,
+            };
+            if let Some(code) = reaction {
+                mark = code;
+                b.react_at = clock + REACT_EVERY;
+                self.heroes[seat].reactions += 1;
+            }
+        }
+        let b = &mut self.boss;
+        match element {
+            Element::Fire => {
+                if clock >= b.burn_until {
+                    b.burn_next = clock + 500.0;
+                }
+                b.burn_until = clock + AURA_TIME;
+                b.burn_by = seat;
+            }
+            Element::Frost => b.chill_until = clock + AURA_TIME,
+            Element::Storm => b.shock_until = clock + AURA_TIME,
+            Element::Light => {}
+        }
+        // 光打在有印記的 boss 上：全隊回一點血
+        let resonate = element == Element::Light
+            && !dot
+            && clock >= b.resonate_at
+            && (clock < b.burn_until || clock < b.chill_until || clock < b.shock_until);
+        if resonate {
+            b.resonate_at = clock + 2500.0;
+            mark = MARK_RESONATE;
+        }
+        let amount = (amount * mult + flat).round();
+        b.hp = (b.hp - amount).max(0.0);
+        if let Some(m) = &mut b.mark {
+            m.acc += amount;
+        }
+        let h = &mut self.heroes[seat];
+        h.damage += amount;
+        h.threat += amount;
+        if gain {
+            h.ult = (h.ult + amount / ULT_PER_DAMAGE).min(ULT);
+        }
+        self.dealt.push([seat as f64, 0.0, amount, f64::from(element as u8), f64::from(mark), f64::from(part)]);
+        self.hp_dirty = true;
+        if resonate {
+            for s in 0..self.heroes.len() {
+                self.heal(s, 6.0, Some(seat));
+            }
+        }
+        if self.boss.hp <= 0.0 {
+            self.end(true, clock, ctx);
+            return amount;
+        }
+        // 韌性
+        if self.boss.mode != Mode::Stagger && clock >= self.boss.stagger_lock {
+            self.boss.stagger += stagger;
+            if self.boss.stagger >= self.boss.stagger_max {
+                self.begin_stagger(clock, ctx);
+            }
+        }
+        let ratio = self.boss.hp / self.boss.max_hp;
+        if (self.boss.phase == 1 && ratio <= 0.66) || (self.boss.phase == 2 && ratio <= 0.33) {
+            self.boss.shift = true;
+        }
+        amount
+    }
+
+    fn begin_stagger(&mut self, clock: f64, ctx: &mut Ctx) {
+        let b = &mut self.boss;
+        b.mode = Mode::Stagger;
+        b.until = clock + STAGGER_TIME;
+        b.stagger = b.stagger_max;
+        b.exposed = true;
+        self.staggers += 1;
+        // 還沒打下去的招式取消（已經在擴的環照樣擴）
+        if let Some(atk) = b.atk.take() {
+            self.zones.retain(|z| z.atk != atk.id || clock >= z.t1);
+            for z in &mut self.zones {
+                if z.atk == atk.id && z.t2 > clock && !matches!(z.shape, Shape::Ring { .. }) {
+                    z.t2 = clock;
+                }
+            }
+        }
+        for s in 0..self.heroes.len() {
+            if !self.heroes[s].down {
+                self.heal(s, 20.0, None);
+            }
+        }
+        ctx.emit(To::All, json!({ "type": "stagger" }));
+        ctx.announce(To::All, "渾天巨像癱瘓了！核心露出來了，快打！", "ok");
+        ctx.changed();
+    }
+
+    /// 打在星屑上
+    fn strike_add(&mut self, seat: usize, id: u32, amount: f64, element: Element, ctx: &mut Ctx) {
+        let Some(i) = self.adds.iter().position(|a| a.id == id) else { return };
+        let mult = if self.last_tick < self.heroes[seat].heat_until { HEAT } else { 1.0 };
+        let amount = (amount * mult).round().min(self.adds[i].hp);
+        self.adds[i].hp -= amount;
+        let h = &mut self.heroes[seat];
+        h.damage += amount;
+        h.ult = (h.ult + amount / ULT_PER_DAMAGE).min(ULT);
+        self.dealt.push([seat as f64, f64::from(id), amount, f64::from(element as u8), 0.0, 0.0]);
+        if self.adds[i].hp <= 0.0 {
+            self.adds.remove(i);
+            ctx.emit(To::All, json!({ "type": "add", "id": id, "by": seat }));
+            ctx.changed();
+        }
+    }
+
+    /// 打中通知：檢查這一發有沒有放過、過期了沒、打了幾下，再照表算傷害
+    fn hit(&mut self, seat: usize, hit: &HitReport, clock: f64, ctx: &mut Ctx) {
+        let h = &mut self.heroes[seat];
+        if h.down {
+            return;
+        }
+        let class = h.class;
+        let Some(rec) = h.casts.iter_mut().find(|c| c.id == hit.id) else { return };
+        let spec = class.spell(rec.slot);
+        if rec.hits == 0 || clock - rec.at > spec.life {
+            return;
+        }
+        rec.hits -= 1;
+        let (slot, charged) = (rec.slot, rec.charged);
+        let (mut amount, mut stagger) = (spec.dmg, spec.stagger);
+        let mut crit = false;
+        match (class, slot) {
+            (Class::Pyro, 0) if charged => (amount, stagger) = (CHARGED_DMG, CHARGED_STAGGER),
+            (Class::Storm, 0) => {
+                h.arcs += 1;
+                if h.surge > 0 && clock < h.surge_until {
+                    h.surge -= 1;
+                    crit = true;
+                } else if h.arcs.is_multiple_of(ARC_EVERY) {
+                    crit = true;
+                }
+            }
+            (Class::Lumen, 0) => {
+                h.arcs += 1;
+                crit = h.arcs.is_multiple_of(HOLY_EVERY);
+            }
+            _ => {}
+        }
+        let element = class.element();
+        if let Some(id) = hit.add {
+            self.strike_add(seat, id, if crit { amount * CRIT } else { amount }, element, ctx);
+            return;
+        }
+        let part = if hit.part <= PART_HAND_R { hit.part } else { PART_BODY };
+        let done =
+            self.strike(Blow { seat, amount, stagger, element, part, dot: false, crit, gain: slot != 3 }, clock, ctx);
+        // 光矢：打中就替血最少的人補血
+        if done > 0.0 && class == Class::Lumen && slot == 0 {
+            let lowest = (0..self.heroes.len())
+                .filter(|&s| !self.heroes[s].down && self.heroes[s].hp < self.heroes[s].max_hp)
+                .min_by(|&a, &b| {
+                    let ratio = |s: usize| self.heroes[s].hp / self.heroes[s].max_hp;
+                    ratio(a).total_cmp(&ratio(b))
+                });
+            if let Some(s) = lowest {
+                self.heal(s, ARROW_HEAL, Some(seat));
+            }
+        }
+    }
+
+    // ───────────────────────── 玩家的血 ─────────────────────────
+
+    fn heal(&mut self, seat: usize, amount: f64, by: Option<usize>) {
+        let h = &mut self.heroes[seat];
+        if h.down {
+            return;
+        }
+        let amount = amount.min(h.max_hp - h.hp);
+        if amount <= 0.0 {
+            return;
+        }
+        h.hp += amount;
+        self.heals.push([seat as f64, amount.round()]);
+        self.hp_dirty = true;
+        if let Some(by) = by {
+            let b = &mut self.heroes[by];
+            b.healing += amount;
+            b.ult = (b.ult + amount / ULT_PER_HEAL).min(ULT);
+        }
+    }
+
+    /// boss 打到人：結界減傷、護盾先擋，血歸零就倒下
+    fn hurt(&mut self, seat: usize, amount: f64, clock: f64, ctx: &mut Ctx) {
+        let (x, z) = self.heroes[seat].pos();
+        let guarded = self.fields.iter().any(|f| f.kind == FieldKind::Dome && (x - f.x).hypot(z - f.z) <= f.r);
+        let h = &mut self.heroes[seat];
+        if h.down || clock < h.invuln_until {
+            return;
+        }
+        let mut amount = amount * self.options.difficulty.damage();
+        if guarded {
+            amount *= DOME_GUARD;
+        }
+        if clock >= h.shield_until {
+            h.shield = 0.0;
+        }
+        let blocked = amount.min(h.shield);
+        h.shield -= blocked;
+        let amount = (amount - blocked).round();
+        h.hp -= amount;
+        h.taken += amount;
+        self.hurts.push([seat as f64, (amount + blocked).round()]);
+        self.hp_dirty = true;
+        if h.hp <= 0.0 {
+            h.hp = 0.0;
+            h.down = true;
+            h.downs += 1;
+            h.revive = 0.0;
+            h.shield = 0.0;
+            h.casts.clear();
+            h.rise_at = (h.souls > 0).then_some(clock + SOUL_TIME);
+            ctx.emit(To::All, json!({ "type": "down", "seat": seat }));
+            ctx.changed();
+        }
+    }
+
+    /// 把倒下的人拉起來：`ratio` 是剩幾成血；`by` 是救他的人，`soul` 是用魂火自己爬起來
+    fn raise(&mut self, seat: usize, ratio: f64, by: Option<usize>, soul: bool, clock: f64, ctx: &mut Ctx) {
+        let h = &mut self.heroes[seat];
+        if !h.down {
+            return;
+        }
+        h.down = false;
+        h.hp = (h.max_hp * ratio).round();
+        h.revive = 0.0;
+        h.rise_at = None;
+        h.invuln_until = clock + 2000.0;
+        h.dash_flag = false;
+        if soul {
+            h.souls = h.souls.saturating_sub(1);
+        }
+        if let Some(by) = by {
+            let b = &mut self.heroes[by];
+            b.revives += 1;
+            b.ult = (b.ult + 15.0).min(ULT);
+        }
+        self.hp_dirty = true;
+        ctx.emit(To::All, json!({ "type": "rise", "seat": seat, "by": by, "soul": soul }));
+        ctx.changed();
+    }
+
+    // ───────────────────────── 施法 ─────────────────────────
+
+    /// 在場上放一個東西（隕火、結界、癒光陣…），`time` 毫秒後消失
+    #[allow(clippy::too_many_arguments)]
+    fn place(&mut self, kind: FieldKind, seat: usize, at: (f64, f64), r: f64, clock: f64, time: f64, ctx: &mut Ctx) {
+        let id = self.id();
+        self.fields.push(Field {
+            id,
+            kind,
+            seat,
+            x: at.0,
+            z: at.1,
+            r,
+            t0: clock,
+            t1: clock + time,
+            next: clock + 500.0,
+        });
+        ctx.changed();
+    }
+
+    /// 施法：檢查冷卻，伺服器自己算的招式在這裡生效，再告訴其他人畫出來
+    #[allow(clippy::too_many_arguments)]
+    fn cast(
+        &mut self,
+        seat: usize,
+        slot: usize,
+        id: u32,
+        o: [f64; 3],
+        dir: [f64; 3],
+        p: Option<[f64; 3]>,
+        charged: bool,
+        clock: f64,
+        ctx: &mut Ctx,
+    ) -> bool {
+        if slot > 3 || !finite3(&o) || !finite3(&dir) || p.as_ref().is_some_and(|p| !finite3(p)) {
+            return false;
+        }
+        let bot = self.heroes[seat].bot.is_some();
+        let h = &mut self.heroes[seat];
+        if h.down || clock < h.ready_at[slot] || (slot == 3 && h.ult < ULT) {
+            return false;
+        }
+        let class = h.class;
+        let spec = class.spell(slot);
+        // 蓄滿的炎彈：離上一發夠久才算
+        let charged = charged && class == Class::Pyro && slot == 0 && clock - h.last_primary >= CHARGE_TIME;
+        h.ready_at[slot] = clock + spec.cd;
+        if slot == 0 {
+            h.last_primary = clock;
+        }
+        if slot == 3 {
+            h.ult = 0.0;
+            self.hp_dirty = true;
+        }
+        if spec.hits > 0 {
+            h.casts.push_back(CastRec { id, slot, at: clock, hits: spec.hits, charged });
+            while h.casts.len() > 40 {
+                h.casts.pop_front();
+            }
+        }
+        let (x, z) = h.pos();
+        // 瞄準的那一點：夾在場地裡
+        let aim = p.map_or((x, z), |p| {
+            let d = p[0].hypot(p[2]);
+            if d > ARENA + 4.0 { (p[0] / d * (ARENA + 4.0), p[2] / d * (ARENA + 4.0)) } else { (p[0], p[2]) }
+        });
+        match (class, slot) {
+            (Class::Pyro, 1) => self.place(FieldKind::Meteor, seat, (aim.0, aim.1), METEOR_R, clock, METEOR_DELAY, ctx),
+            (Class::Pyro, 2) => {
+                let h = &mut self.heroes[seat];
+                h.heat_until = clock + HEAT_TIME;
+                h.iframe_until = h.iframe_until.max(clock + 450.0);
+            }
+            (Class::Cryo, 2) => self.place(FieldKind::Dome, seat, (x, z), DOME_R, clock, DOME_TIME, ctx),
+            (Class::Cryo, 3) => {
+                self.boss.slow_until = clock + BLIZZARD_TIME;
+                self.place(FieldKind::Blizzard, seat, (0.0, 0.0), 14.0, clock, BLIZZARD_TIME, ctx);
+            }
+            (Class::Storm, 1) => {
+                let h = &mut self.heroes[seat];
+                h.surge = SURGE_HITS;
+                h.surge_until = clock + SURGE_TIME;
+                h.iframe_until = h.iframe_until.max(clock + 250.0);
+            }
+            (Class::Storm, 2) => {
+                if self.vulnerable(clock) {
+                    self.boss.mark = Some(Mark { until: clock + MARK_TIME, by: seat, acc: 0.0 });
+                    ctx.changed();
+                }
+            }
+            (Class::Storm, 3) => {
+                self.place(FieldKind::Tempest, seat, (0.0, 0.0), 12.0, clock, TEMPEST_TIME, ctx);
+                if let Some(f) = self.fields.last_mut() {
+                    f.next = clock + 250.0;
+                }
+            }
+            (Class::Lumen, 1) => self.place(FieldKind::Heal, seat, (x, z), HEAL_R, clock, HEAL_TIME, ctx),
+            (Class::Lumen, 2) => {
+                for s in 0..self.heroes.len() {
+                    let (ax, az) = self.heroes[s].pos();
+                    let a = &mut self.heroes[s];
+                    if !a.down && (ax - x).hypot(az - z) <= SHIELD_REACH {
+                        a.shield = SHIELD;
+                        a.shield_until = clock + SHIELD_TIME;
+                    }
+                }
+                self.hp_dirty = true;
+            }
+            (Class::Lumen, 3) => {
+                for s in 0..self.heroes.len() {
+                    if self.heroes[s].down {
+                        self.raise(s, HYMN_REVIVE, Some(seat), false, clock, ctx);
+                    } else {
+                        self.heal(s, HYMN_HEAL, Some(seat));
+                    }
+                    let a = &mut self.heroes[s];
+                    a.invuln_until = a.invuln_until.max(clock + HYMN_IFRAME);
+                }
+                self.strike(
+                    Blow {
+                        seat,
+                        amount: HYMN_SMITE,
+                        stagger: 20.0,
+                        element: Element::Light,
+                        part: PART_BODY,
+                        dot: false,
+                        crit: false,
+                        gain: false,
+                    },
+                    clock,
+                    ctx,
+                );
+                // 大招自己補的血不拿來存下一次大招
+                self.heroes[seat].ult = 0.0;
+            }
+            _ => {}
+        }
+        let event = json!({
+            "type": "cast", "seat": seat, "slot": slot, "id": id,
+            "o": o.map(r2), "dir": dir.map(r3), "p": p.map(|p| p.map(r2)), "charged": charged,
+        });
+        ctx.emit(if bot { To::All } else { To::Except(seat) }, event);
+        true
+    }
+
+    // ───────────────────────── boss ─────────────────────────
+
+    /// 這一招的時間要乘多少：難度、被冰住時變慢、最後階段快一點
+    fn pace(&self, clock: f64) -> f64 {
+        // 永冬期間明顯變慢；只是被冰到的話慢一點點
+        let slow = if clock < self.boss.slow_until {
+            SLOW
+        } else if clock < self.boss.chill_until {
+            1.08
+        } else {
+            1.0
+        };
+        let phase = if self.boss.phase >= 3 { 0.9 } else { 1.0 };
+        self.difficulty().pace() * slow * phase
+    }
+
+    /// 挑一個還站著的人：最近打得兇的機率高
+    fn pick_target(&self, ctx: &mut Ctx) -> Option<usize> {
+        let alive: Vec<usize> = (0..self.heroes.len()).filter(|&s| !self.heroes[s].down).collect();
+        let top = alive.iter().map(|&s| self.heroes[s].threat).fold(1.0, f64::max);
+        let weights: Vec<f64> = alive.iter().map(|&s| 1.0 + 2.0 * self.heroes[s].threat / top).collect();
+        let mut roll = ctx.rng.range(0.0, weights.iter().sum::<f64>().max(1.0e-9));
+        for (i, w) in weights.iter().enumerate() {
+            roll -= w;
+            if roll <= 0.0 {
+                return Some(alive[i]);
+            }
+        }
+        alive.last().copied()
+    }
+
+    fn zone(&mut self, atk: u32, shape: Shape, t0: f64, t1: f64, t2: f64, dmg: f64) {
+        let id = self.id();
+        self.zones.push(Zone {
+            id,
+            atk,
+            shape,
+            t0,
+            t1,
+            t2,
+            dmg,
+            done: false,
+            hit: 0,
+            next: [0.0; MAX_SEATS],
+            last_r: 0.0,
+        });
+    }
+
+    /// 這個階段挑下一招
+    fn choose(&self, clock: f64, ctx: &mut Ctx) -> Kind {
+        if self.boss.last.is_none() {
+            return Kind::Slam;
+        }
+        let phase = self.boss.phase;
+        let hard = self.difficulty() == Difficulty::Hard;
+        let mut pool: Vec<(Kind, f64)> =
+            vec![(Kind::Slam, 3.0), (Kind::Sweep, 3.0), (Kind::Bolts, 2.0), (Kind::Rings, 2.0), (Kind::Beam, 1.6)];
+        if phase >= 2 {
+            pool.push((Kind::Meteors, 2.2));
+            pool.push((Kind::Beam, 0.6));
+            if clock >= self.boss.adds_at && self.adds.is_empty() {
+                pool.push((Kind::Adds, 2.4));
+            }
+        }
+        if phase >= 3 || (hard && phase >= 2) {
+            pool.push((Kind::Spokes, 2.4));
+        }
+        pool.retain(|(k, _)| Some(*k) != self.boss.last);
+        let mut roll = ctx.rng.range(0.0, pool.iter().map(|p| p.1).sum());
+        for (kind, w) in &pool {
+            roll -= w;
+            if roll <= 0.0 {
+                return *kind;
+            }
+        }
+        Kind::Slam
+    }
+
+    /// 開始出一招：排好預告區
+    fn begin(&mut self, kind: Kind, clock: f64, ctx: &mut Ctx) {
+        let w = if kind == Kind::Nova { self.difficulty().pace().max(1.0) } else { self.pace(clock) };
+        let phase = self.boss.phase;
+        let hard = self.difficulty() == Difficulty::Hard;
+        let target = self.pick_target(ctx);
+        let (tx, tz) = target.map_or((0.0, 20.0), |s| self.heroes[s].pos());
+        let yaw = angle_to(0.0, 0.0, tx, tz);
+        let id = self.id();
+        self.boss.hand ^= 1;
+        let mut atk = Attack {
+            id,
+            kind,
+            t0: clock,
+            t1: clock,
+            w,
+            target,
+            yaw,
+            x: tx,
+            z: tz,
+            hand: self.boss.hand,
+            step: 0,
+            expose: None,
+        };
+        match kind {
+            Kind::Slam => {
+                // 手伸得到的範圍：離中心 9～34 公尺
+                let d = tx.hypot(tz).max(0.001);
+                let k = d.clamp(9.0, 34.0) / d;
+                (atk.x, atk.z) = (tx * k, tz * k);
+                let t1 = clock + 1300.0 * w;
+                self.zone(id, Shape::Circle { x: atk.x, z: atk.z, r: 6.5 }, clock, t1, t1, 34.0);
+                self.zone(
+                    id,
+                    Shape::Ring { x: atk.x, z: atk.z, v: 13.0, w: 1.6, max: 16.0 },
+                    clock,
+                    t1,
+                    t1 + 16.0 / 13.0 * 1000.0,
+                    16.0,
+                );
+                atk.t1 = clock + (if phase >= 2 || hard { 3700.0 } else { 2900.0 }) * w;
+            }
+            Kind::Sweep => {
+                let t1 = clock + 1500.0 * w;
+                self.zone(
+                    id,
+                    Shape::Sector { x: 0.0, z: 0.0, yaw, half: 1.22, r0: 0.0, r1: 25.0 },
+                    clock,
+                    t1,
+                    t1,
+                    30.0,
+                );
+                atk.t1 = clock + 2600.0 * w;
+                if phase >= 3 || (hard && phase >= 2) {
+                    let t1 = clock + 2800.0 * w;
+                    self.zone(
+                        id,
+                        Shape::Sector { x: 0.0, z: 0.0, yaw: wrap(yaw + PI), half: 1.75, r0: 0.0, r1: 25.0 },
+                        clock + 1500.0 * w,
+                        t1,
+                        t1,
+                        30.0,
+                    );
+                    atk.t1 = clock + 3900.0 * w;
+                }
+            }
+            Kind::Bolts => {
+                let shots = 2 + u32::from(phase);
+                atk.t1 = clock + (400.0 + 500.0 * f64::from(shots - 1) + 850.0 + 500.0) * w;
+            }
+            Kind::Beam => {
+                let dir = if ctx.rng.chance(0.5) { 1.0 } else { -1.0 };
+                let half = if phase >= 3 { 1.9 } else { 1.15 };
+                let t1 = clock + 1500.0 * w;
+                let t2 = t1 + (if phase >= 3 { 3300.0 } else { 2600.0 }) * w;
+                self.zone(
+                    id,
+                    Shape::Beam { x: 0.0, z: 0.0, yaw0: yaw - dir * half, yaw1: yaw + dir * half, len: 42.0, w: 1.7 },
+                    clock,
+                    t1,
+                    t2,
+                    13.0,
+                );
+                atk.expose = Some((clock + 300.0 * w, t1));
+                atk.t1 = t2 + 500.0;
+            }
+            Kind::Rings => {
+                let count = 1 + u32::from(phase);
+                for i in 0..count {
+                    let t1 = clock + (1200.0 + 900.0 * f64::from(i)) * w;
+                    self.zone(
+                        id,
+                        Shape::Ring { x: 0.0, z: 0.0, v: 12.0, w: 1.8, max: 44.0 },
+                        t1 - 1200.0 * w,
+                        t1,
+                        t1 + 44.0 / 12.0 * 1000.0,
+                        22.0,
+                    );
+                }
+                atk.t1 = clock + (1200.0 + 900.0 * f64::from(count - 1)) * w + 900.0;
+            }
+            Kind::Meteors => {
+                let alive = (0..self.heroes.len()).filter(|&s| !self.heroes[s].down).count() as u32;
+                let count = 7 + 2 * alive + if phase >= 3 { 4 } else { 0 };
+                atk.t1 = clock + (500.0 + 300.0 * f64::from(count) + 1500.0) * w;
+            }
+            Kind::Spokes => {
+                let n = if hard { 4 } else { 3 };
+                let dir = if ctx.rng.chance(0.5) { 1.0 } else { -1.0 };
+                let av = dir * (if phase >= 3 { 0.5 } else { 0.42 }) * (if hard { 1.15 } else { 1.0 });
+                let t1 = clock + 1600.0 * w;
+                let t2 = t1 + 7000.0;
+                self.zone(
+                    id,
+                    Shape::Spokes { x: 0.0, z: 0.0, n, yaw0: ctx.rng.range(0.0, TAU), av, len: 42.0, w: 1.3 },
+                    clock,
+                    t1,
+                    t2,
+                    16.0,
+                );
+                atk.t1 = t2;
+            }
+            Kind::Adds => {
+                let n = self.heroes.len();
+                let count = (2 + n).min(6);
+                let hp = (380.0 * PARTY_HP[n - 1].sqrt() * self.difficulty().hp()).round();
+                let base = ctx.rng.range(0.0, TAU);
+                let boom = clock + (if hard { 12_000.0 } else { 14_000.0 });
+                for i in 0..count {
+                    let a = base + TAU * i as f64 / count as f64 + ctx.rng.range(-0.25, 0.25);
+                    let d = ctx.rng.range(19.0, 30.0);
+                    let aid = self.id();
+                    self.adds.push(Add { id: aid, x: d * a.sin(), z: d * a.cos(), hp, max_hp: hp, t0: clock, boom });
+                }
+                self.boss.adds_at = clock + 45_000.0;
+                atk.t1 = clock + 1800.0 * w;
+                ctx.announce(To::All, "渾天巨像召喚了星屑：時間到之前把它們打掉，不然會爆炸、替它補血！", "danger");
+            }
+            Kind::Nova => {
+                let n = self.heroes.len();
+                let domes = if hard || n == 1 { 1 } else { 2 };
+                let base = ctx.rng.range(0.0, TAU);
+                let safe: Vec<[f64; 3]> = (0..domes)
+                    .map(|i| {
+                        let a = base + PI * f64::from(i) + ctx.rng.range(-0.4, 0.4);
+                        let d = ctx.rng.range(15.0, 26.0);
+                        [d * a.sin(), d * a.cos(), 6.5]
+                    })
+                    .collect();
+                let t1 = clock + 6500.0 * w;
+                self.zone(id, Shape::Nova { safe }, clock, t1, t1, 75.0);
+                self.boss.immune_until = t1 + 1500.0;
+                atk.t1 = t1 + 1500.0;
+                atk.yaw = self.boss.yaw;
+                // 轉階段時身上的印記、雷印都清掉
+                let b = &mut self.boss;
+                (b.burn_until, b.chill_until, b.shock_until, b.mark) = (0.0, 0.0, 0.0, None);
+                ctx.announce(To::All, "渾天巨像開始詠唱「蝕」！快躲進發光的結界！", "danger");
+            }
+        }
+        self.boss.last = Some(kind);
+        self.boss.target = target;
+        self.boss.mode = Mode::Attack;
+        self.boss.atk = Some(atk);
+        ctx.changed();
+    }
+
+    /// 招式進行中才決定的預告區：星矢、流星照當下每個人的位置落下
+    fn steps(&mut self, clock: f64, ctx: &mut Ctx) {
+        let Some(atk) = &self.boss.atk else { return };
+        let (id, kind, t0, w, step) = (atk.id, atk.kind, atk.t0, atk.w, atk.step);
+        let phase = self.boss.phase;
+        let alive: Vec<(f64, f64, f64, f64)> =
+            self.heroes.iter().filter(|h| !h.down).map(|h| (h.state[X], h.state[Z], h.state[4], h.state[6])).collect();
+        let mut advance = false;
+        match kind {
+            Kind::Slam if (phase >= 2 || self.difficulty() == Difficulty::Hard) && step == 0 => {
+                // 第二下：另一隻手砸另一個人
+                if clock >= t0 + 800.0 * w {
+                    advance = true;
+                    if let Some(s) = self.pick_target(ctx) {
+                        let (tx, tz) = self.heroes[s].pos();
+                        let d = tx.hypot(tz).max(0.001);
+                        let k = d.clamp(9.0, 34.0) / d;
+                        let t1 = t0 + 2100.0 * w;
+                        self.zone(id, Shape::Circle { x: tx * k, z: tz * k, r: 6.5 }, clock, t1, t1, 34.0);
+                        self.zone(
+                            id,
+                            Shape::Ring { x: tx * k, z: tz * k, v: 13.0, w: 1.6, max: 16.0 },
+                            clock,
+                            t1,
+                            t1 + 16.0 / 13.0 * 1000.0,
+                            16.0,
+                        );
+                    }
+                }
+            }
+            Kind::Bolts => {
+                let shots = 2 + u32::from(phase);
+                if step < shots && clock >= t0 + (400.0 + 500.0 * f64::from(step)) * w {
+                    advance = true;
+                    for (x, z, vx, vz) in &alive {
+                        let (px, pz) = (x + vx * 0.3, z + vz * 0.3);
+                        let t1 = clock + 850.0 * w;
+                        self.zone(id, Shape::Circle { x: px, z: pz, r: 2.8 }, clock, t1, t1, 16.0);
+                    }
+                }
+            }
+            Kind::Meteors => {
+                let count = 7 + 2 * alive.len() as u32 + if phase >= 3 { 4 } else { 0 };
+                if step < count && clock >= t0 + (500.0 + 300.0 * f64::from(step)) * w {
+                    advance = true;
+                    let (x, z) = if !alive.is_empty() && ctx.rng.chance(0.5) {
+                        let (x, z, ..) = alive[ctx.rng.below(alive.len())];
+                        (x + ctx.rng.range(-5.0, 5.0), z + ctx.rng.range(-5.0, 5.0))
+                    } else {
+                        let (a, d) = (ctx.rng.range(0.0, TAU), ctx.rng.range(0.0, 1.0f64).sqrt() * 30.0 + 8.0);
+                        (d * a.sin(), d * a.cos())
+                    };
+                    let t1 = clock + 1500.0 * w;
+                    self.zone(id, Shape::Circle { x, z, r: 4.2 }, clock, t1, t1, 28.0);
+                }
+            }
+            // 光柱轉的時候每隔一陣子補幾發星矢
+            Kind::Spokes
+                if clock >= t0 + 1600.0 * w + 2200.0 * f64::from(step + 1) && clock < t0 + 1600.0 * w + 6400.0 =>
+            {
+                advance = true;
+                for (x, z, vx, vz) in &alive {
+                    let t1 = clock + 950.0;
+                    self.zone(id, Shape::Circle { x: x + vx * 0.3, z: z + vz * 0.3, r: 2.8 }, clock, t1, t1, 16.0);
+                }
+            }
+            _ => {}
+        }
+        if advance {
+            if let Some(atk) = &mut self.boss.atk {
+                atk.step += 1;
+            }
+            ctx.changed();
+        }
+    }
+
+    fn advance_boss(&mut self, clock: f64, dt: f64, ctx: &mut Ctx) {
+        match self.boss.mode {
+            Mode::Intro => {
+                if clock >= 1500.0 {
+                    self.boss.mode = Mode::Idle;
+                    self.boss.until = clock;
+                }
+            }
+            Mode::Idle => {
+                // 慢慢轉向盯上的人
+                if self.boss.target.is_none_or(|s| self.heroes[s].down) {
+                    self.boss.target = self.pick_target(ctx);
+                }
+                if let Some(s) = self.boss.target {
+                    let (x, z) = self.heroes[s].pos();
+                    let turn = wrap(angle_to(0.0, 0.0, x, z) - self.boss.yaw);
+                    self.boss.yaw = wrap(self.boss.yaw + turn.clamp(-1.8 * dt / 1000.0, 1.8 * dt / 1000.0));
+                }
+                if clock >= self.boss.until {
+                    let kind = if self.boss.shift { Kind::Nova } else { self.choose(clock, ctx) };
+                    self.begin(kind, clock, ctx);
+                }
+            }
+            Mode::Attack => {
+                self.steps(clock, ctx);
+                let Some(atk) = &self.boss.atk else {
+                    self.boss.mode = Mode::Idle;
+                    return;
+                };
+                // 出招時身體轉向這一招的方向
+                let turn = wrap(atk.yaw - self.boss.yaw);
+                self.boss.yaw = wrap(self.boss.yaw + turn.clamp(-3.0 * dt / 1000.0, 3.0 * dt / 1000.0));
+                if clock >= atk.t1 {
+                    let kind = atk.kind;
+                    self.boss.atk = None;
+                    self.boss.mode = Mode::Idle;
+                    let gaps = [1700.0, 1200.0, 800.0];
+                    let slow = if clock < self.boss.slow_until { SLOW } else { 1.0 };
+                    self.boss.until =
+                        clock + gaps[usize::from(self.boss.phase - 1).min(2)] * self.difficulty().gap() * slow;
+                    if kind == Kind::Nova {
+                        self.boss.shift = false;
+                        self.boss.phase = (self.boss.phase + 1).min(3);
+                        self.boss.stagger = 0.0;
+                        ctx.emit(To::All, json!({ "type": "phase", "phase": self.boss.phase }));
+                        ctx.announce(
+                            To::All,
+                            if self.boss.phase == 2 {
+                                "第二階段：星夜降臨，流星和星屑來了。"
+                            } else {
+                                "最終階段：蝕！星環開始轉動。"
+                            },
+                            "accent",
+                        );
+                    }
+                    ctx.changed();
+                }
+            }
+            Mode::Stagger => {
+                if clock >= self.boss.until {
+                    self.boss.mode = Mode::Idle;
+                    self.boss.until = clock + 700.0;
+                    self.boss.stagger = 0.0;
+                    self.boss.stagger_lock = clock + STAGGER_LOCK;
+                    ctx.changed();
+                }
+            }
+            Mode::Dead => {}
+        }
+        // 核心露出來了沒
+        let exposed = self.boss.mode == Mode::Stagger
+            || self.boss.atk.as_ref().and_then(|a| a.expose).is_some_and(|(from, to)| clock >= from && clock < to);
+        if exposed != self.boss.exposed {
+            self.boss.exposed = exposed;
+            ctx.changed();
+        }
+    }
+
+    /// 預告區打下去：瞬間的在 `t1` 判定一次，環、光束持續判定
+    fn resolve_zones(&mut self, clock: f64, ctx: &mut Ctx) {
+        let n = self.heroes.len();
+        let mut hits: Vec<(usize, f64)> = Vec::new();
+        for z in &mut self.zones {
+            if clock < z.t1 {
+                continue;
+            }
+            match &z.shape {
+                Shape::Circle { .. } | Shape::Sector { .. } | Shape::Nova { .. } => {
+                    if z.done {
+                        continue;
+                    }
+                    z.done = true;
+                    // 新星躲不掉（一定要進結界），其他的衝刺可以閃
+                    let nova = matches!(z.shape, Shape::Nova { .. });
+                    for (s, h) in self.heroes.iter().enumerate() {
+                        let (px, pz) = h.pos();
+                        if !h.down && (nova || clock >= h.iframe_until) && z.covers(px, pz) {
+                            hits.push((s, z.dmg));
+                        }
+                    }
+                }
+                Shape::Ring { x, z: cz, v, w, max } => {
+                    let r = (v * (clock - z.t1) / 1000.0).min(*max);
+                    let last = z.last_r;
+                    z.last_r = r;
+                    if clock > z.t2 + 100.0 {
+                        continue;
+                    }
+                    for (s, h) in self.heroes.iter().enumerate() {
+                        if h.down || z.hit & (1 << s) != 0 {
+                            continue;
+                        }
+                        let (px, pz) = h.pos();
+                        let d = (px - x).hypot(pz - cz);
+                        // 這個 tick 環掃過他的位置：站在地上（沒跳起來）、沒在衝刺就被打
+                        if d >= last - w / 2.0 && d <= r + w / 2.0 && d <= *max {
+                            if h.state[Y] < 0.9 && clock >= h.iframe_until {
+                                z.hit |= 1 << s;
+                                hits.push((s, z.dmg));
+                            } else if d < r - w / 2.0 {
+                                // 跳過去了
+                                z.hit |= 1 << s;
+                            }
+                        }
+                    }
+                }
+                Shape::Beam { x, z: cz, len, w, .. } | Shape::Spokes { x, z: cz, len, w, .. } => {
+                    let every = if matches!(z.shape, Shape::Beam { .. }) { 250.0 } else { 300.0 };
+                    let rays = z.rays(clock);
+                    for (s, h) in self.heroes.iter().enumerate().take(n) {
+                        if h.down || clock < z.next[s] || clock < h.iframe_until {
+                            continue;
+                        }
+                        let (px, pz) = h.pos();
+                        if rays.iter().any(|&yaw| seg_dist(px, pz, *x, *cz, yaw, *len) <= w - 0.2) {
+                            z.next[s] = clock + every;
+                            hits.push((s, z.dmg));
+                        }
+                    }
+                }
+            }
+        }
+        for (seat, dmg) in hits {
+            self.hurt(seat, dmg, clock, ctx);
+        }
+        // 結束一陣子之後才拿掉（用戶端自己照時間畫，不用另外通知）
+        self.zones.retain(|z| clock < z.t2 + 600.0);
+    }
+
+    /// 場上的東西：隕火砸下來、火海、暴風雪、雷暴、癒光陣、星露
+    fn run_fields(&mut self, clock: f64, ctx: &mut Ctx) {
+        let mut i = 0;
+        while i < self.fields.len() {
+            let (kind, seat, x, z, r) = {
+                let f = &self.fields[i];
+                (f.kind, f.seat, f.x, f.z, f.r)
+            };
+            let on_boss = x.hypot(z) <= r + BOSS_R;
+            if kind == FieldKind::Meteor {
+                if clock >= self.fields[i].t1 {
+                    // 砸下來，換成火海
+                    let f = &mut self.fields[i];
+                    (f.kind, f.t0, f.t1, f.next) = (FieldKind::Fire, clock, clock + FIRE_TIME, clock + 500.0);
+                    if on_boss {
+                        self.strike(
+                            Blow {
+                                seat,
+                                amount: METEOR_DMG,
+                                stagger: METEOR_STAGGER,
+                                element: Element::Fire,
+                                part: PART_BODY,
+                                dot: false,
+                                crit: false,
+                                gain: true,
+                            },
+                            clock,
+                            ctx,
+                        );
+                    }
+                    for id in self.adds_within(x, z, r) {
+                        self.strike_add(seat, id, METEOR_DMG, Element::Fire, ctx);
+                    }
+                    ctx.changed();
+                }
+                i += 1;
+                continue;
+            }
+            if clock >= self.fields[i].t1 {
+                self.fields.remove(i);
+                ctx.changed();
+                continue;
+            }
+            if kind == FieldKind::Dew {
+                // 第一個碰到、血沒滿的人吃掉
+                let taker = (0..self.heroes.len()).find(|&s| {
+                    let h = &self.heroes[s];
+                    let (px, pz) = h.pos();
+                    !h.down && h.hp < h.max_hp && (px - x).hypot(pz - z) <= 1.8
+                });
+                if let Some(s) = taker {
+                    let id = self.fields[i].id;
+                    self.fields.remove(i);
+                    self.heal(s, DEW_HEAL, None);
+                    ctx.emit(To::All, json!({ "type": "dew", "seat": s, "id": id }));
+                    ctx.changed();
+                    continue;
+                }
+            }
+            if clock >= self.fields[i].next {
+                self.fields[i].next += if kind == FieldKind::Tempest { 250.0 } else { 500.0 };
+                let blow = |amount: f64, stagger: f64, element: Element, dot: bool| Blow {
+                    seat,
+                    amount,
+                    stagger,
+                    element,
+                    part: PART_BODY,
+                    dot,
+                    crit: false,
+                    gain: false,
+                };
+                match kind {
+                    FieldKind::Fire => {
+                        if on_boss {
+                            let mut b = blow(FIRE_DMG, 0.0, Element::Fire, true);
+                            b.gain = true;
+                            self.strike(b, clock, ctx);
+                        }
+                        for id in self.adds_within(x, z, r) {
+                            self.strike_add(seat, id, FIRE_DMG, Element::Fire, ctx);
+                        }
+                    }
+                    FieldKind::Blizzard => {
+                        self.strike(blow(BLIZZARD_DMG, 1.0, Element::Frost, false), clock, ctx);
+                    }
+                    FieldKind::Tempest => {
+                        self.strike(blow(TEMPEST_DMG, TEMPEST_STAGGER, Element::Storm, false), clock, ctx);
+                    }
+                    FieldKind::Heal => {
+                        for s in 0..self.heroes.len() {
+                            let (px, pz) = self.heroes[s].pos();
+                            if (px - x).hypot(pz - z) <= r {
+                                self.heal(s, HEAL_TICK, Some(seat));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                if self.ended.is_some() {
+                    return;
+                }
+            }
+            i += 1;
+        }
+        // 星露：每隔一陣子在場上隨機長一顆
+        if clock >= self.next_dew {
+            let n = self.heroes.len() as f64;
+            self.next_dew = clock + 22_000.0 / n.sqrt();
+            if self.fields.iter().filter(|f| f.kind == FieldKind::Dew).count() < DEW_MAX {
+                let (a, d) = (ctx.rng.range(0.0, TAU), ctx.rng.range(12.0, 34.0));
+                let id = self.id();
+                self.fields.push(Field {
+                    id,
+                    kind: FieldKind::Dew,
+                    seat: 0,
+                    x: d * a.sin(),
+                    z: d * a.cos(),
+                    r: 1.2,
+                    t0: clock,
+                    t1: clock + 40_000.0,
+                    next: f64::MAX,
+                });
+                ctx.changed();
+            }
+        }
+    }
+
+    fn adds_within(&self, x: f64, z: f64, r: f64) -> Vec<u32> {
+        self.adds.iter().filter(|a| (a.x - x).hypot(a.z - z) <= r + 1.2).map(|a| a.id).collect()
+    }
+
+    /// 星屑時間到：爆炸打所有人、替 boss 補血
+    fn run_adds(&mut self, clock: f64, ctx: &mut Ctx) {
+        let due: Vec<u32> = self.adds.iter().filter(|a| clock >= a.boom).map(|a| a.id).collect();
+        if due.is_empty() {
+            return;
+        }
+        self.adds.retain(|a| clock < a.boom);
+        let count = due.len() as f64;
+        self.boss.hp = (self.boss.hp + self.boss.max_hp * 0.012 * count).min(self.boss.max_hp);
+        self.hp_dirty = true;
+        for s in 0..self.heroes.len() {
+            self.hurt(s, 20.0 * count, clock, ctx);
+        }
+        ctx.emit(To::All, json!({ "type": "boom", "ids": due }));
+        ctx.changed();
+    }
+
+    /// 灼燒、雷印引爆、救人、魂火、衝刺和大招慢慢補
+    fn upkeep(&mut self, clock: f64, dt: f64, ctx: &mut Ctx) {
+        if clock < self.boss.burn_until && clock >= self.boss.burn_next {
+            self.boss.burn_next += 500.0;
+            let seat = self.boss.burn_by;
+            self.strike(
+                Blow {
+                    seat,
+                    amount: BURN_DMG,
+                    stagger: 0.0,
+                    element: Element::Fire,
+                    part: PART_BODY,
+                    dot: true,
+                    crit: false,
+                    gain: true,
+                },
+                clock,
+                ctx,
+            );
+        }
+        if self.boss.mark.as_ref().is_some_and(|m| clock >= m.until) {
+            let m = self.boss.mark.take().unwrap();
+            let amount = (m.acc * MARK_SHARE).min(MARK_CAP);
+            let before = self.dealt.len();
+            self.strike(
+                Blow {
+                    seat: m.by,
+                    amount,
+                    stagger: MARK_STAGGER,
+                    element: Element::Storm,
+                    part: PART_BODY,
+                    dot: false,
+                    crit: false,
+                    gain: true,
+                },
+                clock,
+                ctx,
+            );
+            if let Some(d) = self.dealt.get_mut(before) {
+                d[4] = f64::from(MARK_DETONATE);
+            }
+            ctx.changed();
+        }
+        let n = self.heroes.len();
+        for s in 0..n {
+            let h = &mut self.heroes[s];
+            h.dashes = (h.dashes + dt / DASH_RECHARGE).min(DASHES);
+            h.threat *= 0.995;
+            if !h.down {
+                h.ult = (h.ult + ULT_PER_SEC * dt / 1000.0).min(ULT);
+                continue;
+            }
+            if h.rise_at.is_some_and(|at| clock >= at) {
+                self.raise(s, 0.5, None, true, clock, ctx);
+                continue;
+            }
+            // 有人站在旁邊按著救人鍵
+            let (x, z) = h.pos();
+            let helper = (0..n).find(|&o| {
+                let a = &self.heroes[o];
+                let (ax, az) = a.pos();
+                o != s && !a.down && a.state[FLAGS] as u32 & F_REVIVE != 0 && (ax - x).hypot(az - z) <= REVIVE_REACH
+            });
+            let h = &mut self.heroes[s];
+            match helper {
+                Some(by) => {
+                    h.revive += dt / REVIVE_TIME;
+                    if h.revive >= 1.0 {
+                        self.raise(s, 0.4, Some(by), false, clock, ctx);
+                    }
+                }
+                None => h.revive = (h.revive - dt / 1500.0).max(0.0),
+            }
+        }
+    }
+
+    // ───────────────────────── 電腦隊友 ─────────────────────────
+
+    /// (x, z) 接下來會不會被打（瞬間的招式看打下去的那一刻，光束、光柱看接下來一小段時間掃過的範圍）
+    fn danger(&self, x: f64, z: f64, clock: f64) -> bool {
+        self.zones.iter().any(|zone| match &zone.shape {
+            Shape::Circle { x: cx, z: cz, r } => {
+                !zone.done && zone.t1 - clock < 1500.0 && (x - cx).hypot(z - cz) <= r + 0.9
+            }
+            Shape::Sector { x: cx, z: cz, yaw, half, r0, r1 } => {
+                let d = (x - cx).hypot(z - cz);
+                !zone.done
+                    && zone.t1 - clock < 1800.0
+                    && d >= r0 - 1.0
+                    && d <= r1 + 1.0
+                    && wrap(angle_to(*cx, *cz, x, z) - yaw).abs() <= half + 0.12
+            }
+            Shape::Nova { safe } => !zone.done && !safe.iter().any(|s| (x - s[0]).hypot(z - s[1]) <= s[2] - 1.2),
+            Shape::Beam { x: cx, z: cz, len, w, .. } | Shape::Spokes { x: cx, z: cz, len, w, .. } => {
+                // 現在到 0.7 秒後掃過的地方
+                clock >= zone.t1 - 700.0
+                    && clock <= zone.t2
+                    && (0..=4).any(|k| {
+                        let t = (clock + 175.0 * f64::from(k)).max(zone.t1);
+                        zone.rays(t).iter().any(|&yaw| seg_dist(x, z, *cx, *cz, yaw, *len) <= w + 1.4)
+                    })
+            }
+            Shape::Ring { .. } => false,
+        })
+    }
+
+    /// 電腦走位、出手；回傳想放的招式
+    fn steer(&self, seat: usize, bot: &mut Bot, clock: f64, dt: f64, rng: &mut Rng) -> Vec<(usize, bool)> {
+        let me = &self.heroes[seat];
+        let secs = dt / 1000.0;
+        let dist = bot.x.hypot(bot.z).max(0.001);
+        let mut casts: Vec<(usize, bool)> = Vec::new();
+        // 跳過震波
+        bot.vy -= 26.0 * secs;
+        bot.y = (bot.y + bot.vy * secs).max(0.0);
+        if bot.y <= 0.0 {
+            bot.vy = 0.0;
+        }
+        for zone in &self.zones {
+            let Shape::Ring { x, z, v, max, .. } = &zone.shape else { continue };
+            if bot.rings.contains(&zone.id) || clock < zone.t1 - 400.0 {
+                continue;
+            }
+            let d = (bot.x - x).hypot(bot.z - z);
+            let r = v * (clock - zone.t1).max(0.0) / 1000.0;
+            if d <= *max && d - r < v * 0.24 && d - r > -1.0 && clock >= zone.t1 {
+                bot.rings.push(zone.id);
+                if rng.chance(0.55 + 0.4 * bot.skill) {
+                    bot.vy = 9.5;
+                    bot.y = 0.01;
+                }
+            }
+        }
+        // 要去哪裡
+        let orbit_r = match me.class {
+            Class::Pyro => 21.0,
+            Class::Cryo => 17.0,
+            Class::Storm => 15.0,
+            Class::Lumen => 24.0,
+        };
+        let mut goal: Option<(f64, f64)> = None;
+        let mut hurry = false;
+        bot.reviving = false;
+        let in_danger = self.danger(bot.x, bot.z, clock);
+        if in_danger {
+            let noticed = *bot.noticed.get_or_insert(clock);
+            // 反應要一點時間
+            if clock - noticed >= 420.0 - 260.0 * bot.skill {
+                hurry = true;
+                let mut best: Option<(f64, f64, f64)> = None;
+                let consider = |px: f64, pz: f64, best: &mut Option<(f64, f64, f64)>| {
+                    let d = px.hypot(pz);
+                    if !(9.0..=ARENA - 2.0).contains(&d) || self.danger(px, pz, clock) {
+                        return;
+                    }
+                    let cost = (px - bot.x).hypot(pz - bot.z);
+                    if best.is_none_or(|b| cost < b.2) {
+                        *best = Some((px, pz, cost));
+                    }
+                };
+                for zone in &self.zones {
+                    if let Shape::Nova { safe } = &zone.shape {
+                        for s in safe {
+                            consider(s[0], s[1], &mut best);
+                        }
+                    }
+                }
+                for k in 0..16 {
+                    let a = TAU * f64::from(k) / 16.0;
+                    for step in [3.0, 6.0, 10.0, 15.0, 22.0] {
+                        consider(bot.x + step * a.sin(), bot.z + step * a.cos(), &mut best);
+                    }
+                }
+                goal = Some(best.map_or((bot.x / dist * 30.0, bot.z / dist * 30.0), |b| (b.0, b.1)));
+            }
+        } else {
+            bot.noticed = None;
+        }
+        if goal.is_none() && !in_danger {
+            // 救人：離他最近的那個電腦去
+            let fallen = (0..self.heroes.len())
+                .filter(|&s| {
+                    s != seat && self.heroes[s].down && self.heroes[s].rise_at.is_none_or(|at| at - clock > 2500.0)
+                })
+                .min_by(|&a, &b| {
+                    let d = |s: usize| (self.heroes[s].state[X] - bot.x).hypot(self.heroes[s].state[Z] - bot.z);
+                    d(a).total_cmp(&d(b))
+                });
+            if let Some(s) = fallen {
+                let (fx, fz) = self.heroes[s].pos();
+                if !self.danger(fx, fz, clock) {
+                    if (fx - bot.x).hypot(fz - bot.z) <= REVIVE_REACH - 0.8 {
+                        bot.reviving = true;
+                        goal = Some((bot.x, bot.z));
+                    } else {
+                        goal = Some((fx, fz));
+                        hurry = true;
+                    }
+                }
+            }
+        }
+        if goal.is_none() && !in_danger && me.hp < me.max_hp * 0.6 {
+            // 血少了去撿星露
+            goal = self
+                .fields
+                .iter()
+                .filter(|f| f.kind == FieldKind::Dew && !self.danger(f.x, f.z, clock))
+                .min_by(|a, b| (a.x - bot.x).hypot(a.z - bot.z).total_cmp(&(b.x - bot.x).hypot(b.z - bot.z)))
+                .map(|f| (f.x, f.z));
+        }
+        if goal.is_none() && !in_danger {
+            // 繞著 boss 走，保持自己流派習慣的距離
+            if clock >= bot.turn_at {
+                bot.turn_at = clock + rng.range(2500.0, 7000.0);
+                if rng.chance(0.5) {
+                    bot.orbit = -bot.orbit;
+                }
+            }
+            let a = bot.x.atan2(bot.z) + bot.orbit * 0.18;
+            let (gx, gz) = (orbit_r * a.sin(), orbit_r * a.cos());
+            if !self.danger(gx, gz, clock) {
+                goal = Some((gx, gz));
+            } else {
+                bot.orbit = -bot.orbit;
+            }
+        }
+        // 走過去
+        let (gx, gz) = goal.unwrap_or((bot.x, bot.z));
+        let (dx, dz) = (gx - bot.x, gz - bot.z);
+        let far = dx.hypot(dz);
+        let dashing = clock < bot.dash_until;
+        let speed = if dashing {
+            24.0
+        } else if hurry {
+            7.0
+        } else {
+            3.6
+        };
+        if far > 0.25 && !bot.reviving {
+            (bot.vx, bot.vz) = (dx / far * speed, dz / far * speed);
+            bot.yaw = dx.atan2(dz);
+        } else {
+            (bot.vx, bot.vz) = (0.0, 0.0);
+            bot.yaw = (-bot.x).atan2(-bot.z);
+        }
+        // 來不及走出去就衝刺
+        if hurry && in_danger && !dashing && far > 3.5 && me.dashes >= 1.0 && rng.chance(0.25 + 0.5 * bot.skill) {
+            let soon = self.zones.iter().any(|z| !z.done && z.t1 - clock < 700.0 && z.t1 > clock)
+                || self
+                    .zones
+                    .iter()
+                    .any(|z| matches!(z.shape, Shape::Beam { .. } | Shape::Spokes { .. }) && clock >= z.t1 - 300.0);
+            if soon {
+                bot.dash_until = clock + 260.0;
+            }
+        }
+        bot.x += bot.vx * secs;
+        bot.z += bot.vz * secs;
+        // 不要走進 boss 身體裡、不要走出場地
+        let d = bot.x.hypot(bot.z).max(0.001);
+        let k = d.clamp(8.5, ARENA - 1.0) / d;
+        (bot.x, bot.z) = (bot.x * k, bot.z * k);
+        // 出手
+        if !self.vulnerable(clock) || bot.reviving {
+            return casts;
+        }
+        if clock >= bot.next_primary && !dashing {
+            let cd = me.class.spell(0).cd / 0.9;
+            // 炎術士有時候蓄一發大的：先決定下一發要不要蓄，要的話多等一下
+            let charged = bot.charging;
+            bot.charging = me.class == Class::Pyro && rng.chance(0.35);
+            bot.next_primary = clock + cd * rng.range(1.15, 1.6) + if bot.charging { 800.0 } else { 0.0 };
+            casts.push((0, charged));
+        }
+        if clock >= bot.next_skill {
+            bot.next_skill = clock + rng.range(500.0, 1100.0);
+            let ready = |slot: usize| clock >= me.ready_at[slot];
+            let hurt = self.heroes.iter().filter(|h| !h.down && h.hp < h.max_hp * 0.65).count();
+            let fallen =
+                self.heroes.iter().filter(|h| h.down && h.rise_at.is_none_or(|at| at - clock > 2000.0)).count();
+            let threatened =
+                self.zones.iter().any(|z| !z.done && matches!(z.shape, Shape::Nova { .. } | Shape::Sector { .. }));
+            let pick = match me.class {
+                Class::Pyro => [1, 2].into_iter().find(|&s| ready(s)),
+                Class::Cryo => {
+                    if ready(2) && (me.hp < me.max_hp * 0.6 || threatened) {
+                        Some(2)
+                    } else {
+                        ready(1).then_some(1)
+                    }
+                }
+                Class::Storm => [2, 1].into_iter().find(|&s| ready(s)),
+                Class::Lumen => {
+                    if ready(1) && hurt > 0 {
+                        Some(1)
+                    } else if ready(2) && (hurt > 1 || threatened) {
+                        Some(2)
+                    } else {
+                        None
+                    }
+                }
+            };
+            if let Some(slot) = pick {
+                casts.push((slot, false));
+            }
+            // 大招：補師等有人倒下或大家血少，其他人等 boss 癱瘓（等太久就直接放）
+            if me.ult >= ULT {
+                let since = *bot.ult_since.get_or_insert(clock);
+                let now = match me.class {
+                    Class::Lumen => fallen > 0 || hurt >= self.heroes.len().div_ceil(2),
+                    _ => self.staggered() || self.boss.exposed || clock - since > 9000.0,
+                };
+                if now {
+                    bot.ult_since = None;
+                    casts.push((3, false));
+                }
+            }
+        }
+        casts
+    }
+
+    fn drive_bots(&mut self, clock: f64, dt: f64, ctx: &mut Ctx) {
+        for seat in 0..self.heroes.len() {
+            let Some(mut bot) = self.heroes[seat].bot.take() else { continue };
+            let casts = if self.heroes[seat].down || clock < 0.0 {
+                (bot.vx, bot.vz, bot.reviving, bot.noticed) = (0.0, 0.0, false, None);
+                Vec::new()
+            } else {
+                self.steer(seat, &mut bot, clock, dt, ctx.rng)
+            };
+            let dashing = clock < bot.dash_until && !self.heroes[seat].down;
+            let aim_yaw = (-bot.x).atan2(-bot.z);
+            let aim_pitch = (9.0f64 - 1.5).atan2(bot.x.hypot(bot.z));
+            let flags =
+                u32::from(bot.y <= 0.0) | if dashing { F_DASH } else { 0 } | if bot.reviving { F_REVIVE } else { 0 };
+            let state =
+                [clock, bot.x, bot.y, bot.z, bot.vx, bot.vy, bot.vz, bot.yaw, aim_yaw, aim_pitch, f64::from(flags)];
+            let skill = bot.skill;
+            let (x, z) = (bot.x, bot.z);
+            let mut next_cast = bot.next_cast;
+            self.heroes[seat].bot = Some(bot);
+            if !self.heroes[seat].down {
+                self.store(seat, state.map(r3), clock);
+            }
+            for (slot, charged) in casts {
+                next_cast += 1;
+                let id = next_cast;
+                // 瞄 boss：露出核心時瞄核心，不然大多打身體，偶爾打頭、打手
+                let roll = ctx.rng.range(0.0, 1.0);
+                let part = if self.boss.exposed && roll < 0.35 + 0.4 * skill {
+                    PART_CORE
+                } else if roll < 0.15 {
+                    PART_HEAD
+                } else if roll < 0.27 {
+                    PART_HAND_L + self.boss.hand
+                } else {
+                    PART_BODY
+                };
+                // 有星屑先打最近的（放在地上的招式照樣對著 boss）
+                let add = self
+                    .adds
+                    .iter()
+                    .min_by(|a, b| (a.x - x).hypot(a.z - z).total_cmp(&(b.x - x).hypot(b.z - z)))
+                    .filter(|_| slot == 0 || (slot == 1 && self.heroes[seat].class != Class::Lumen))
+                    .map(|a| (a.id, a.x, a.z));
+                let (tx, ty, tz) = match (add, part) {
+                    (Some((_, ax, az)), _) => (ax, 1.6, az),
+                    (None, PART_HEAD) => (0.0, 14.0, 0.0),
+                    _ => (0.0, 9.0, 0.0),
+                };
+                let o = [x, 1.7, z];
+                let len = (tx - x).hypot(tz - z).hypot(ty - 1.7).max(0.001);
+                let dir = [(tx - x) / len, (ty - 1.7) / len, (tz - z) / len];
+                let p = Some([tx, 0.0, tz]);
+                if !self.cast(seat, slot, id, o, dir, p, charged, clock, ctx) {
+                    continue;
+                }
+                let spec = self.heroes[seat].class.spell(slot);
+                let hit = |at: f64| BotHit { at, seat, id, part, add: add.map(|a| a.0) };
+                if spec.hits == 1 {
+                    // 飛過去要一點時間；偶爾打歪
+                    if ctx.rng.chance(0.7 + 0.25 * skill) {
+                        self.bot_hits.push(hit(clock + len / 60.0 * 1000.0));
+                    }
+                } else if spec.hits > 1 {
+                    for k in 0..spec.hits - 1 {
+                        self.bot_hits.push(hit(clock + 300.0 + 200.0 * f64::from(k)));
+                    }
+                }
+            }
+            if let Some(bot) = &mut self.heroes[seat].bot {
+                bot.next_cast = next_cast;
+            }
+        }
+    }
+}
+
+impl PartyGame for Raid {
+    const ID: &'static str = "raid";
+    const MIN_PLAYERS: usize = 1;
+    const MAX_PLAYERS: usize = MAX_SEATS;
+    const MAX_BOTS: usize = MAX_SEATS - 1;
+    /// boss 推進、合併轉送狀態的間隔
+    const TICK: Duration = Duration::from_millis(50);
+    /// 狀態每秒 20 則，加上施法（冰稜每秒 5 發）、打中、對時、聊天
+    const MSGS_PER_SEC: u32 = 60;
+    const MAX_FRAME_BYTES: usize = 4 * 1024;
+
+    type Options = Options;
+    type Action = Action;
+
+    fn rooms(state: &AppState) -> &Arc<Parties<Self>> {
+        &state.raid
+    }
+
+    fn start(options: &Options, previous: Option<&Self>, ctx: &mut Ctx) -> Self {
+        let n = ctx.seats.len();
+        let select_until = ctx.now + SELECT;
+        let souls = options.difficulty.souls(n == 1);
+        let heroes: Vec<Hero> = ctx
+            .seats
+            .iter()
+            .enumerate()
+            .map(|(s, info)| {
+                // 流派沿用上一局選的
+                let last = previous.and_then(|p| p.pids.iter().position(|&q| q == info.pid).map(|i| p.heroes[i].class));
+                let mut hero = Hero::new(last.unwrap_or(Class::Pyro), souls, spawn(s, n));
+                if info.bot {
+                    let (x, z) = spawn(s, n);
+                    hero.bot = Some(Bot {
+                        x,
+                        z,
+                        y: 0.0,
+                        vx: 0.0,
+                        vy: 0.0,
+                        vz: 0.0,
+                        yaw: PI,
+                        orbit: if ctx.rng.chance(0.5) { 1.0 } else { -1.0 },
+                        turn_at: 0.0,
+                        noticed: None,
+                        next_primary: ctx.rng.range(1200.0, 2400.0),
+                        next_skill: ctx.rng.range(3000.0, 6000.0),
+                        ult_since: None,
+                        dash_until: 0.0,
+                        reviving: false,
+                        rings: Vec::new(),
+                        skill: ctx.rng.range(0.55, 0.9),
+                        charging: false,
+                        next_cast: 0,
+                    });
+                }
+                hero
+            })
+            .collect();
+        let max_hp = (BOSS_HP * PARTY_HP[n - 1] * options.difficulty.hp()).round();
+        ctx.system(To::All, format!("新的討伐：{} 秒內選好流派，大家都準備好就開始！", SELECT.as_secs()));
+        ctx.changed();
+        Self {
+            game: previous.map_or(1, |p| p.game + 1),
+            options: options.clone(),
+            pids: ctx.seats.iter().map(|s| s.pid).collect(),
+            ready: ctx.seats.iter().map(|s| s.bot).collect(),
+            heroes,
+            select_until: Some(select_until),
+            go: select_until + COUNTDOWN,
+            ended: None,
+            won: false,
+            boss: Boss {
+                hp: max_hp,
+                max_hp,
+                yaw: 0.0,
+                phase: 1,
+                mode: Mode::Intro,
+                until: 0.0,
+                atk: None,
+                stagger: 0.0,
+                stagger_max: STAGGER * PARTY_STAGGER[n - 1],
+                stagger_lock: 0.0,
+                exposed: false,
+                immune_until: 0.0,
+                target: None,
+                last: None,
+                shift: false,
+                adds_at: 0.0,
+                hand: 0,
+                burn_until: 0.0,
+                burn_by: 0,
+                burn_next: 0.0,
+                chill_until: 0.0,
+                shock_until: 0.0,
+                vuln_until: 0.0,
+                slow_until: 0.0,
+                react_at: 0.0,
+                resonate_at: 0.0,
+                mark: None,
+            },
+            zones: Vec::new(),
+            adds: Vec::new(),
+            fields: Vec::new(),
+            next_id: 0,
+            next_dew: 15_000.0,
+            bot_hits: Vec::new(),
+            clears: previous.map(|p| p.clears.clone()).unwrap_or_default(),
+            best: previous.and_then(|p| p.best),
+            staggers: 0,
+            last_tick: 0.0,
+            hp_dirty: false,
+            dealt: Vec::new(),
+            hurts: Vec::new(),
+            heals: Vec::new(),
+        }
+    }
+
+    fn act(&mut self, seat: usize, action: Action, ctx: &mut Ctx) -> Result<(), String> {
+        if self.ended.is_some() {
+            ctx.quiet();
+            return Ok(());
+        }
+        let selecting = self.select_until.is_some();
+        let clock = self.clock(ctx.now);
+        match action {
+            Action::Class { class } => {
+                if !selecting {
+                    return Err("已經開打了，這局不能換流派".into());
+                }
+                if self.ready[seat] {
+                    return Err("已經按了準備好，不能再換".into());
+                }
+                self.heroes[seat].set_class(class);
+                ctx.changed();
+                Ok(())
+            }
+            Action::Ready => {
+                if selecting && !self.ready[seat] {
+                    self.ready[seat] = true;
+                    ctx.changed();
+                    self.check_select(ctx);
+                } else {
+                    ctx.quiet();
+                }
+                Ok(())
+            }
+            Action::Ping { t } => {
+                ctx.quiet();
+                ctx.emit(To::Seat(seat), json!({ "type": "pong", "t": t, "clock": clock.round() }));
+                Ok(())
+            }
+            Action::State { d } => {
+                ctx.quiet();
+                if !selecting && let Some(d) = d {
+                    self.store(seat, d, clock);
+                }
+                Ok(())
+            }
+            Action::Cast { slot, id, o, dir, p, charged } => {
+                ctx.quiet();
+                if self.running(ctx.now) {
+                    self.cast(seat, slot, id, o, dir, p, charged, clock, ctx);
+                }
+                Ok(())
+            }
+            Action::Hit { hits } => {
+                ctx.quiet();
+                if self.running(ctx.now) {
+                    for hit in hits.iter().take(MAX_HITS) {
+                        self.hit(seat, hit, clock, ctx);
+                        if self.ended.is_some() {
+                            break;
+                        }
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn tick(&mut self, ctx: &mut Ctx) {
+        if self.ended.is_some() {
+            return;
+        }
+        if self.select_until.is_some() {
+            self.check_select(ctx);
+            return;
+        }
+        let clock = self.clock(ctx.now);
+        let dt = (clock - self.last_tick).clamp(0.0, 250.0);
+        self.last_tick = clock;
+        self.drive_bots(clock, dt, ctx);
+        if clock >= 0.0 {
+            // 電腦放出去的招式飛到了
+            let mut i = 0;
+            while i < self.bot_hits.len() && self.ended.is_none() {
+                if clock >= self.bot_hits[i].at {
+                    let h = self.bot_hits.swap_remove(i);
+                    self.hit(h.seat, &HitReport { id: h.id, part: h.part, add: h.add }, clock, ctx);
+                } else {
+                    i += 1;
+                }
+            }
+            if self.ended.is_none() {
+                self.advance_boss(clock, dt, ctx);
+                self.resolve_zones(clock, ctx);
+                self.run_fields(clock, ctx);
+            }
+            if self.ended.is_none() {
+                self.run_adds(clock, ctx);
+                self.upkeep(clock, dt, ctx);
+            }
+            if self.ended.is_none() {
+                // 所有人都倒下、也沒有人等著自己爬起來：輸了
+                let hope = self.heroes.iter().any(|h| !h.down || h.rise_at.is_some());
+                if !hope {
+                    self.end(false, clock, ctx);
+                } else if clock >= LIMIT {
+                    ctx.system(To::All, "時間到，星穹崩落了…");
+                    self.end(false, clock, ctx);
+                }
+            }
+        }
+        // 這段時間有更新的角色、boss 的血和這段時間的傷害合併成一則
+        let rows: Vec<Value> = self
+            .heroes
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, h)| h.fresh)
+            .map(|(seat, h)| {
+                h.fresh = false;
+                let mut row = Vec::with_capacity(STATE_LEN + 1);
+                row.push(json!(seat));
+                row.extend(h.state.iter().map(|v| json!(v)));
+                Value::Array(row)
+            })
+            .collect();
+        let mut event = json!({
+            "type": "tick",
+            "c": clock.round(),
+            "m": rows,
+            "b": [self.boss.hp.round(), r1(self.boss.stagger), r3(self.boss.yaw)],
+        });
+        if self.hp_dirty {
+            self.hp_dirty = false;
+            event["hp"] = json!(
+                self.heroes
+                    .iter()
+                    .map(|h| [h.hp.round(), if clock < h.shield_until { h.shield.round() } else { 0.0 }, h.ult.floor()])
+                    .collect::<Vec<_>>()
+            );
+        }
+        if !self.dealt.is_empty() {
+            event["d"] = json!(std::mem::take(&mut self.dealt));
+        }
+        if !self.hurts.is_empty() {
+            event["h"] = json!(std::mem::take(&mut self.hurts));
+        }
+        if !self.heals.is_empty() {
+            event["heal"] = json!(std::mem::take(&mut self.heals));
+        }
+        let reviving: Vec<Value> = self
+            .heroes
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.down && h.revive > 0.0)
+            .map(|(s, h)| json!([s, r2(h.revive)]))
+            .collect();
+        if !reviving.is_empty() {
+            event["rv"] = json!(reviving);
+        }
+        ctx.emit(To::All, event);
+    }
+
+    fn presence(&mut self, _seat: usize, online: bool, ctx: &mut Ctx) {
+        if self.select_until.is_some() && !online {
+            self.check_select(ctx);
+        }
+        ctx.changed();
+    }
+
+    fn view(&self, seat: Option<usize>, now: Instant) -> Value {
+        let clock = self.ended.unwrap_or_else(|| self.clock(now));
+        let players: Vec<Value> = self
+            .heroes
+            .iter()
+            .enumerate()
+            .map(|(s, h)| {
+                json!({
+                    "cls": h.class,
+                    "hp": h.hp.round(),
+                    "maxHp": h.max_hp,
+                    "shield": if clock < h.shield_until { h.shield.round() } else { 0.0 },
+                    "down": h.down,
+                    "souls": h.souls,
+                    // 還有幾毫秒用魂火爬起來（沒有魂火是 null）
+                    "riseIn": h.rise_at.map(|at| (at - clock).max(0.0).round()),
+                    "ult": h.ult.floor(),
+                    "bot": h.bot.is_some(),
+                    "damage": h.damage.round(),
+                    "healing": h.healing.round(),
+                    "taken": h.taken.round(),
+                    "downs": h.downs,
+                    "revives": h.revives,
+                    "reactions": h.reactions,
+                    "clears": self.clears.get(&self.pids[s]).copied().unwrap_or(0),
+                })
+            })
+            .collect();
+        let b = &self.boss;
+        let left = |until: f64| if until > clock { json!((until - clock).round()) } else { Value::Null };
+        json!({
+            "game": self.game,
+            "difficulty": self.options.difficulty,
+            "startsIn": self.go.saturating_duration_since(now).as_millis() as u64,
+            // 伺服器現在的比賽時間（毫秒，開打前是負的）；結算後停在結算的時間
+            "clock": clock.round(),
+            "limit": LIMIT,
+            "ended": self.ended.is_some(),
+            "won": self.won,
+            "best": self.best.map(f64::round),
+            "staggers": self.staggers,
+            "you": seat,
+            // 自己最後送出的狀態：重新整理頁面後從這裡接著打
+            "resume": seat.map(|s| self.heroes[s].state),
+            "players": players,
+            "select": self.select_until.map(|until| json!({
+                "endsIn": until.saturating_duration_since(now).as_millis() as u64,
+                "ready": self.ready,
+            })),
+            "boss": {
+                "hp": b.hp.round(),
+                "maxHp": b.max_hp,
+                "phase": b.phase,
+                "stagger": r1(b.stagger),
+                "staggerMax": b.stagger_max,
+                // 癱瘓到什麼時候（比賽時間）；沒癱瘓是 null
+                "staggerUntil": (b.mode == Mode::Stagger).then_some(b.until.round()),
+                "exposed": b.exposed,
+                "immune": clock < b.immune_until || clock < 0.0,
+                "target": b.target,
+                "atk": b.atk.as_ref().map(|a| json!({
+                    "id": a.id, "kind": a.kind, "t0": a.t0.round(), "t1": a.t1.round(), "w": r3(a.w),
+                    "target": a.target, "yaw": r3(a.yaw), "x": r2(a.x), "z": r2(a.z), "hand": a.hand,
+                })),
+                // 身上的元素印記、狀態還剩幾毫秒
+                "burn": left(b.burn_until),
+                "chill": left(b.chill_until),
+                "shock": left(b.shock_until),
+                "vuln": left(b.vuln_until),
+                "slow": left(b.slow_until),
+                "mark": b.mark.as_ref().map(|m| (m.until - clock).max(0.0).round()),
+            },
+            "zones": self.zones.iter().map(Zone::json).collect::<Vec<_>>(),
+            "adds": self.adds.iter().map(|a| json!({
+                "id": a.id, "x": r2(a.x), "z": r2(a.z), "hp": a.hp, "maxHp": a.max_hp, "t0": a.t0.round(), "boom": a.boom.round(),
+            })).collect::<Vec<_>>(),
+            "fields": self.fields.iter().map(|f| json!({
+                "id": f.id, "k": f.kind, "seat": f.seat, "x": r2(f.x), "z": r2(f.z), "r": f.r,
+                "t0": f.t0.round(), "t1": f.t1.round(),
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    fn finished(&self) -> bool {
+        self.ended.is_some()
+    }
+
+    fn bot_name(n: usize) -> String {
+        const NAMES: [&str; 8] = ["星見", "夜鶯", "松雪", "流螢", "朔月", "青嵐", "赤羽", "白露"];
+        NAMES[n.saturating_sub(1) % NAMES.len()].to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::party::{Outbox, SeatInfo, test_ctx};
+
+    /// 前面 `humans` 個真人，後面 `bots` 個電腦
+    fn mixed(humans: usize, bots: usize) -> Vec<SeatInfo> {
+        (0..humans + bots)
+            .map(|i| SeatInfo { pid: i as u32 + 1, name: format!("P{i}"), bot: i >= humans, online: true })
+            .collect()
+    }
+
+    /// 開一局、跳過選流派，現在就是開打的時間；boss 先發呆不出招（要它出招的測試自己把 `until` 調回來）
+    fn game(seats: Vec<SeatInfo>, difficulty: Difficulty) -> (Raid, Vec<SeatInfo>, Rng) {
+        let mut rng = Rng::new();
+        let mut out = Outbox::default();
+        let now = Instant::now();
+        let mut g = {
+            let mut ctx = test_ctx(now, &mut rng, &seats, &mut out);
+            Raid::start(&Options { difficulty }, None, &mut ctx)
+        };
+        g.select_until = None;
+        g.go = now;
+        g.boss.mode = Mode::Idle;
+        g.boss.until = f64::MAX;
+        g.next_dew = f64::MAX;
+        (g, seats, rng)
+    }
+
+    fn at(g: &Raid, ms: f64) -> Instant {
+        g.go + Duration::from_secs_f64(ms / 1000.0)
+    }
+
+    fn act(g: &mut Raid, seats: &[SeatInfo], rng: &mut Rng, seat: usize, ms: f64, action: Action) -> Outbox {
+        let mut out = Outbox::default();
+        let mut ctx = test_ctx(at(g, ms), rng, seats, &mut out);
+        let _ = g.act(seat, action, &mut ctx);
+        out
+    }
+
+    fn tick(g: &mut Raid, seats: &[SeatInfo], rng: &mut Rng, ms: f64) -> Outbox {
+        let mut out = Outbox::default();
+        let mut ctx = test_ctx(at(g, ms), rng, seats, &mut out);
+        g.tick(&mut ctx);
+        out
+    }
+
+    /// 站在 (x, z)，旗標 `flags`、離地 `y`
+    fn state(x: f64, z: f64, y: f64, flags: u32) -> Action {
+        let mut d = [0.0; STATE_LEN];
+        d[X] = x;
+        d[Y] = y;
+        d[Z] = z;
+        d[FLAGS] = f64::from(flags);
+        Action::State { d: Some(d) }
+    }
+
+    fn cast(slot: usize, id: u32) -> Action {
+        Action::Cast { slot, id, o: [0.0, 1.7, 27.0], dir: [0.0, 0.3, -1.0], p: Some([0.0, 0.0, 0.0]), charged: false }
+    }
+
+    fn hit(id: u32, part: u8) -> Action {
+        Action::Hit { hits: vec![HitReport { id, part, add: None }] }
+    }
+
+    fn circle(g: &mut Raid, x: f64, z: f64, r: f64, t1: f64, dmg: f64) {
+        g.zone(0, Shape::Circle { x, z, r }, 0.0, t1, t1, dmg);
+    }
+
+    #[test]
+    fn bolts_need_a_cast_and_respect_the_cooldown() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        let full = g.boss.hp;
+        // 沒放過的招式打中不算
+        act(&mut g, &seats, &mut rng, 0, 100.0, hit(9, PART_BODY));
+        assert_eq!(g.boss.hp, full);
+        act(&mut g, &seats, &mut rng, 0, 100.0, cast(0, 1));
+        // 冷卻還沒好的那一發不算
+        act(&mut g, &seats, &mut rng, 0, 200.0, cast(0, 2));
+        act(&mut g, &seats, &mut rng, 0, 400.0, hit(1, PART_BODY));
+        act(&mut g, &seats, &mut rng, 0, 400.0, hit(2, PART_BODY));
+        assert_eq!(g.boss.hp, full - 42.0);
+        // 同一發只能打中一次
+        act(&mut g, &seats, &mut rng, 0, 450.0, hit(1, PART_BODY));
+        assert_eq!(g.boss.hp, full - 42.0);
+        // 太久以前放的也不算
+        act(&mut g, &seats, &mut rng, 0, 1000.0, cast(0, 3));
+        act(&mut g, &seats, &mut rng, 0, 9000.0, hit(3, PART_BODY));
+        assert_eq!(g.boss.hp, full - 42.0);
+        assert_eq!(g.heroes[0].damage, 42.0);
+    }
+
+    #[test]
+    fn head_and_core_take_more() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        g.heroes[0].set_class(Class::Cryo);
+        let full = g.boss.hp;
+        act(&mut g, &seats, &mut rng, 0, 0.0, cast(0, 1));
+        act(&mut g, &seats, &mut rng, 0, 100.0, hit(1, PART_HEAD));
+        assert_eq!(g.boss.hp, full - (28.0f64 * 1.3).round());
+        // 核心沒露出來時當作身體
+        let before = g.boss.hp;
+        act(&mut g, &seats, &mut rng, 0, 1000.0, cast(0, 2));
+        act(&mut g, &seats, &mut rng, 0, 1100.0, hit(2, PART_CORE));
+        assert_eq!(g.boss.hp, before - 28.0);
+        // 露出來了是兩倍
+        g.boss.exposed = true;
+        let before = g.boss.hp;
+        act(&mut g, &seats, &mut rng, 0, 2000.0, cast(0, 3));
+        let out = act(&mut g, &seats, &mut rng, 0, 2100.0, hit(3, PART_CORE));
+        assert_eq!(g.boss.hp, before - 56.0);
+        drop(out);
+        assert_eq!(g.dealt.last().unwrap()[4], f64::from(MARK_WEAK));
+    }
+
+    #[test]
+    fn charged_bolt_needs_time() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        let full = g.boss.hp;
+        let charged =
+            |id: u32| Action::Cast { slot: 0, id, o: [0.0, 1.7, 27.0], dir: [0.0, 0.3, -1.0], p: None, charged: true };
+        act(&mut g, &seats, &mut rng, 0, 1000.0, cast(0, 1));
+        // 上一發才過 0.4 秒：不算蓄滿
+        act(&mut g, &seats, &mut rng, 0, 1400.0, charged(2));
+        act(&mut g, &seats, &mut rng, 0, 1500.0, hit(2, PART_BODY));
+        assert_eq!(g.boss.hp, full - 42.0);
+        act(&mut g, &seats, &mut rng, 0, 2300.0, charged(3));
+        act(&mut g, &seats, &mut rng, 0, 2400.0, hit(3, PART_BODY));
+        assert_eq!(g.boss.hp, full - 42.0 - CHARGED_DMG);
+    }
+
+    #[test]
+    fn elements_react() {
+        let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Normal);
+        g.heroes[1].set_class(Class::Cryo);
+        let full = g.boss.hp;
+        act(&mut g, &seats, &mut rng, 0, 0.0, cast(0, 1));
+        act(&mut g, &seats, &mut rng, 0, 100.0, hit(1, PART_BODY));
+        assert!(g.boss.burn_until > 100.0);
+        // 霜打在灼燒的 boss 上：蒸發（1.4 倍），灼燒被消掉、留下霜的印記
+        act(&mut g, &seats, &mut rng, 1, 200.0, cast(0, 1));
+        act(&mut g, &seats, &mut rng, 1, 300.0, hit(1, PART_BODY));
+        assert_eq!(g.boss.hp, full - 42.0 - (28.0f64 * 1.4).round());
+        assert_eq!(g.dealt.last().unwrap()[4], f64::from(MARK_VAPOR));
+        assert_eq!(g.boss.burn_until, 0.0);
+        assert!(g.boss.chill_until > 300.0);
+        assert_eq!(g.heroes[1].reactions, 1);
+        // 反應有間隔：馬上再打一下火不會融解
+        let before = g.boss.hp;
+        act(&mut g, &seats, &mut rng, 0, 600.0, cast(0, 2));
+        act(&mut g, &seats, &mut rng, 0, 700.0, hit(2, PART_BODY));
+        assert_eq!(g.boss.hp, before - 42.0);
+    }
+
+    #[test]
+    fn zones_hit_whoever_stands_in_them() {
+        let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Normal);
+        act(&mut g, &seats, &mut rng, 0, 0.0, state(10.0, 10.0, 0.0, 1));
+        act(&mut g, &seats, &mut rng, 1, 0.0, state(-20.0, 10.0, 0.0, 1));
+        circle(&mut g, 10.0, 10.0, 5.0, 1000.0, 30.0);
+        tick(&mut g, &seats, &mut rng, 900.0);
+        assert_eq!(g.heroes[0].hp, 100.0);
+        let out = tick(&mut g, &seats, &mut rng, 1000.0);
+        assert_eq!(g.heroes[0].hp, 70.0);
+        assert_eq!(g.heroes[1].hp, 100.0);
+        assert_eq!(g.heroes[0].taken, 30.0);
+        let event = &out.events().last().unwrap().1;
+        assert_eq!(event["type"], "tick");
+        assert_eq!(event["h"], json!([[0.0, 30.0]]));
+        assert_eq!(event["hp"][0][0], 70.0);
+        // 只打一次
+        tick(&mut g, &seats, &mut rng, 1050.0);
+        assert_eq!(g.heroes[0].hp, 70.0);
+    }
+
+    #[test]
+    fn dashing_avoids_a_hit_but_only_a_few_times() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        let mut t = 0.0;
+        for k in 0..4 {
+            act(&mut g, &seats, &mut rng, 0, t, state(10.0, 10.0, 0.0, 1));
+            circle(&mut g, 10.0, 10.0, 5.0, t + 200.0, 10.0);
+            act(&mut g, &seats, &mut rng, 0, t + 100.0, state(10.0, 10.0, 0.0, 1 | F_DASH));
+            tick(&mut g, &seats, &mut rng, t + 200.0);
+            // 前三次閃得掉，第四次沒有衝刺次數了
+            assert_eq!(g.heroes[0].hp, if k < 3 { 100.0 } else { 90.0 }, "dash {k}");
+            t += 400.0;
+        }
+    }
+
+    #[test]
+    fn rings_are_jumped_over() {
+        let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Normal);
+        // 環每秒 10 公尺：1 秒後到 10 公尺的地方
+        g.zone(0, Shape::Ring { x: 0.0, z: 0.0, v: 10.0, w: 1.6, max: 30.0 }, 0.0, 0.0, 3000.0, 20.0);
+        let mut t = 0.0;
+        while t <= 2000.0 {
+            // 0 號站著，1 號在環到的時候跳起來
+            act(&mut g, &seats, &mut rng, 0, t, state(0.0, 10.0, 0.0, 1));
+            let y = if (800.0..=1300.0).contains(&t) { 1.4 } else { 0.0 };
+            act(&mut g, &seats, &mut rng, 1, t, state(10.0, 0.0, y, 0));
+            tick(&mut g, &seats, &mut rng, t);
+            t += 50.0;
+        }
+        assert_eq!(g.heroes[0].hp, 80.0);
+        assert_eq!(g.heroes[1].hp, 100.0);
+    }
+
+    #[test]
+    fn beams_hit_repeatedly() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        act(&mut g, &seats, &mut rng, 0, 0.0, state(0.0, 15.0, 0.0, 1));
+        // 一直對著 +z 的光束（不轉）
+        g.zone(0, Shape::Beam { x: 0.0, z: 0.0, yaw0: 0.0, yaw1: 0.0, len: 40.0, w: 1.7 }, 0.0, 100.0, 1000.0, 10.0);
+        let mut t = 0.0;
+        while t <= 1500.0 {
+            tick(&mut g, &seats, &mut rng, t);
+            t += 50.0;
+        }
+        // 0.1～1.0 秒，每 0.25 秒一下
+        assert_eq!(g.heroes[0].hp, 60.0);
+    }
+
+    #[test]
+    fn nova_only_spares_the_sanctuary() {
+        let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Normal);
+        act(&mut g, &seats, &mut rng, 0, 0.0, state(20.0, 0.0, 0.0, 1));
+        // 衝刺也躲不掉
+        act(&mut g, &seats, &mut rng, 1, 0.0, state(-20.0, 0.0, 0.0, 1));
+        act(&mut g, &seats, &mut rng, 1, 50.0, state(-20.0, 0.0, 0.0, 1 | F_DASH));
+        g.zone(0, Shape::Nova { safe: vec![[20.0, 0.0, 6.5]] }, 0.0, 100.0, 100.0, 75.0);
+        tick(&mut g, &seats, &mut rng, 100.0);
+        assert_eq!(g.heroes[0].hp, 100.0);
+        assert_eq!(g.heroes[1].hp, 25.0);
+    }
+
+    #[test]
+    fn fallen_players_are_revived_or_rise_by_themselves() {
+        // 困難、兩個人：沒有魂火
+        let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Hard);
+        assert_eq!(g.heroes[0].souls, 0);
+        act(&mut g, &seats, &mut rng, 0, 0.0, state(10.0, 10.0, 0.0, 1));
+        act(&mut g, &seats, &mut rng, 1, 0.0, state(11.0, 10.0, 0.0, 1));
+        g.heroes[0].hp = 5.0;
+        circle(&mut g, 10.0, 10.0, 0.8, 100.0, 30.0);
+        let out = tick(&mut g, &seats, &mut rng, 100.0);
+        assert!(g.heroes[0].down);
+        assert!(out.events().iter().any(|(_, e)| e["type"] == "down" && e["seat"] == 0));
+        assert!(g.ended.is_none());
+        // 隊友站在旁邊按住救人鍵 3 秒
+        let mut t = 150.0;
+        while g.heroes[0].down && t < 5000.0 {
+            act(&mut g, &seats, &mut rng, 1, t, state(11.0, 10.0, 0.0, 1 | F_REVIVE));
+            tick(&mut g, &seats, &mut rng, t);
+            t += 50.0;
+        }
+        assert!(!g.heroes[0].down);
+        assert!((3000.0..3400.0).contains(&t), "{t}");
+        assert_eq!(g.heroes[0].hp, 40.0);
+        assert_eq!(g.heroes[1].revives, 1);
+
+        // 單人、普通：兩次魂火，5 秒後自己爬起來
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        assert_eq!(g.heroes[0].souls, 2);
+        g.hurt_for_test(0, 500.0, 0.0, &seats, &mut rng);
+        assert!(g.heroes[0].down);
+        tick(&mut g, &seats, &mut rng, 4900.0);
+        assert!(g.heroes[0].down && g.ended.is_none());
+        tick(&mut g, &seats, &mut rng, 5000.0);
+        assert!(!g.heroes[0].down);
+        assert_eq!((g.heroes[0].hp, g.heroes[0].souls), (50.0, 1));
+        // 剛爬起來有短暫的無敵
+        g.hurt_for_test(0, 500.0, 5500.0, &seats, &mut rng);
+        assert!(!g.heroes[0].down);
+    }
+
+    impl Raid {
+        fn hurt_for_test(&mut self, seat: usize, amount: f64, clock: f64, seats: &[SeatInfo], rng: &mut Rng) {
+            let mut out = Outbox::default();
+            let mut ctx = test_ctx(at(self, clock), rng, seats, &mut out);
+            self.hurt(seat, amount, clock, &mut ctx);
+        }
+    }
+
+    #[test]
+    fn everyone_down_is_a_defeat() {
+        let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Hard);
+        g.hurt_for_test(0, 500.0, 0.0, &seats, &mut rng);
+        tick(&mut g, &seats, &mut rng, 50.0);
+        assert!(g.ended.is_none());
+        g.hurt_for_test(1, 500.0, 100.0, &seats, &mut rng);
+        tick(&mut g, &seats, &mut rng, 150.0);
+        assert!(g.finished());
+        assert!(!g.won);
+    }
+
+    #[test]
+    fn filling_the_gauge_staggers_the_boss() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        g.heroes[0].set_class(Class::Cryo);
+        g.heroes[0].hp = 50.0;
+        g.boss.stagger_max = 100.0;
+        let mut t = 0.0;
+        let mut id = 0;
+        // 冰槍一發 34 韌性：三發就滿了（這裡把上限調成 100）
+        while !g.staggered() && id < 5 {
+            id += 1;
+            g.heroes[0].ready_at[1] = 0.0;
+            act(&mut g, &seats, &mut rng, 0, t, cast(1, id));
+            act(&mut g, &seats, &mut rng, 0, t + 100.0, hit(id, PART_BODY));
+            t += 200.0;
+        }
+        assert_eq!(id, 3);
+        assert!(g.boss.exposed);
+        // 癱瘓時大家回一點血
+        assert_eq!(g.heroes[0].hp, 70.0);
+        // 癱瘓時傷害變多（1.5 倍）、核心是弱點（再兩倍）
+        let before = g.boss.hp;
+        act(&mut g, &seats, &mut rng, 0, t, cast(0, 99));
+        act(&mut g, &seats, &mut rng, 0, t + 50.0, hit(99, PART_CORE));
+        assert_eq!(g.boss.hp, before - 84.0);
+        // 時間到就恢復，之後一陣子不會再累積
+        tick(&mut g, &seats, &mut rng, t + STAGGER_TIME + 100.0);
+        assert!(!g.staggered());
+        assert_eq!(g.boss.stagger, 0.0);
+    }
+
+    #[test]
+    fn low_health_triggers_the_nova_and_the_next_phase() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        g.boss.hp = g.boss.max_hp * 0.66 + 10.0;
+        act(&mut g, &seats, &mut rng, 0, 0.0, cast(0, 1));
+        act(&mut g, &seats, &mut rng, 0, 100.0, hit(1, PART_BODY));
+        assert!(g.boss.shift);
+        g.boss.until = 0.0;
+        tick(&mut g, &seats, &mut rng, 200.0);
+        let atk = g.boss.atk.as_ref().unwrap();
+        assert_eq!(atk.kind, Kind::Nova);
+        let end = atk.t1;
+        // 詠唱時打不動
+        let before = g.boss.hp;
+        act(&mut g, &seats, &mut rng, 0, 1000.0, cast(0, 2));
+        act(&mut g, &seats, &mut rng, 0, 1100.0, hit(2, PART_BODY));
+        assert_eq!(g.boss.hp, before);
+        // 站進結界裡等它放完
+        let Shape::Nova { safe } = &g.zones[0].shape else { panic!() };
+        let (x, z) = (safe[0][0], safe[0][1]);
+        act(&mut g, &seats, &mut rng, 0, 1200.0, state(x, z, 0.0, 1));
+        let mut t = 1250.0;
+        while t <= end + 100.0 {
+            tick(&mut g, &seats, &mut rng, t);
+            t += 50.0;
+        }
+        assert_eq!(g.boss.phase, 2);
+        assert_eq!(g.heroes[0].hp, 100.0);
+        assert!(!g.boss.shift);
+    }
+
+    #[test]
+    fn support_spells_work() {
+        let (mut g, seats, mut rng) = game(mixed(3, 0), Difficulty::Hard);
+        g.heroes[0].set_class(Class::Lumen);
+        g.heroes[1].set_class(Class::Cryo);
+        for s in 0..3 {
+            act(&mut g, &seats, &mut rng, s, 0.0, state(10.0 + s as f64, 10.0, 0.0, 1));
+        }
+        // 聖盾擋掉一部分
+        act(&mut g, &seats, &mut rng, 0, 0.0, cast(2, 1));
+        assert_eq!(g.heroes[2].shield, SHIELD);
+        g.hurt_for_test(2, 60.0, 100.0, &seats, &mut rng);
+        // 困難的傷害是 1.35 倍：81 - 60 = 21
+        assert_eq!(g.heroes[2].hp, 79.0);
+        // 霜壁結界裡只受四成傷害
+        act(&mut g, &seats, &mut rng, 1, 200.0, cast(2, 1));
+        assert_eq!(g.fields.len(), 1);
+        g.heroes[2].shield = 0.0;
+        g.hurt_for_test(2, 50.0, 300.0, &seats, &mut rng);
+        assert_eq!(g.heroes[2].hp, 79.0 - (50.0f64 * 1.35 * 0.4).round());
+        // 癒光陣每半秒補一次
+        act(&mut g, &seats, &mut rng, 0, 400.0, cast(1, 2));
+        let before = g.heroes[2].hp;
+        tick(&mut g, &seats, &mut rng, 950.0);
+        assert_eq!(g.heroes[2].hp, before + HEAL_TICK);
+        assert!(g.heroes[0].healing >= HEAL_TICK);
+        // 復甦聖歌把倒下的人拉起來
+        g.hurt_for_test(1, 999.0, 1000.0, &seats, &mut rng);
+        assert!(g.heroes[1].down);
+        g.heroes[0].ult = ULT;
+        act(&mut g, &seats, &mut rng, 0, 1100.0, cast(3, 3));
+        assert!(!g.heroes[1].down);
+        assert_eq!(g.heroes[1].hp, 60.0);
+        assert_eq!(g.heroes[0].ult, 0.0);
+        // 大招沒存滿放不出來
+        let out = act(&mut g, &seats, &mut rng, 0, 1200.0, cast(3, 4));
+        assert!(out.events().is_empty());
+    }
+
+    #[test]
+    fn meteor_lands_and_burns() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        let full = g.boss.hp;
+        act(&mut g, &seats, &mut rng, 0, 0.0, cast(1, 1));
+        tick(&mut g, &seats, &mut rng, 1000.0);
+        assert_eq!(g.boss.hp, full);
+        tick(&mut g, &seats, &mut rng, 1100.0);
+        assert_eq!(g.boss.hp, full - METEOR_DMG);
+        assert_eq!(g.fields[0].kind, FieldKind::Fire);
+        // 火海和灼燒繼續燒
+        tick(&mut g, &seats, &mut rng, 1600.0);
+        assert!(g.boss.hp <= full - METEOR_DMG - FIRE_DMG);
+        tick(&mut g, &seats, &mut rng, 1100.0 + FIRE_TIME + 50.0);
+        assert!(g.fields.is_empty());
+    }
+
+    #[test]
+    fn the_boss_dies_and_the_room_remembers() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        g.boss.hp = 30.0;
+        act(&mut g, &seats, &mut rng, 0, 60_000.0, cast(0, 1));
+        act(&mut g, &seats, &mut rng, 0, 61_000.0, hit(1, PART_BODY));
+        assert!(g.finished() && g.won);
+        assert_eq!(g.best, Some(61_000.0));
+        assert_eq!(g.clears[&1], 1);
+        let view = g.view(Some(0), at(&g, 99_000.0));
+        assert_eq!(view["won"], true);
+        assert_eq!(view["clock"], 61_000.0);
+        assert_eq!(view["players"][0]["clears"], 1);
+    }
+
+    #[test]
+    fn classes_are_picked_before_the_fight() {
+        let seats = mixed(1, 2);
+        let mut rng = Rng::new();
+        let mut out = Outbox::default();
+        let now = Instant::now();
+        let mut g = {
+            let mut ctx = test_ctx(now, &mut rng, &seats, &mut out);
+            Raid::start(&Options::default(), None, &mut ctx)
+        };
+        assert_eq!(g.ready, [false, true, true]);
+        let mut out = Outbox::default();
+        let mut ctx = test_ctx(now, &mut rng, &seats, &mut out);
+        g.act(0, Action::Class { class: Class::Lumen }, &mut ctx).unwrap();
+        g.act(0, Action::Ready, &mut ctx).unwrap();
+        assert!(g.act(0, Action::Class { class: Class::Pyro }, &mut ctx).is_err());
+        // 大家都好了就開始倒數；電腦挑真人沒選的
+        assert!(g.select_until.is_none());
+        assert_eq!(g.heroes[0].class, Class::Lumen);
+        assert_eq!([g.heroes[1].class, g.heroes[2].class], [Class::Pyro, Class::Cryo]);
+        assert_eq!(g.boss.max_hp, (BOSS_HP * PARTY_HP[2]).round());
+        // 下一局沿用
+        let mut out = Outbox::default();
+        let mut ctx = test_ctx(now, &mut rng, &seats, &mut out);
+        let next = Raid::start(&Options::default(), Some(&g), &mut ctx);
+        assert_eq!(next.heroes[0].class, Class::Lumen);
+        assert_eq!(next.game, 2);
+    }
+
+    /// 全部都是電腦，從頭打到結束；回傳（贏了沒、打了幾秒、倒下幾次、轉到第幾階段）
+    fn simulate(classes: &[Class], difficulty: Difficulty) -> (bool, f64, u32, u8, Vec<f64>, u32) {
+        let seats = mixed(0, classes.len());
+        let mut rng = Rng::new();
+        let mut out = Outbox::default();
+        let now = Instant::now();
+        let mut g = {
+            let mut ctx = test_ctx(now, &mut rng, &seats, &mut out);
+            Raid::start(&Options { difficulty }, None, &mut ctx)
+        };
+        g.select_until = None;
+        g.go = now;
+        for (h, class) in g.heroes.iter_mut().zip(classes) {
+            h.set_class(*class);
+        }
+        let mut t = 0.0;
+        while !g.finished() && t < LIMIT + 1000.0 {
+            tick(&mut g, &seats, &mut rng, t);
+            t += 50.0;
+        }
+        let downs = g.heroes.iter().map(|h| h.downs).sum();
+        (
+            g.won,
+            g.ended.unwrap_or(t) / 1000.0,
+            downs,
+            g.boss.phase,
+            g.heroes.iter().map(|h| h.damage).collect(),
+            g.staggers,
+        )
+    }
+
+    #[test]
+    fn bots_can_fight_a_whole_battle() {
+        let (_, secs, _, phase, damage, _) = simulate(&Class::ALL, Difficulty::Easy);
+        assert!(secs > 30.0, "{secs}");
+        assert!(phase >= 2, "只打到第 {phase} 階段");
+        assert!(damage.iter().all(|&d| d > 0.0), "{damage:?}");
+    }
+
+    /// 調數值用：`cargo test --release raid::tests::balance -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn balance() {
+        let parties: [&[Class]; 6] = [
+            &[Class::Pyro],
+            &[Class::Cryo],
+            &[Class::Storm],
+            &[Class::Lumen],
+            &[Class::Pyro, Class::Lumen],
+            &Class::ALL,
+        ];
+        for difficulty in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
+            for party in parties {
+                let runs: Vec<_> = (0..8).map(|_| simulate(party, difficulty)).collect();
+                let wins = runs.iter().filter(|r| r.0).count();
+                let secs = runs.iter().map(|r| r.1).sum::<f64>() / runs.len() as f64;
+                let downs = runs.iter().map(|r| f64::from(r.2)).sum::<f64>() / runs.len() as f64;
+                let phase = runs.iter().map(|r| f64::from(r.3)).sum::<f64>() / runs.len() as f64;
+                let staggers = runs.iter().map(|r| f64::from(r.5)).sum::<f64>() / runs.len() as f64;
+                let dps: Vec<String> = (0..party.len())
+                    .map(|s| format!("{:.0}", runs.iter().map(|r| r.4[s] / r.1).sum::<f64>() / runs.len() as f64))
+                    .collect();
+                println!(
+                    "{difficulty:?} {party:?}: 贏 {wins}/{}，平均 {secs:.0} 秒，倒下 {downs:.1} 次，階段 {phase:.1}，癱瘓 {staggers:.1} 次，每秒傷害 {dps:?}",
+                    runs.len()
+                );
+            }
+        }
+    }
+}
