@@ -30,7 +30,7 @@ function Intro() {
             {PROFILE.map((row) => (
               <div key={row.label}>
                 <dt>{row.label}</dt>
-                <dd>{row.value}</dd>
+                <dd>{row.to ? <Link to={row.to}>{row.value}</Link> : row.value}</dd>
               </div>
             ))}
           </dl>

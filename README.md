@@ -1645,6 +1645,26 @@ ddragon.leagueoflegends.com                                      英雄頭像與
 - 直播和 VOD 預設繁中，其次英文。YouTube 直接嵌入；Twitch 只讓 HTTPS 網站嵌入，網站還是 HTTP 時改顯示連結。
 - 這些都是非公開 API，Riot 改版時可能要跟著調整。
 
+## 碩士論文
+
+`/thesis` 是論文首頁（封面、基本資料、中英文摘要、可以點的目錄），`/thesis/read` 是線上閱讀，`?page=` 是 PDF 的第幾頁。
+程式在 `frontend/src/thesis/`，後端不參與。
+
+- PDF 是 `frontend/public/papers/ouyang-thesis-2022.pdf`，跟 GitHub 上 [OuYangMinOa/Thesis](https://github.com/OuYangMinOa/Thesis) 的檔案一模一樣（`git hash-object` 相同）。
+  放在 `/papers/` 而不是 `/thesis/` 底下：靜態檔的資料夾跟 SPA 路由同名的話，ServeDir 會把 `/thesis` 轉址成 `/thesis/`。
+  `/papers/` 是靜態檔最上層的資料夾，所以存取紀錄不會記到閱讀器一段一段的下載。
+- 閱讀器用 PDF.js 的 legacy 版（`pdfjs-dist/legacy/`）：一般版用了 `Promise.try`、`Map.getOrInsertComputed` 這類很新的 API，舊一點的手機打不開。
+  設定 `disableAutoFetch`、`disableStream`，用 Range 一次抓 256 KB：打開第一頁約 700 KB，捲到哪裡抓到哪裡；全文搜尋要每一頁的文字，才會抓完整份。
+- 目錄跳到章節標題那一行：PDF 的書籤（outline）跟 `thesis.ts` 的 `CONTENTS` 一項一項對，數量和標題（只比英文字母和數字）都對得上才用書籤裡的座標，不然只跳到那一頁的頂端。
+  頁碼用 `CONTENTS` 的，不用 PDF.js 的 `getPageIndex`：它會把目標頁前面每一頁的頁面物件都讀一遍，等於整份下載。
+- 雙面列印留的空白頁（`BLANK_PAGES`）縮成一條虛線，頁碼照算。頁碼框打的是頁面上印的頁碼：內文是阿拉伯數字，前面的摘要、目錄是羅馬數字。
+- `pdf_viewer.css` 用 `@import … layer(pdfjs)` 載入：本站沒有 layer 的樣式一定蓋得過它，它的 `:root { color-scheme: light dark }` 也不會影響到其他頁。
+- 手機的兩指縮放是用 PDF.js 的 `TouchManager` 自己接的（`PDFViewer` 本身不處理），`touch-action: pan-x pan-y` 擋掉瀏覽器的整頁縮放；電腦是 Ctrl＋滾輪或觸控板捏合。
+- 夜間模式只反轉畫好的頁面（`.canvasWrapper`），搜尋的標記不受影響。讀到哪一頁、夜間模式、目錄開關記在 localStorage，論文首頁會出現「繼續閱讀」。
+
+換一份 PDF 時，`thesis.ts` 要一起改：`bytes`、`pages`、`BODY_OFFSET`（內文第 1 頁前面有幾頁）、`BLANK_PAGES`、`CONTENTS`（頁碼和標題，順序跟 PDF 書籤一樣）。
+目錄跟書籤對不上時，瀏覽器的 console 會有警告。
+
 ## AI
 
 「系統管理 › AI 設定」（`/admin/ai`，需要 `admin.users`）：設定好幾組 OpenAI 相容的 API（vLLM、Ollama、OpenAI…），

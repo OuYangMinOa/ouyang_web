@@ -59,6 +59,16 @@ main:has(.home) {
   margin: 0;
   color: var(--text-h);
 }
+/* 學歷連到碩士論文 */
+.home-profile dd a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 4px;
+}
+.home-profile dd a:hover {
+  color: var(--accent);
+}
 
 /* 3D 太陽 */
 .sun-stage {
