@@ -8,7 +8,9 @@ import {
   ConeGeometry,
   CylinderGeometry,
   DoubleSide,
+  Float32BufferAttribute,
   Group,
+  IcosahedronGeometry,
   LatheGeometry,
   Mesh,
   MeshBasicMaterial,
@@ -46,15 +48,20 @@ export function rim(material: MeshStandardMaterial, color: number | Color, power
   }
 }
 
+// 護盾：一顆一片一片切面拼起來的晶殼（圓滑的球殼看起來像肥皂泡）。切面的稜線是亮的，每一片各自一明一滅
 const shieldVertex = /* glsl */ `
+  attribute vec3 bary;
+  attribute float face;
   varying vec3 vN;
   varying vec3 vV;
-  varying vec3 vP;
+  varying vec3 vB;
+  varying float vF;
   void main() {
     vN = normalize( normalMatrix * normal );
     vec4 mv = modelViewMatrix * vec4( position, 1.0 );
     vV = normalize( -mv.xyz );
-    vP = position;
+    vB = bary;
+    vF = face;
     gl_Position = projectionMatrix * mv;
   }
 `
@@ -64,11 +71,17 @@ const shieldFragment = /* glsl */ `
   uniform float uTime;
   varying vec3 vN;
   varying vec3 vV;
-  varying vec3 vP;
+  varying vec3 vB;
+  varying float vF;
   void main() {
-    float f = pow( 1.0 - abs( dot( normalize( vN ), normalize( vV ) ) ), 3.2 );
-    float bands = 0.6 + 0.4 * sin( vP.y * 9.0 - uTime * 3.0 );
-    gl_FragColor = vec4( uColor, ( f * 0.55 + 0.012 ) * bands * uAlpha );
+    float f = pow( clamp( 1.0 - abs( dot( normalize( vN ), normalize( vV ) ) ), 0.0, 1.0 ), 2.0 );
+    float e = min( vB.x, min( vB.y, vB.z ) );
+    float line = 1.0 - smoothstep( 0.0, fwidth( e ) * 1.5 + 0.012, e );
+    float blink = pow( 0.5 + 0.5 * sin( uTime * 2.6 + vF * 6.2832 ), 4.0 );
+    float a = line * ( 0.22 + 0.78 * f ) * 0.85 + ( 0.03 + 0.3 * blink ) * ( 0.25 + 0.75 * f );
+    // 背面那一半淡一點：前後兩層稜線疊在一起太花
+    if ( ! gl_FrontFacing ) a *= 0.35;
+    gl_FragColor = vec4( uColor, a * uAlpha );
   }
 `
 
@@ -172,13 +185,27 @@ export class HeroRig {
     this.shieldMaterial = new ShaderMaterial({
       vertexShader: shieldVertex,
       fragmentShader: shieldFragment,
-      uniforms: { uColor: { value: new Color(0xffe9a8).multiplyScalar(1.3) }, uAlpha: { value: 0 }, uTime: { value: 0 } },
+      uniforms: { uColor: { value: new Color(0xffb020).multiplyScalar(1.5) }, uAlpha: { value: 0 }, uTime: { value: 0 } },
       blending: AdditiveBlending,
       transparent: true,
       depthWrite: false,
       side: DoubleSide,
     })
-    this.shield = new Mesh(this.geo(new SphereGeometry(1.05, 20, 14)), this.shieldMaterial)
+    // 每個三角形三個角各給 (1,0,0)、(0,1,0)、(0,0,1)：片段著色器靠它知道離邊多遠，畫得出稜線
+    const shell = new IcosahedronGeometry(1.08, 1)
+    const corners = shell.getAttribute('position').count
+    const bary = new Float32Array(corners * 3)
+    const face = new Float32Array(corners)
+    for (let i = 0; i < corners; i += 3) {
+      const id = Math.random()
+      for (let j = 0; j < 3; j++) {
+        bary[(i + j) * 3 + j] = 1
+        face[i + j] = id
+      }
+    }
+    shell.setAttribute('bary', new Float32BufferAttribute(bary, 3))
+    shell.setAttribute('face', new Float32BufferAttribute(face, 1))
+    this.shield = new Mesh(this.geo(shell), this.shieldMaterial)
     this.shield.position.y = 0.95
     this.shield.visible = false
     this.root.add(this.shield)
@@ -594,6 +621,10 @@ export class HeroRig {
     if (this.shield.visible) {
       this.shieldMaterial.uniforms.uAlpha.value = this.shieldK
       this.shieldMaterial.uniforms.uTime.value = time
+      // 套上去的時候從外面一圈收進來，之後慢慢地轉
+      const grow = 1 + (1 - this.shieldK) * 0.5
+      this.shield.scale.set(grow, grow * 1.1, grow)
+      this.shield.rotation.y = time * 0.45
     }
   }
 

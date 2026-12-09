@@ -44,6 +44,22 @@ export class RaidAudio {
     comp.threshold.value = -14
     comp.ratio.value = 6
     this.master.connect(comp).connect(ctx.destination)
+    // 整個場地的殘響：爆炸、落雷的後面拖一段越來越悶的尾巴，聲音才有「大」的感覺
+    const verb = ctx.createConvolver()
+    const tail = ctx.createBuffer(2, Math.floor(ctx.sampleRate * 2.4), ctx.sampleRate)
+    for (let c = 0; c < 2; c++) {
+      const d = tail.getChannelData(c)
+      let low = 0
+      for (let i = 0; i < d.length; i++) {
+        const t = i / d.length
+        low += (Math.random() * 2 - 1 - low) * (0.6 - 0.45 * t)
+        d[i] = low * (1 - t) ** 2.6
+      }
+    }
+    verb.buffer = tail
+    const wet = ctx.createGain()
+    wet.gain.value = 0.28
+    this.master.connect(verb).connect(wet).connect(comp)
     this.music = ctx.createGain()
     this.music.gain.value = 0.5
     this.music.connect(this.master)
@@ -147,8 +163,12 @@ export class RaidAudio {
         break
     }
     if (slot === 3) {
+      // 大招：先往下沉的一聲低音，再一路往上衝
+      this.tone('sine', 84, 30, 0.6, 0.45 * v)
       this.tone('sine', 110, 440, 0.9, 0.22 * v)
       this.burst(1.1, 400, 0.6, 'lowpass', 0.4 * v, 1, 0, 3000)
+    } else if (slot > 0) {
+      this.tone('sine', 120, 44, 0.28, 0.28 * v)
     }
   }
 
@@ -156,6 +176,9 @@ export class RaidAudio {
   hit(crit: boolean) {
     if (!this.gate('hit', 40)) return
     this.tone('triangle', crit ? 1500 : 1100, crit ? 2400 : 700, 0.07, crit ? 0.2 : 0.11)
+    // 打在東西上的「咚」：少了這一下聽起來像打在空氣上
+    this.tone('sine', crit ? 210 : 170, 60, crit ? 0.12 : 0.08, crit ? 0.3 : 0.18)
+    this.burst(0.04, 2000, 0.8, 'bandpass', crit ? 0.22 : 0.12, 0.035)
     if (crit) this.tone('sine', 2400, 3200, 0.12, 0.1, 0.04)
   }
 
@@ -165,27 +188,42 @@ export class RaidAudio {
     this.burst(0.3, 3200, 2, 'bandpass', 0.35, 0.26)
     this.tone('sine', 660, 1320, 0.25, 0.16)
     this.tone('sine', 990, 1980, 0.3, 0.1, 0.06)
+    this.tone('sine', 130, 40, 0.3, 0.4)
+    this.burst(0.25, 500, 0.6, 'lowpass', 0.4, 0.22)
   }
 
   /** 爆炸：`size` 越大越低沉 */
   boom(d: number, size = 1) {
     if (!this.gate('boom', 50)) return
     const v = this.vol(d) * Math.min(1.4, 0.6 + size * 0.3)
+    // 先是脆的一聲「啪」，再是往下掉的低音和一團悶響；大的爆炸後面還有一陣碎石落地的沙沙聲
+    this.burst(0.05, 2600, 0.7, 'highpass', 0.45 * v, 0.04)
     this.burst(0.5 + size * 0.2, 420 / size, 0.6, 'lowpass', 0.8 * v, 0.4 + size * 0.2)
-    this.tone('sine', 110 / size, 34, 0.35 + size * 0.1, 0.5 * v)
+    this.tone('sine', 150 / size, 30, 0.4 + size * 0.12, 0.55 * v)
+    if (size >= 1.2) {
+      this.tone('sine', 62, 24, 0.7 + size * 0.15, 0.45 * v, 0.02)
+      this.burst(0.7, 1400, 0.8, 'bandpass', 0.16 * v, 0.6, 0.09, 500)
+    }
   }
 
   /** 巨手砸地 */
   slam(d: number) {
     const v = this.vol(d)
+    this.burst(0.06, 1800, 0.7, 'highpass', 0.5 * v, 0.05)
     this.burst(0.9, 260, 0.5, 'lowpass', 1.1 * v, 0.8)
     this.tone('sine', 78, 26, 0.7, 0.8 * v)
+    this.tone('sine', 46, 20, 1.2, 0.55 * v, 0.05)
     this.burst(0.4, 2400, 0.8, 'bandpass', 0.25 * v, 0.3, 0.02)
+    // 餘震：地面還在抖
+    this.burst(1.6, 90, 0.5, 'lowpass', 0.5 * v, 1.4, 0.12)
   }
 
   /** 橫掃：一陣風切聲 */
   sweep(d: number) {
-    this.burst(0.5, 500, 1.2, 'bandpass', 0.7 * this.vol(d), 0.42, 0, 3200)
+    const v = this.vol(d)
+    this.burst(0.5, 500, 1.2, 'bandpass', 0.7 * v, 0.42, 0, 3200)
+    this.tone('sine', 120, 36, 0.4, 0.5 * v, 0.05)
+    this.burst(0.6, 200, 0.5, 'lowpass', 0.5 * v, 0.5, 0.06)
   }
 
   /** 預告：招式開始時低沉的一聲 */
@@ -198,8 +236,12 @@ export class RaidAudio {
   thunder(d: number) {
     if (!this.gate('thunder', 90)) return
     const v = this.vol(d)
-    this.burst(0.16, 3000, 0.8, 'highpass', 0.5 * v, 0.14)
-    this.burst(0.8, 240, 0.5, 'lowpass', 0.6 * v, 0.7, 0.03)
+    // 劈下來的那一聲脆響，緊接著炸開，然後是滾得很遠的悶雷
+    this.burst(0.05, 4200, 0.6, 'highpass', 0.55 * v, 0.04)
+    this.burst(0.16, 3000, 0.8, 'highpass', 0.5 * v, 0.14, 0.015)
+    this.burst(0.8, 240, 0.5, 'lowpass', 0.7 * v, 0.7, 0.03)
+    this.tone('sine', 90, 30, 0.5, 0.4 * v, 0.02)
+    this.burst(1.8, 110, 0.5, 'lowpass', 0.4 * v, 1.6, 0.22)
   }
 
   /** 光束的嗡嗡聲：`level` 0～1 */
@@ -217,8 +259,10 @@ export class RaidAudio {
   }
 
   stagger() {
+    this.burst(0.06, 3000, 0.7, 'highpass', 0.6, 0.05)
     this.burst(1.2, 1800, 0.7, 'bandpass', 0.7, 1, 0, 200)
     this.tone('sawtooth', 320, 40, 1.1, 0.3)
+    this.tone('sine', 70, 24, 1.2, 0.7)
     for (let i = 0; i < 5; i++) this.tone('sine', 1760 - i * 220, 880 - i * 110, 0.2, 0.09, i * 0.07)
   }
 

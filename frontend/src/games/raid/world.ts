@@ -162,6 +162,17 @@ const cloudFragment = /* glsl */ `
   }
 `
 
+/**
+ * 預告疊在地上的光：再亮也只亮到一個程度、顏色留著。
+ * 色調映射會把太亮的顏色洗成白的，命中那一下整片地板就泛白了
+ */
+const TELE_TONE = /* glsl */ `
+  vec3 teleTone( vec3 t ) {
+    float over = max( max( t.r, max( t.g, t.b ) ) - 1.0, 0.0 );
+    return t * ( 1.0 + over / ( 1.0 + over * 3.0 ) ) / ( 1.0 + over );
+  }
+`
+
 const grassVertex = /* glsl */ `
   attribute vec4 aOffset;
   attribute vec4 aParam;
@@ -175,11 +186,12 @@ const grassVertex = /* glsl */ `
   varying float vHue;
   varying vec3 vTele;
   varying float vDepth;
+  ${TELE_TONE}
   void main() {
     float y = position.y;
     float h = aOffset.w;
     float flower = step( 0.5, aParam.z );
-    float blade = 0.12 * ( 1.0 - pow( y, 1.6 ) * 0.9 );
+    float blade = 0.12 * ( 1.0 - pow( max( y, 0.0 ), 1.6 ) * 0.9 );
     float stalk = 0.035 + 0.3 * smoothstep( 0.68, 0.84, y ) * ( 1.0 - smoothstep( 0.9, 1.0, y ) * 0.7 );
     float c = cos( aOffset.z );
     float s = sin( aOffset.z );
@@ -210,7 +222,7 @@ const grassVertex = /* glsl */ `
     vShade = aParam.w;
     vFlower = flower * smoothstep( 0.7, 0.8, y );
     vHue = fract( aParam.z * 7.0 );
-    vTele = texture2D( uTele, vec2( base.x / uTeleSpan + 0.5, 0.5 - base.z / uTeleSpan ) ).rgb;
+    vTele = teleTone( texture2D( uTele, vec2( base.x / uTeleSpan + 0.5, 0.5 - base.z / uTeleSpan ) ).rgb );
     vDepth = -mv.z;
   }
 `
@@ -732,8 +744,8 @@ export class World {
           '#include <begin_vertex>\nvec4 teleWorld = modelMatrix * vec4( transformed, 1.0 );\nvTeleUv = vec2( teleWorld.x / uTeleSpan + 0.5, 0.5 - teleWorld.z / uTeleSpan );',
         )
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vTeleUv;\nuniform sampler2D uTele;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += texture2D( uTele, vTeleUv ).rgb;')
+        .replace('#include <common>', `#include <common>\nvarying vec2 vTeleUv;\nuniform sampler2D uTele;\n${TELE_TONE}`)
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += teleTone( texture2D( uTele, vTeleUv ).rgb );')
     }
     const floorGeometry = this.own(new CircleGeometry(ISLAND, 128))
     // 貼圖涵蓋的範圍比浮島大一點點（邊緣不會取到貼圖外面）
