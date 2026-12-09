@@ -1,0 +1,291 @@
+/* ---- 碩士論文的首頁：封面、基本資料、摘要、目錄 ---- */
+
+/* APP 是寬版（給閱讀器用），文字頁自己收窄，一行不要太長 */
+.thesis-home {
+  max-width: 920px;
+  margin: 0 auto;
+  min-width: 0;
+}
+
+.th-hero {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 40px;
+  align-items: start;
+}
+
+/* 封面：照論文封面的排法，A4 的比例 */
+.th-cover {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  aspect-ratio: 1 / 1.414;
+  box-sizing: border-box;
+  padding: 26px 16px 20px;
+  border: var(--stroke) solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow:
+    var(--shadow-card),
+    inset 0 0 0 6px var(--surface),
+    inset 0 0 0 7px var(--border);
+  color: var(--text-h);
+  font-family: var(--serif);
+  text-align: center;
+  text-decoration: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .th-cover {
+    transition: transform 0.2s ease;
+  }
+  .th-cover:hover {
+    transform: translateY(-3px);
+  }
+}
+.th-cover:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.th-cover-school {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.3em;
+}
+.th-cover-dept,
+.th-cover-degree {
+  font-size: 13px;
+  letter-spacing: 0.3em;
+}
+.th-cover-title {
+  margin: auto 0;
+  padding: 12px 0;
+  border-block: 1px solid var(--accent);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.th-cover-people {
+  font-size: 12px;
+  line-height: 1.7;
+}
+.th-cover-date {
+  margin-top: 6px;
+  color: var(--text);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.th-eyebrow {
+  margin: 0;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.th-title {
+  margin: 8px 0 12px;
+  font-family: var(--serif);
+  font-size: clamp(26px, 4cqi, 36px);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.th-summary {
+  margin: 0;
+  color: var(--text-h);
+  font-size: 17px;
+}
+
+.th-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+  margin: 20px 0 0;
+  border-top: 1px solid var(--border);
+}
+.th-meta > div {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  gap: 8px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+}
+.th-meta dt {
+  font-size: 14px;
+  line-height: 1.7;
+}
+.th-meta dd {
+  margin: 0;
+  color: var(--text-h);
+  overflow-wrap: anywhere;
+}
+
+.th-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+.th-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 8px 16px;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  box-shadow: var(--shadow-ctl);
+  color: var(--text-h);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.th-btn:hover {
+  background: var(--surface);
+}
+.th-btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.th-btn.primary:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text-h));
+}
+.th-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.th-section {
+  margin-top: 40px;
+}
+.th-section h2 {
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.th-section-note {
+  margin-bottom: 8px;
+}
+.th-abstract {
+  margin: 0;
+  color: var(--text-h);
+  font-size: 16px;
+  line-height: 1.9;
+}
+.th-section[lang='en'] .th-abstract {
+  line-height: 1.75;
+}
+
+/* ---- 目錄：標題 ……… 頁碼 ---- */
+
+.th-toc {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.th-toc.depth-0 > li + li {
+  margin-top: 6px;
+}
+.th-toc-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 8px 8px;
+  border-radius: var(--radius-ctl);
+  color: var(--text-h);
+  text-decoration: none;
+}
+.th-toc-row:hover {
+  background: var(--surface);
+  color: var(--accent);
+}
+.th-toc-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.depth-0 > li > .th-toc-row {
+  font-weight: 700;
+}
+.depth-1 .th-toc-row {
+  padding-left: 32px;
+}
+.depth-2 .th-toc-row {
+  padding-left: 60px;
+  font-size: 14px;
+}
+.th-toc-num {
+  flex: none;
+  min-width: 2.2em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.th-toc-row:hover .th-toc-num {
+  color: inherit;
+}
+.th-toc-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.th-toc-leader {
+  flex: 1 1 24px;
+  min-width: 16px;
+  border-bottom: 2px dotted var(--border);
+  transform: translateY(-4px);
+}
+.th-toc-page {
+  flex: none;
+  color: var(--text);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 窄的時候封面縮小放在上面，基本資料改一欄 */
+@container (max-width: 680px) {
+  .th-hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  .th-cover {
+    width: 150px;
+    padding: 18px 10px 14px;
+  }
+  .th-cover-school {
+    font-size: 12px;
+  }
+  .th-cover-dept,
+  .th-cover-degree,
+  .th-cover-title {
+    font-size: 11px;
+  }
+  .th-cover-people,
+  .th-cover-date {
+    font-size: 10px;
+  }
+  .th-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 480px) {
+  .th-cover {
+    display: none;
+  }
+  .depth-1 .th-toc-row {
+    padding-left: 20px;
+  }
+  .depth-2 .th-toc-row {
+    padding-left: 36px;
+  }
+  .th-toc-num {
+    min-width: 0;
+  }
+}
+
+.th-btn .th-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}

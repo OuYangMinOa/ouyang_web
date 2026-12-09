@@ -189,6 +189,26 @@ export const APPS: AppInfo[] = [
     ],
   },
   {
+    id: 'thesis',
+    name: '碩士論文',
+    icon: '🎓',
+    glyph: '論',
+    blurb:
+      '中央大學物理所的碩士論文〈The analysis of the TASEH CD102 data〉：用台灣軸子偵測實驗 2021 年的數據尋找軸子暗物質。直接在網頁上翻閱，手機也能看，可以全文搜尋、從目錄跳到任何一節，也能下載 PDF。',
+    tag: '線上閱讀',
+    live: true,
+    // 閱讀器要大一點的畫面；論文首頁的文字自己收窄
+    wide: true,
+    nav: [
+      {
+        items: [
+          { to: '/thesis', label: '摘要與目錄', icon: '📄' },
+          { to: '/thesis/read', label: '線上閱讀', icon: '📖' },
+        ],
+      },
+    ],
+  },
+  {
     id: 'threads',
     name: 'Threads 下載',
     icon: '🧵',

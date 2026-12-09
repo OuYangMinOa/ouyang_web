@@ -1,0 +1,450 @@
+/* PDF.js 的樣式放進 cascade layer：本站的樣式（沒有 layer）一定蓋得過它；
+   它裡面的 :root { color-scheme: light dark } 也就壓不過 index.css，看過論文之後其他頁的深淺不會跑掉 */
+@import 'pdfjs-dist/legacy/web/pdf_viewer.css' layer(pdfjs);
+
+/* ---- 線上閱讀：整頁剛好一個畫面高，只有 PDF 會捲動 ---- */
+
+.app-content:has(> .thesis-reader) {
+  padding-top: 16px;
+  padding-bottom: 16px;
+}
+
+.thesis-reader {
+  /* .app-content 的上下留白，扣掉才剛好一個畫面 */
+  --rd-chrome: 32px;
+  --rd-toc-w: 300px;
+  display: flex;
+  flex-direction: column;
+  height: max(420px, calc(100dvh - var(--site-top-h, 65px) - var(--rd-chrome)));
+  min-width: 0;
+  overflow: hidden;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+/* 手機：貼齊螢幕兩邊，頁面越大越好讀 */
+@media (max-width: 640px) {
+  .app-content:has(> .thesis-reader) {
+    padding: 0;
+  }
+  .thesis-reader {
+    --rd-chrome: 0px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+
+/* 給螢幕閱讀器和搜尋引擎的標題，畫面上不顯示 */
+.rd-heading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- 工具列 ---- */
+
+.rd-bar,
+.rd-find {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+/* 手機上 App.css 把 .menu 改成 static，選單面板改以這裡為準，從工具列底下展開成一整排 */
+.rd-bar {
+  position: relative;
+}
+.rd-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.rd-pages,
+.rd-zoom {
+  margin-left: 8px;
+}
+.rd-tools {
+  margin-left: auto;
+}
+
+.th-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.rd-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-shrink: 0;
+  min-width: 40px;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--text-h);
+  font: inherit;
+  text-decoration: none;
+}
+.rd-btn:hover:not(:disabled) {
+  background: var(--bg);
+}
+.rd-btn[aria-pressed='true'],
+.rd-btn[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.rd-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* 目錄按鈕上顯示現在讀到哪一節，空間不夠就縮成「…」 */
+.rd-toc-toggle {
+  flex: 0 1 auto;
+  min-width: 40px;
+  max-width: 320px;
+  justify-content: flex-start;
+}
+.rd-section {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.rd-section .rd-toc-num {
+  margin-right: 6px;
+}
+
+.rd-page-form {
+  display: flex;
+}
+input.rd-page-input {
+  flex: none;
+  width: 4.2em;
+  min-height: 40px;
+  padding: 4px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.rd-count {
+  padding: 0 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+select.rd-zoom-select {
+  flex: none;
+  width: 108px;
+  min-height: 40px;
+  padding: 4px 8px;
+}
+
+/* 手機的「⋯」選單：目前選的那項打勾 */
+.rd-more {
+  min-width: 180px;
+  z-index: 5;
+}
+.rd-more .menu-item.checked::after {
+  content: '✓';
+  margin-left: auto;
+  color: var(--accent);
+}
+
+.rd-narrow-only {
+  display: none;
+}
+
+/* 依閱讀器實際的寬度（.app-content 是容器）收起比較少用的按鈕 */
+@container (max-width: 760px) {
+  .rd-wide-only,
+  .rd-count {
+    display: none;
+  }
+  .rd-narrow-only {
+    display: block;
+  }
+  .rd-pages,
+  .rd-zoom {
+    margin-left: 4px;
+  }
+}
+@container (max-width: 480px) {
+  .rd-section {
+    display: none;
+  }
+}
+
+/* ---- 搜尋列 ---- */
+
+.rd-find input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px;
+  padding: 4px 12px;
+}
+.rd-find-count {
+  min-width: 4.5em;
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* ---- 頁面 ---- */
+
+.rd-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* PDF.js 規定捲動的容器要是 absolute */
+.rd-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background: color-mix(in srgb, var(--border) 50%, var(--bg));
+  /* 兩指縮放交給 PDF.js（pdfReader.ts 的 TouchManager），一指捲動照常 */
+  touch-action: pan-x pan-y;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.rd-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.thesis-reader .pdfViewer {
+  padding: 12px 0 24px;
+}
+.thesis-reader .pdfViewer .page {
+  margin: 0 auto 12px;
+  border: 0;
+  box-shadow:
+    0 0 0 1px var(--border),
+    0 6px 16px -10px var(--scrim);
+}
+
+/* 雙面列印留的空白頁：縮成一條虛線，頁碼照算（pdfReader.ts 加上 .is-blank） */
+.thesis-reader .pdfViewer .page.is-blank {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px !important;
+  background: transparent;
+  box-shadow: none;
+  outline: 1px dashed var(--border);
+  outline-offset: -1px;
+}
+.thesis-reader .pdfViewer .page.is-blank > * {
+  display: none;
+}
+.thesis-reader .pdfViewer .page.is-blank::before {
+  content: '空白頁 · ' attr(data-blank);
+  color: var(--text);
+  font-size: 12px;
+}
+.thesis-reader .pdfViewer .page.is-blank::after {
+  display: none !important;
+}
+
+/* 夜間模式：反轉頁面的亮度、色相轉回來，圖表的顏色大致不變；只動畫好的頁面，搜尋的標記不受影響 */
+.thesis-reader.night .pdfViewer .page:not(.is-blank) {
+  background-color: var(--surface);
+}
+.thesis-reader.night .pdfViewer .canvasWrapper {
+  filter: invert(0.88) hue-rotate(180deg);
+}
+
+/* ---- 目錄：寬螢幕固定在左邊，其他時候從左邊滑出來蓋在頁面上 ---- */
+
+.rd-toc {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  width: min(var(--rd-toc-w), 85%);
+  box-sizing: border-box;
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  transform: translateX(-102%);
+  visibility: hidden;
+}
+.toc-open .rd-toc {
+  transform: none;
+  visibility: visible;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rd-toc {
+    transition:
+      transform 0.2s ease,
+      visibility 0.2s;
+  }
+}
+
+.rd-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  background: var(--scrim);
+}
+
+@media (min-width: 1280px) {
+  .rd-scrim {
+    display: none;
+  }
+  .toc-open .rd-scroll {
+    left: var(--rd-toc-w);
+  }
+  .rd-toc {
+    width: var(--rd-toc-w);
+    box-shadow: none;
+  }
+}
+
+.rd-toc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* 正文前的頁面（封面、摘要、目錄…）跟章節之間隔一條線 */
+.rd-toc > .rd-toc-list + .rd-toc-list {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+/* 編號、標題、頁碼；沒有編號的（封面、Bibliography）頁碼一樣靠右 */
+.rd-toc-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--text-h);
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: left;
+}
+.rd-toc-item:hover {
+  background: var(--bg);
+}
+.rd-toc-item.current {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+.rd-toc-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.depth-0 > li > .rd-toc-item {
+  font-weight: 600;
+}
+.depth-1 .rd-toc-item {
+  padding-left: 22px;
+}
+.depth-2 .rd-toc-item {
+  padding-left: 36px;
+  font-size: 13px;
+}
+.rd-toc-num {
+  flex: none;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.rd-toc-item.current .rd-toc-num {
+  color: inherit;
+}
+.rd-toc-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rd-toc-page {
+  flex: none;
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 載入中、打不開 ---- */
+
+.rd-status {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: min(320px, calc(100% - 32px));
+  box-sizing: border-box;
+  padding: 20px;
+  transform: translate(-50%, -50%);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text-h);
+  text-align: center;
+}
+.rd-status p {
+  margin: 0;
+}
+.rd-progress {
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border);
+}
+.rd-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+.rd-status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.rd-link {
+  color: var(--accent);
+}
