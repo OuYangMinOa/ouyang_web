@@ -52,9 +52,9 @@ const wardFragment = /* glsl */ `
   varying vec3 vV;
   varying vec3 vP;
   void main() {
-    float f = pow( 1.0 - abs( dot( normalize( vN ), normalize( vV ) ) ), 2.0 );
+    float f = pow( clamp( 1.0 - abs( dot( normalize( vN ), normalize( vV ) ) ), 0.0, 1.0 ), 2.0 );
     // 六角形的格子紋
-    vec2 q = vec2( atan( vP.x, vP.z ) * 4.0, vP.y * 0.55 );
+    vec2 q = vec2( atan( vP.x, vP.z + 1e-5 ) * 4.0, vP.y * 0.55 );
     vec2 g = abs( fract( q + vec2( 0.0, floor( q.x ) * 0.5 ) ) - 0.5 );
     float cell = smoothstep( 0.42, 0.5, max( g.x, g.y ) );
     float sweep = 0.6 + 0.4 * sin( vP.y * 1.2 - uTime * 2.5 );
@@ -142,6 +142,11 @@ export class Boss {
   private staggerK = 0
   private wardK = 0
   private flashK = 0
+  /** 被重擊往後晃：多大、往哪邊、晃多久了 */
+  private joltK = 0
+  private joltX = 0
+  private joltZ = 1
+  private joltT = 0
   private broken = false
   private readonly tmp = new Vector3()
   private readonly tmp2 = new Vector3()
@@ -356,6 +361,15 @@ export class Boss {
     this.flashK = Math.min(1, this.flashK + amount)
   }
 
+  /** 被重擊：整個身體往 (x, z) 的方向晃一下再彈回來 */
+  jolt(amount: number, x: number, z: number) {
+    const len = Math.hypot(x, z) || 1
+    this.joltX = x / len
+    this.joltZ = z / len
+    this.joltK = Math.min(1.6, this.joltK + amount)
+    this.joltT = 0
+  }
+
   handPos(i: number): Vector3 {
     return this.hands[i].pos
   }
@@ -444,9 +458,15 @@ export class Boss {
     // 身體：浮著、微微上下；沉睡時沉下去，癱瘓時垂下來
     const bob = Math.sin(time * 0.9) * 0.22 * awake * (1 - st)
     this.torso.position.y = CORE_Y - (1 - awake) * 2.6 - st * 1.5 + bob + (shake ? (Math.random() - 0.5) * shake * 0.5 : 0)
-    this.torso.position.x = shake ? (Math.random() - 0.5) * shake * 0.6 : 0
-    this.torso.rotation.x = st * 0.22
-    this.core.set(this.torso.position.x, this.torso.position.y, 0)
+    // 被重擊：往後晃再彈回來
+    this.joltT += dt
+    this.joltK *= Math.exp(-dt * 4.5)
+    const jolt = this.joltK * Math.cos(this.joltT * 21)
+    this.torso.position.x = (shake ? (Math.random() - 0.5) * shake * 0.6 : 0) + this.joltX * jolt * 0.5
+    this.torso.position.z = this.joltZ * jolt * 0.5
+    this.torso.rotation.x = st * 0.22 + this.joltZ * jolt * 0.045
+    this.torso.rotation.z = -this.joltX * jolt * 0.045
+    this.core.set(this.torso.position.x, this.torso.position.y, this.torso.position.z)
 
     const speed = (0.35 + s.phase * 0.2 + charge * (atk?.kind === 'nova' ? 5 : 1.6) + shake * 6) * awake * (1 - st * 0.93) * (s.chilled ? 0.6 : 1)
     this.spin += dt * speed

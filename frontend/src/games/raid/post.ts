@@ -1,12 +1,24 @@
 // 後處理：場景先畫到一張浮點數的貼圖上（亮度可以超過 1，保留多重取樣的反鋸齒），
 // 很亮的地方（法術、核心、月亮、地上發光的刻紋）往外暈開（泛光），最後才做色調映射和調色：
 // 邊緣一點點色散、四個角暗一點、底片的顆粒；被打到時邊緣泛紅、倒下時褪色、「蝕」炸開時整個畫面白一下。
-import { HalfFloatType, RawShaderMaterial, Vector2, WebGLRenderTarget, type Camera, type Scene, type WebGLRenderer } from 'three'
+//
+// 重擊的時候畫面本身也要有反應：爆炸的地方往外推一圈扭曲的波（`ripple`）、整個畫面朝爆點拉出放射狀的殘影和色散（`jolt`）、
+// 帶顏色的閃光（`glare`）、最重的那幾下插一兩格黑白反差的畫面（`impact`）。這些都會自己退掉；
+// 系統設定了「減少動態效果」的話扭曲、殘影和黑白格都不做，閃光也淡很多。
+import { Color, HalfFloatType, PerspectiveCamera, RawShaderMaterial, Vector2, Vector3, Vector4, WebGLRenderTarget, type Camera, type Scene, type WebGLRenderer } from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
+import { noiseMap } from './fx'
 
 /** 超過這個亮度才暈開 */
 const THRESHOLD = 1.05
+/** 平常泛光的強度 */
+const BLOOM = 0.46
+const RIPPLES = 4
+/** 兩次黑白格至少隔這麼久（秒）：閃太密對眼睛不好 */
+const IMPACT_GAP = 1.4
+/** 整個畫面的閃光：這麼短的時間內（秒）再來一次就減弱 */
+const FLASH_GAP = 0.4
 
 const gradeVertex = /* glsl */ `
   precision highp float;
@@ -23,27 +35,64 @@ const gradeVertex = /* glsl */ `
 const gradeFragment = /* glsl */ `
   precision highp float;
   uniform sampler2D tDiffuse;
+  uniform sampler2D uNoise;
   uniform float uTime;
+  uniform float uAspect;
   uniform float uAberration;
   uniform float uHurt;
   uniform float uGrey;
   uniform float uFlash;
+  uniform vec3 uGlare;
   uniform vec3 uTint;
+  uniform vec4 uRipple[ ${RIPPLES} ];
+  uniform float uBlur;
+  uniform vec2 uBlurAt;
+  uniform float uSplit;
+  uniform float uDim;
+  uniform float uFrost;
+  uniform vec4 uImpact;
   #include <tonemapping_pars_fragment>
   #include <colorspace_pars_fragment>
   varying vec2 vUv;
   void main() {
-    vec2 q = vUv - 0.5;
+    vec2 uv = vUv;
+    // 衝擊波：一圈往外推的扭曲（波前面的畫面被往外擠、後面的被往裡拉）
+    for ( int i = 0; i < ${RIPPLES}; i++ ) {
+      vec4 rp = uRipple[ i ];
+      if ( rp.w > 0.0 ) {
+        vec2 d = ( uv - rp.xy ) * vec2( uAspect, 1.0 );
+        float dist = length( d );
+        float x = ( dist - rp.z ) / ( 0.03 + rp.z * 0.16 );
+        float wave = x * exp( -x * x * 1.6 );
+        uv -= d / max( dist, 0.0001 ) / vec2( uAspect, 1.0 ) * wave * rp.w * 0.075;
+      }
+    }
+    vec2 q = uv - 0.5;
     float r2 = dot( q, q );
-    // 色散：越靠邊緣紅藍分得越開
-    vec2 shift = q * r2 * uAberration;
-    vec3 c = vec3(
-      texture2D( tDiffuse, vUv - shift ).r,
-      texture2D( tDiffuse, vUv ).g,
-      texture2D( tDiffuse, vUv + shift ).b
-    );
+    // 色散：越靠邊緣紅藍分得越開；重擊時整個畫面都分開一下
+    vec2 shift = q * ( r2 * uAberration + uSplit * 0.03 );
+    vec3 c;
+    if ( uBlur > 0.002 ) {
+      // 放射狀的殘影：朝爆點的方向取幾次樣，遠的偏紅、近的偏藍
+      vec2 dir = ( uv - uBlurAt ) * uBlur * 0.11;
+      float jitter = fract( sin( dot( gl_FragCoord.xy, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
+      vec3 acc = vec3( 0.0 );
+      vec3 total = vec3( 0.0 );
+      for ( int i = 0; i < 8; i++ ) {
+        float t = ( float( i ) + jitter ) / 8.0;
+        vec3 w = vec3( t, 1.0 - abs( t * 2.0 - 1.0 ), 1.0 - t ) + 0.15;
+        acc += texture2D( tDiffuse, uv - dir * t + shift * ( 1.0 - t * 2.0 ) ).rgb * w;
+        total += w;
+      }
+      c = acc / total;
+    } else {
+      c = vec3( texture2D( tDiffuse, uv - shift ).r, texture2D( tDiffuse, uv ).g, texture2D( tDiffuse, uv + shift ).b );
+    }
+    // 放大招時周圍暗下來：暗的地方更暗，發光的特效不受影響
+    float lum = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
+    c *= mix( 1.0, 0.3 + 0.7 * smoothstep( 0.15, 1.5, lum ), uDim );
     c *= 1.0 - r2 * 0.62;
-    c += uFlash * vec3( 0.9, 0.85, 0.8 );
+    c += uFlash * vec3( 0.9, 0.85, 0.8 ) + uGlare;
     c = ACESFilmicToneMapping( c );
     float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
     // 調色：陰影偏冷、亮的地方偏暖，彩度和對比加一點
@@ -51,13 +100,29 @@ const gradeFragment = /* glsl */ `
     c *= mix( vec3( 0.94, 0.99, 1.08 ), vec3( 1.05, 1.0, 0.95 ), smoothstep( 0.0, 0.7, l ) );
     c = mix( c, c * c * ( 3.0 - 2.0 * c ), 0.18 );
     c *= uTint;
+    // 重擊的那一兩格：只剩黑白兩個色階（第一格反過來），亮的地方帶一點那一招的顏色
+    if ( uImpact.w > 0.0 ) {
+      float hard = smoothstep( 0.3, 0.42, l );
+      vec3 ink = mix( vec3( 0.02, 0.02, 0.05 ), mix( vec3( 1.0 ), uImpact.rgb, 0.35 ), uImpact.w > 1.5 ? 1.0 - hard : hard );
+      c = mix( c, ink, 0.92 );
+    }
     // 被打到：邊緣泛紅
     c = mix( c, vec3( 0.75, 0.05, 0.08 ), smoothstep( 0.08, 0.5, r2 ) * uHurt );
+    // 永冬：畫面邊緣結一圈霜
+    if ( uFrost > 0.002 ) {
+      float ice = texture2D( uNoise, vUv * vec2( uAspect, 1.0 ) * 1.3 ).r * 0.6 + texture2D( uNoise, vUv * vec2( uAspect, 1.0 ) * 4.0 ).g * 0.4;
+      float rim = smoothstep( 0.72 - uFrost * 0.3, 0.86, sqrt( r2 ) * 1.25 + ( ice - 0.5 ) * 0.4 );
+      c = mix( c, vec3( 0.62, 0.84, 1.0 ) * ( 0.6 + 0.5 * ice ), rim * min( 1.0, uFrost * 1.4 ) * 0.7 );
+    }
     float n = fract( sin( dot( gl_FragCoord.xy + fract( uTime ) * 61.0, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
     c += ( n - 0.5 ) * 0.012;
     gl_FragColor = sRGBTransferOETF( vec4( max( c, 0.0 ), 1.0 ) );
   }
 `
+
+type Ripple = { at: Vector3; radius: number; age: number; life: number; power: number }
+
+const view = new Vector3()
 
 export class Post {
   private readonly renderer: WebGLRenderer
@@ -66,30 +131,68 @@ export class Post {
   private readonly grade: RawShaderMaterial
   private readonly quad: FullScreenQuad
   private readonly size = new Vector2()
+  private readonly ripples: Ripple[] = []
+  private readonly rippleValue: Vector4[] = []
+  private readonly glareColor = new Color(0, 0, 0)
+  private readonly impactColor = new Color(1, 1, 1)
+  /** 整個畫面的色調（大招把天色染掉）：現在的、這一格有人要的 */
+  private readonly mood = new Color(1, 1, 1)
+  private readonly moodWant = new Color(1, 1, 1)
+  private readonly blurAt = new Vector2(0.5, 0.5)
+  private readonly blurWorld = new Vector3()
+  /** 鏡頭上一格在哪：離爆點越遠，殘影越淡 */
+  private readonly eye = new Vector3()
+  private blurPinned = false
+  /** 黑白格還剩幾秒、離下一次能再用還有幾秒 */
+  private impactLeft = 0
+  private impactWait = 0
+  private flashWait = 0
+  /** 系統設定了「減少動態效果」 */
+  private readonly calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
   /** 泛光開著沒（畫質低時關掉） */
   glow = true
+  /** 選單的背景：衝擊收斂一點（不插黑白格、閃光和殘影減半） */
+  quiet = false
   /** 被打到（0～1，自己慢慢退）、倒下時褪色（0～1）、整個畫面的白光（0～1） */
   hurt = 0
   grey = 0
   flash = 0
+  /** 放射狀的殘影、整個畫面的色散、泛光多出來的強度：都會自己退 */
+  blur = 0
+  split = 0
+  boost = 0
+  /** 周圍暗下來（0～1）、畫面邊緣結霜（0～1）：要的人每一格自己設 */
+  dim = 0
+  frost = 0
 
   constructor(renderer: WebGLRenderer) {
     this.renderer = renderer
     renderer.getDrawingBufferSize(this.size)
     this.target = new WebGLRenderTarget(this.size.x, this.size.y, { type: HalfFloatType, samples: this.samples() })
-    this.bloom = new UnrealBloomPass(this.size.clone(), 0.46, 0.6, THRESHOLD)
+    this.bloom = new UnrealBloomPass(this.size.clone(), BLOOM, 0.6, THRESHOLD)
+    for (let i = 0; i < RIPPLES; i++) this.rippleValue.push(new Vector4())
     this.grade = new RawShaderMaterial({
       vertexShader: gradeVertex,
       fragmentShader: gradeFragment,
       uniforms: {
         tDiffuse: { value: this.target.texture },
+        uNoise: { value: noiseMap() },
         toneMappingExposure: { value: 1 },
         uTime: { value: 0 },
+        uAspect: { value: 1 },
         uAberration: { value: 0.012 },
         uHurt: { value: 0 },
         uGrey: { value: 0 },
         uFlash: { value: 0 },
-        uTint: { value: [1, 1, 1] },
+        uGlare: { value: this.glareColor },
+        uTint: { value: this.mood },
+        uRipple: { value: this.rippleValue },
+        uBlur: { value: 0 },
+        uBlurAt: { value: this.blurAt },
+        uSplit: { value: 0 },
+        uDim: { value: 0 },
+        uFrost: { value: 0 },
+        uImpact: { value: new Vector4() },
       },
       depthTest: false,
       depthWrite: false,
@@ -110,18 +213,158 @@ export class Post {
     this.bloom.setSize(this.size.x, this.size.y)
   }
 
+  /** 從 `at` 往外推一圈扭曲的波：`radius` 是最後推到多遠（公尺），`power` 0～1 */
+  ripple(at: Vector3, radius: number, life = 0.45, power = 0.6) {
+    if (this.calm) return
+    let slot = this.ripples.find((r) => r.age >= r.life)
+    if (!slot) {
+      if (this.ripples.length < RIPPLES) {
+        slot = { at: new Vector3(), radius: 0, age: 0, life: 0, power: 0 }
+        this.ripples.push(slot)
+      } else {
+        // 都在用：換掉最弱的那一圈（比它還弱就算了）
+        slot = this.ripples.reduce((a, b) => (a.power * (1 - a.age / a.life) < b.power * (1 - b.age / b.life) ? a : b))
+        if (slot.power * (1 - slot.age / slot.life) > power) return
+      }
+    }
+    slot.at.copy(at)
+    slot.radius = radius
+    slot.age = 0
+    slot.life = life
+    slot.power = Math.min(1, power)
+  }
+
+  /** 重擊：畫面朝 `at`（沒給就是畫面正中間）拉出放射狀的殘影（`blur`）、紅藍分開（`split`），泛光也強一下 */
+  jolt(blur: number, split = blur * 0.6, at?: Vector3) {
+    if (this.calm) return
+    if (this.quiet) {
+      blur *= 0.4
+      split *= 0.4
+    }
+    if (at) {
+      const far = 1 / (1 + (at.distanceTo(this.eye) / 34) ** 2)
+      blur *= far
+      split *= far
+    }
+    if (blur >= this.blur) {
+      this.blurPinned = !!at
+      if (at) this.blurWorld.copy(at)
+    }
+    this.blur = Math.min(1, Math.max(this.blur, blur))
+    this.split = Math.min(1, Math.max(this.split, split))
+    this.boost = Math.min(0.32, Math.max(this.boost, blur * 0.35))
+  }
+
+  /** 整個畫面閃一下某個顏色（`amount` 0～1）；連續閃的話後面幾次會自動減弱 */
+  glare(color: number, amount: number) {
+    let k = amount * (this.calm ? 0.3 : this.quiet ? 0.4 : 1)
+    if (this.flashWait > 0) k *= 0.35
+    this.flashWait = FLASH_GAP
+    const c = this.impactColor.setHex(color)
+    this.glareColor.r = Math.min(0.7, this.glareColor.r + c.r * k)
+    this.glareColor.g = Math.min(0.7, this.glareColor.g + c.g * k)
+    this.glareColor.b = Math.min(0.7, this.glareColor.b + c.b * k)
+  }
+
+  /**
+   * 整個畫面染成某個色調（永冬的冷藍、萬雷的暗紫）：`r g b` 是每個顏色乘上多少，`amount` 0～1。
+   * 要的人每一格都要呼叫；沒人呼叫就慢慢回到原本的顏色
+   */
+  tone(r: number, g: number, b: number, amount: number) {
+    const k = Math.max(0, Math.min(1, amount)) * (this.quiet ? 0.6 : 1)
+    const w = this.moodWant
+    w.r += (r - w.r) * k
+    w.g += (g - w.g) * k
+    w.b += (b - w.b) * k
+  }
+
+  /** 白一下（`amount` 0～1）；和 `glare` 一樣會自動減弱 */
+  white(amount: number) {
+    let k = amount * (this.calm ? 0.3 : this.quiet ? 0.4 : 1)
+    if (this.flashWait > 0) k *= 0.35
+    this.flashWait = FLASH_GAP
+    this.flash = Math.min(0.7, Math.max(this.flash, k))
+  }
+
+  /**
+   * 最重的那幾下：插兩格黑白反差的畫面（第一格反白）。隔太近的話不做，回傳有沒有做
+   * （沒做的話呼叫的人可以改用普通的閃光）
+   */
+  impact(color: number): boolean {
+    if (this.calm || this.quiet || this.impactWait > 0) return false
+    this.impactColor.setHex(color)
+    const u = this.grade.uniforms.uImpact.value as Vector4
+    u.set(this.impactColor.r, this.impactColor.g, this.impactColor.b, 0)
+    this.impactLeft = 0.085
+    this.impactWait = IMPACT_GAP
+    this.flashWait = FLASH_GAP
+    return true
+  }
+
+  /** 每一格呼叫一次（真實的時間，定格的時候也照走）：各種衝擊自己退掉 */
+  tick(dt: number) {
+    this.blur *= Math.exp(-dt * 7.5)
+    this.split *= Math.exp(-dt * 6.5)
+    this.boost *= Math.exp(-dt * 4.5)
+    const fade = Math.exp(-dt * 5.5)
+    this.glareColor.r *= fade
+    this.glareColor.g *= fade
+    this.glareColor.b *= fade
+    this.impactLeft = Math.max(0, this.impactLeft - dt)
+    this.impactWait = Math.max(0, this.impactWait - dt)
+    this.flashWait = Math.max(0, this.flashWait - dt)
+    this.mood.lerp(this.moodWant, 1 - Math.exp(-dt * 4.5))
+    this.moodWant.setRGB(1, 1, 1)
+    for (const r of this.ripples) if (r.age < r.life) r.age += dt
+  }
+
   /** `time` 是秒（顆粒每一格不一樣） */
   render(scene: Scene, camera: Camera, time: number) {
     const { renderer, target } = this
+    this.eye.setFromMatrixPosition(camera.matrixWorld)
     renderer.setRenderTarget(target)
     renderer.render(scene, camera)
-    if (this.glow) this.bloom.render(renderer, target, target, 0, false)
+    if (this.glow) {
+      this.bloom.strength = BLOOM + this.boost
+      this.bloom.render(renderer, target, target, 0, false)
+    }
     const u = this.grade.uniforms
+    const aspect = this.size.x / Math.max(1, this.size.y)
+    const tan = camera instanceof PerspectiveCamera ? Math.tan((camera.fov * Math.PI) / 360) : 1
     u.toneMappingExposure.value = renderer.toneMappingExposure
     u.uTime.value = time
+    u.uAspect.value = aspect
     u.uHurt.value = this.hurt
     u.uGrey.value = this.grey
     u.uFlash.value = this.flash
+    u.uBlur.value = this.blur
+    u.uSplit.value = this.split
+    u.uDim.value = this.dim
+    u.uFrost.value = this.frost
+    // 黑白格：前一半反白（2）、後一半正常（1）
+    ;(u.uImpact.value as Vector4).w = this.impactLeft > 0 ? (this.impactLeft > 0.042 ? 2 : 1) : 0
+    for (let i = 0; i < RIPPLES; i++) {
+      const out = this.rippleValue[i]
+      const r = this.ripples[i]
+      out.w = 0
+      if (!r || r.age >= r.life) continue
+      // 世界座標換成畫面上的位置；半徑照距離換成畫面高度的比例
+      view.copy(r.at).applyMatrix4(camera.matrixWorldInverse)
+      const depth = -view.z
+      if (depth < 0.5) continue
+      const k = r.age / r.life
+      const grow = 1 - (1 - k) ** 2.4
+      const ndcX = view.x / (depth * tan * aspect)
+      const ndcY = view.y / (depth * tan)
+      out.set(ndcX * 0.5 + 0.5, ndcY * 0.5 + 0.5, (r.radius * (0.08 + 0.92 * grow)) / (depth * tan * 2), r.power * (1 - k) ** 1.3)
+    }
+    if (this.blurPinned) {
+      view.copy(this.blurWorld).applyMatrix4(camera.matrixWorldInverse)
+      const depth = Math.max(0.5, -view.z)
+      this.blurAt.set(Math.min(1.2, Math.max(-0.2, view.x / (depth * tan * aspect) / 2 + 0.5)), Math.min(1.2, Math.max(-0.2, view.y / (depth * tan) / 2 + 0.5)))
+    } else {
+      this.blurAt.set(0.5, 0.5)
+    }
     renderer.setRenderTarget(null)
     this.quad.render(renderer)
   }

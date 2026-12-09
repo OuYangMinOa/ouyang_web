@@ -3,10 +3,10 @@
 // 自己的角色在這裡照輸入跑（移動、跳、衝刺、施法），每秒送 20 次狀態給伺服器；
 // 別人的角色照收到的狀態推算；boss、地上的預告、場上的東西都照伺服器給的比賽時間畫。
 // 三種畫面：選單背景（四個流派對著巨像放法術）、選流派（自己的角色特寫）、對戰。
-import { NoToneMapping, PCFShadowMap, PerspectiveCamera, Scene, Vector3, WebGLRenderer, type Color } from 'three'
+import { Color, NoToneMapping, PCFShadowMap, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
 import { RaidAudio } from './audio'
 import { Boss, type BossInput } from './boss'
-import { Fx, rand } from './fx'
+import { Fx, rand, type Trail } from './fx'
 import { Input, type Controls, type PadAction } from './input'
 import {
   bodyFromState,
@@ -22,6 +22,8 @@ import {
   SEND_EVERY,
   wrapAngle,
   type CastEvent,
+  type Field,
+  type FieldKind,
   type HeroBody,
   type HitReport,
   type RaidEvent,
@@ -38,8 +40,7 @@ import {
   CHARGE_TIME,
   CLASS_IDS,
   CLASSES,
-  ELEMENT_COLOR,
-  FLAME_DASH,
+    FLAME_DASH,
   FLAME_DASH_TIME,
   MARK,
   MOVE,
@@ -54,6 +55,7 @@ import {
   type Quality,
 } from './spec'
 import { Spells } from './spells'
+import { ELEMENTS, FIRE, FROST, HEAL, LIGHT, LOOK, RUIN, SMOKE, STEAM, STORM, VOID, Vfx, type Look, type Palette } from './vfx'
 import { World } from './world'
 import { Adds, Fields, Hazards, Tele, type Shape } from './zones'
 
@@ -152,8 +154,11 @@ type Seat = {
   rig: HeroRig
   /** 腳下的一圈（畫在預告貼圖上） */
   ring: Shape
-  /** 還要噴幾秒火（烈焰突進） */
+  /** 還要噴幾秒火（烈焰突進）、後面拖的那道火、上一塊焦痕留在哪 */
   trail: number
+  ribbon: Trail | null
+  scorchX: number
+  scorchZ: number
 }
 
 type Num = { el: HTMLSpanElement; pos: Vector3; age: number; life: number; dx: number; dy: number; scale: number }
@@ -185,6 +190,15 @@ function guessQuality(): Quality {
   return cores >= 8 ? 'high' : 'medium'
 }
 
+/** 每個流派的顏色、腳下法陣的多邊形有幾個邊 */
+const PAL: Record<ClassId, Palette> = { pyro: FIRE, cryo: FROST, storm: STORM, lumen: LIGHT }
+const SIDES: Record<ClassId, number> = { pyro: 5, cryo: 6, storm: 4, lumen: 8 }
+/** 聖歌的光翼：一根很長的羽毛，從根部往外張開 */
+/** 光翼的羽毛：不透明的金色（純發光的話從背後看是一整片白） */
+const FEATHER: Look = { ...LOOK.petal, aspect: 5.2, anchor: 1, gravity: -0.25, drag: 1.2, spin: 0, occlude: 0.9 }
+const WING = { hot: new Color(0xffe07a).multiplyScalar(1.25), mid: new Color(0xff9a10).multiplyScalar(0.95) }
+const DOWN = new Vector3(0, -1, 0)
+
 const r2 = (v: number) => Math.round(v * 100) / 100
 const r3 = (v: number) => Math.round(v * 1000) / 1000
 
@@ -202,6 +216,7 @@ export class RaidGame {
   private readonly tele: Tele
   private world: World
   private readonly fx: Fx
+  private readonly vfx: Vfx
   private readonly audio: RaidAudio
   private boss: Boss
   private readonly hazards: Hazards
@@ -240,6 +255,12 @@ export class RaidGame {
   private hold = false
   private stage: { x: number; w: number } | null = null
   private demoT = 0
+  /** 選單背景的示範：下一場大招什麼時候演、演到第幾場、場上自己模擬的東西（隕火、暴風雪…） */
+  private actT = 2.5
+  private act = 0
+  private readonly demoFields: Field[] = []
+  private demoId = 0
+  private beamSeat = -1
   private showT = 0
   private countN = 99
 
@@ -252,7 +273,15 @@ export class RaidGame {
   private readonly aimPoint = new Vector3()
   private aimOn = 0
   private fov = FOV
+  private baseFov = FOV
   private orbit = 0
+  /** 自己放大招的演出還剩幾秒（鏡頭拉遠）、周圍還要暗幾秒、暗多少 */
+  private ultT = 0
+  private dimT = 0
+  private dimK = 0
+  /** 大招把整個畫面染成某個色調：還剩幾秒、染成什麼 */
+  private moodT = 0
+  private readonly moodTo = new Color(1, 1, 1)
 
   // 自己的角色
   private readonly controls: Controls = { strafe: 0, forward: 0, fire: false, revive: false }
@@ -293,6 +322,11 @@ export class RaidGame {
   private bossYaw = Math.PI
   private staggerHint = 0
   private deadT = -1
+  /** 巨像倒下的演出：下一次爆炸是什麼時候、最後那一下炸了沒 */
+  private deathNext = 0
+  private deathDone = false
+  private markSeed = 0
+  private markT = 0
   private lastAtk = 0
   private readonly atkInfo = new Map<number, { kind: AttackKind; hand: number }>()
   /** 灼燒、冰霜、感電、易傷、遲緩、雷印到什麼時候（比賽時間） */
@@ -341,6 +375,8 @@ export class RaidGame {
   private readonly v3 = new Vector3()
   private readonly v4 = new Vector3()
   private readonly v5 = new Vector3()
+  private readonly v6 = new Vector3()
+  private readonly v7 = new Vector3()
   private readonly screen = { x: 0, y: 0 }
   private readonly heroSpots: { x: number; z: number }[] = []
 
@@ -378,16 +414,16 @@ export class RaidGame {
     this.world = new World(this.scene, renderer, this.quality, this.tele.texture)
     this.world.setPhase(1, true)
     this.fx = new Fx(this.scene, 9000)
+    this.vfx = new Vfx(this.scene, this.fx, this.post, this.tele)
     this.audio = new RaidAudio(sound)
     this.boss = new Boss(this.scene)
-    this.hazards = new Hazards(this.scene, this.tele, this.fx, this.audio)
+    this.hazards = new Hazards(this.scene, this.tele, this.fx, this.vfx, this.post, this.audio)
     this.hazards.onNova = () => {
-      this.post.flash = 1
       this.pulse = 1
     }
-    this.fields = new Fields(this.scene, this.tele, this.fx, this.audio)
-    this.adds = new Adds(this.scene, this.tele, this.fx, this.audio)
-    this.spells = new Spells(this.scene, this.fx, this.audio, {
+    this.fields = new Fields(this.scene, this.tele, this.fx, this.vfx, this.post, this.audio)
+    this.adds = new Adds(this.scene, this.tele, this.fx, this.vfx, this.post, this.audio)
+    this.spells = new Spells(this.scene, this.fx, this.vfx, this.post, this.audio, {
       boss: () => (this.deadT < 0 ? this.boss : null),
       adds: this.adds,
       tip: (seat, out) => {
@@ -545,6 +581,7 @@ export class RaidGame {
     for (const s of this.seats) {
       s.rig.dispose()
       s.ring.dispose()
+      s.ribbon?.end()
     }
     this.seats = classes.map((cls, i) => {
       const [x, z, yaw] = place(i)
@@ -566,6 +603,9 @@ export class RaidGame {
         rig,
         ring,
         trail: 0,
+        ribbon: null,
+        scorchX: 0,
+        scorchZ: 0,
       }
     })
     this.frameData.seats = this.seats.map((s) => ({ hp: s.hp, maxHp: s.maxHp, shield: 0, ult: 0, down: false, revive: 0, cls: s.cls }))
@@ -583,10 +623,17 @@ export class RaidGame {
     this.fields.clear()
     this.adds.clear()
     this.spells.clear()
+    this.vfx.clear()
     this.atkInfo.clear()
     this.pendingHits.length = 0
     this.statusUntil.fill(0)
     this.deadT = -1
+    this.deathNext = 0
+    this.deathDone = false
+    this.ultT = this.dimT = this.moodT = 0
+    this.demoFields.length = 0
+    this.actT = 2.5
+    this.beamSeat = -1
     this.staggerHint = 0
     this.lastAtk = 0
     this.view = null
@@ -622,7 +669,11 @@ export class RaidGame {
       if (s && s.cls !== cls) {
         this.setClass(s, cls)
         const at = s.rig.chest(this.v1)
+        const pal = PAL[cls]
         this.fx.explode(at, CLASSES[cls].color, 1.4, { sparks: 30 })
+        this.vfx.pop(at, 2.8, pal, 0.4)
+        this.vfx.castCircle(s.body.x, s.body.z, pal, SIDES[cls], false)
+        this.vfx.glints(at, 6, 1.6, pal, 0.7)
         this.fx.ring(this.v2.set(s.body.x, 0.2, s.body.z), 0.4, 3.2, 0.5, CLASSES[cls].color, { width: 0.25 })
         s.rig.cast('raise')
         this.showT = 0
@@ -807,6 +858,9 @@ export class RaidGame {
         const at = s.rig.chest(this.v1)
         this.fx.burst(at, 30, 0xff5a4a, { speed: 6, life: 0.9, up: 2 })
         this.fx.ring(this.v2.set(s.body.x, 0.2, s.body.z), 0.4, 3.5, 0.6, 0xff5a4a, { width: 0.25 })
+        this.vfx.pop(at, 3.2, VOID, 0.45)
+        this.vfx.smoke(at, 5, 1, SMOKE, 0.6, 1.4)
+        this.vfx.sparks(at, 12, 9, VOID, 0.18, 0.4)
         if (e.seat === this.me) {
           this.audio.down()
           this.dashT = this.burstT = 0
@@ -824,9 +878,8 @@ export class RaidGame {
         s.riseAt = null
         s.remote.reset()
         const at = this.v1.set(s.body.x, 0.2, s.body.z)
-        this.fx.ring(at, 0.4, 4.5, 0.7, 0xfff0a0, { width: 0.3, glow: 3 })
-        this.fx.burst(at.setY(1), 40, 0xfff0a0, { speed: 5, life: 1.1, up: 5, gravity: -2 })
-        this.fx.light(at, 0xfff0a0, 160, 0.5, 20)
+        this.fx.ring(at, 0.4, 4.5, 0.7, 0xffc848, { width: 0.3, glow: 3 })
+        this.vfx.holy(at, 1.2, { height: 32, life: 1 })
         this.audio.rise()
         if (e.seat === this.me) this.emit({ type: 'toast', text: e.soul ? '魂火燃起，你站起來了！' : e.by !== null ? `${this.nameOf(e.by)} 把你救起來了！` : '你站起來了！' })
         else if (e.by === this.me) this.emit({ type: 'toast', text: `你救起了 ${this.nameOf(e.seat)}！` })
@@ -838,10 +891,7 @@ export class RaidGame {
         this.hazards.cancel(clock)
         this.audio.stagger()
         this.pulse = 1
-        this.post.flash = Math.max(this.post.flash, 0.5)
-        const core = this.boss.core
-        this.fx.explode(core, 0xffe9a8, 5, { sparks: 90, shake: 0.7 })
-        this.fx.ring(this.v1.set(0, 0.4, 0), 3, 34, 0.9, 0xffe9a8, { width: 0.25, glow: 3 })
+        this.breakFx()
         this.emit({ type: 'banner', title: '癱瘓！', sub: '巨像動不了，全力輸出', tone: 'good' })
         break
       }
@@ -850,8 +900,7 @@ export class RaidGame {
         this.audio.phaseShift()
         this.audio.setMusic(true, e.phase)
         this.pulse = 1
-        this.fx.ring(this.v1.set(0, 0.4, 0), 3, 60, 1.4, e.phase >= 3 ? 0xff4660 : 0x86b0ff, { width: 0.3, glow: 3 })
-        this.fx.shake(0.6)
+        this.roarFx(e.phase)
         this.emit({ type: 'banner', title: `第${['一', '二', '三'][e.phase - 1] ?? e.phase}階段・${PHASE_NAMES[e.phase - 1] ?? ''}`, sub: e.phase >= 3 ? '巨像陷入狂暴' : '巨像的攻勢變強了', tone: 'danger' })
         break
       }
@@ -867,6 +916,8 @@ export class RaidGame {
         if (!s) break
         const at = s.rig.chest(this.v1)
         this.fx.explode(at, 0x9ff0ff, 1.2, { sparks: 24 })
+        this.vfx.pop(at, 2.4, HEAL, 0.4)
+        this.vfx.glints(at, 5, 1.4, HEAL, 0.6)
         if (e.seat === this.me) {
           this.audio.pickup()
           this.emit({ type: 'toast', text: '撿到星露：回復生命' })
@@ -913,9 +964,11 @@ export class RaidGame {
         s.rig.hurt()
         const at = s.rig.chest(this.v1)
         this.fx.burst(at, 10, 0xff5a4a, { speed: 5, life: 0.4 })
+        this.vfx.sparks(at, 5, 8, RUIN, 0.16, 0.4)
         if (seat === this.me) {
           this.post.hurt = Math.min(1, this.post.hurt + 0.4 + amount / 120)
-          this.fx.shake(0.3)
+          this.fx.shake(0.3 + Math.min(0.3, amount / 90))
+          this.post.jolt(0.2 + Math.min(0.25, amount / 120), 0.35)
           this.audio.hurt()
           this.number(at.setY(at.y + 1.2), `-${Math.round(amount)}`, 'hurt mine')
         }
@@ -949,13 +1002,38 @@ export class RaidGame {
     const mine = seat === this.me
     const pos = target === 0 ? this.boss.partPos(part, this.v1) : this.adds.position(target, this.v1)
     if (!pos) return
+    const hitter = this.seats[seat]?.body
+    if (target === 0 && hitter) {
+      // 特效長在面對出手那個人的表面上：放在正中心的話整個被巨像自己擋住
+      const out = this.v7.set(hitter.x - pos.x, 1.5 - pos.y, hitter.z - pos.z)
+      if (out.lengthSq() > 1) pos.addScaledVector(out.normalize(), part === PART.core || part === PART.body ? 3.7 : 1.5)
+    }
     const reaction = REACTIONS[mark]
     const big = mark === MARK.crit || mark === MARK.weak || reaction !== undefined
-    if (target === 0) this.boss.flash(mark === MARK.dot ? 0.1 : 0.4)
+    if (target === 0) {
+      this.boss.flash(mark === MARK.dot ? 0.1 : 0.4)
+      // 打得夠重的話巨像往後晃一下
+      const weight = reaction !== undefined ? 0.5 : mark === MARK.crit || mark === MARK.weak ? 0.22 : amount >= 150 ? 0.3 : amount >= 60 ? 0.12 : 0
+      const from = this.seats[seat]?.body
+      if (weight > 0 && from) this.boss.jolt(weight, -from.x, -from.z)
+    }
     if (reaction !== undefined) {
       this.audio.react()
-      this.fx.explode(pos, ELEMENT_COLOR[element] ?? 0xffffff, 2.4, { sparks: 36, shake: mine ? 0.2 : 0.08 })
-      this.fx.ring(pos, 0.5, 6, 0.45, 0xffffff, { face: true, width: 0.2, glow: 3 })
+      this.reactFx(mark, pos, element, mine)
+    } else if (mark === MARK.crit) {
+      // 爆擊：雷行者的是一道落雷，聖詠者的是一道聖光，其他的是一圈炸開的光
+      const pal = ELEMENTS[element] ?? LIGHT
+      if (element === 2) {
+        this.vfx.thunder(pos, 1.3, { shake: mine ? 0.24 : 0.08, scar: false })
+        this.audio.thunder(pos.distanceTo(this.fx.listener) + 14)
+      } else if (element === 3) {
+        this.vfx.holy(pos, 1.2, { height: 38, life: 0.6, sigil: false })
+        this.fx.ring(pos, 0.4, 4.6, 0.4, pal.hex, { face: true, width: 0.24, glow: 3 })
+        if (mine) this.fx.shake(0.16)
+      } else {
+        this.vfx.pop(pos, 3.6, pal, 0.3)
+        this.vfx.sprite(LOOK.flare, pos.x, pos.y, pos.z, 0, 0, 0, 3, 5, 0.25, pal.hot, pal.mid)
+      }
     }
     if (mine) {
       this.hitT = 1
@@ -1081,80 +1159,381 @@ export class RaidGame {
     const def = CLASSES[cls]
     const spell = def.spells[slot]
     const fx = this.fx
+    const vfx = this.vfx
+    const post = this.post
     const spells = this.spells
-    s.rig.cast(spell.pose, cls === 'pyro' && slot === 3 ? BEAM_TIME : 0)
+    const pal = PAL[cls]
+    const big = slot === 3
+    const far = local ? 0 : o.distanceTo(fx.listener)
+    s.rig.cast(spell.pose, cls === 'pyro' && big ? BEAM_TIME : 0)
     s.rig.flare = slot === 0 ? (charged ? 2.2 : 1.2) : 2.6
-    this.audio.cast(cls, slot, local ? 0 : o.distanceTo(fx.listener), charged)
-    const feet = this.v5.set(s.body.x, 0.25, s.body.z)
+    this.audio.cast(cls, slot, far, charged)
+    const bx = s.body.x
+    const bz = s.body.z
+    const feet = this.v5.set(bx, 0.25, bz)
     const core = this.boss.core
     if (slot > 0) {
-      fx.ring(feet, 0.4, slot === 3 ? 7 : 3.4, slot === 3 ? 0.8 : 0.45, def.color, { width: 0.25, glow: slot === 3 ? 3 : 2 })
-      fx.light(this.v4.copy(o).addScaledVector(dir, 2.4), def.color, slot === 3 ? 130 : 60, 0.35, 18)
+      // 腳下亮起法陣，一圈光往外推
+      vfx.castCircle(bx, bz, pal, SIDES[cls], big)
+      fx.ring(feet, 0.4, big ? 9 : 3.6, big ? 0.8 : 0.45, def.color, { width: 0.25, glow: big ? 3 : 2.2 })
+      fx.light(this.v4.copy(o).addScaledVector(dir, 2.4), def.color, big ? 160 : 70, 0.35, 18)
     }
-    if (slot === 3) {
-      fx.burst(feet.setY(1), 50, def.glow, { speed: 7, life: 1, up: 4, gravity: -1 })
-      if (local) fx.shake(0.35)
+    if (big) {
+      // 大招：一道光沖上天、周圍暗下來，自己放的話鏡頭往後拉
+      const chest = s.rig.chest(this.v4)
+      fx.burst(this.v6.set(bx, 1, bz), 50, def.glow, { speed: 7, life: 1, up: 4, gravity: -1 })
+      vfx.sprite(LOOK.burst, chest.x, chest.y, chest.z, 0, 0, 0, 3, 7, 0.3, pal.hot, pal.mid)
+      vfx.pillar(this.v6.set(bx, 0, bz), { r0: 0.8, r1: 1.7, h0: 12, h1: 40, life: 0.9, pal, pow: 1.6, rag: 0.85, cut: 0.36, tile: [3, 1.2], scroll: [0.4, 3.2], ends: [0, 0.55], alpha: 0.6, occlude: 0.4 })
+      vfx.glints(chest, 9, 3.2, pal, 1)
+      vfx.sparks(chest, 18, 13, pal, 0.22, 0.6)
+      post.ripple(chest, 10, 0.5, 0.6)
+      this.dimK = Math.max(this.dimT > 0 ? this.dimK : 0, local ? 0.62 : 0.3)
+      this.dimT = Math.max(this.dimT, cls === 'pyro' ? 1.4 : 1.1)
+      if (local) {
+        fx.shake(0.42)
+        fx.recoil(0.3, 0.5)
+        post.jolt(0.42, 0.36)
+        this.ultT = cls === 'pyro' ? BEAM_TIME : 1.7
+      } else {
+        fx.shake(0.16, chest)
+      }
     }
     switch (cls) {
       case 'pyro':
         if (slot === 0) spells.shoot(charged ? 'fireBig' : 'fire', o, dir, spell.speed ?? 55, id, local)
         else if (slot === 1 && p) {
-          // 隕火：瞄準的地方先亮一下，隕石由 zones.ts 照伺服器的時間畫
-          fx.flash(this.v4.set(p.x, 0.6, p.z), 5, def.color, 0.4, 2.4)
-          fx.bolt(o, this.v4.set(o.x, o.y + 40, o.z), def.color, { width: 0.12, life: 0.3, jag: 0.4, glow: 3 })
+          // 隕火：法杖往天上射一道火，瞄準的地方上空張開一個法陣、地上亮起落點；隕石由 zones.ts 照伺服器的時間畫
+          fx.bolt(o, this.v4.set(o.x, o.y + 46, o.z), def.color, { width: 0.16, life: 0.35, jag: 0.5, glow: 3.2 })
+          vfx.pillar(this.v4.copy(o), { r0: 0.25, r1: 0.6, h0: 46, h1: 46, life: 0.4, pal, pow: 2, rag: 0.6, scroll: [0, 5], ends: [0, 0.4], alpha: 0.7, occlude: 0.5 })
+          // 隕石從 (-14, +60, +10) 的方向砸下來，法陣擋在路上、正對著它
+          vfx.sigil(this.v4.set(p.x - 6.3, 28, p.z + 4.5), this.v6.set(14, -60, -10).normalize(), 9, 1.5, FIRE, { sides: 5, spin: 1.4, reveal: 0.35 })
+          vfx.sigil(this.v4.set(p.x - 4.2, 19, p.z + 3), this.v6, 5.5, 1.4, FIRE, { sides: 3, spin: -2.2, reveal: 0.45 })
+          vfx.decal('sigil', p.x, p.z, 7, 1.3, FIRE.hot, FIRE.mid, { sides: 5, spin: -1.2, reveal: 0.5 })
+          vfx.decal('glow', p.x, p.z, 9, 1.2, FIRE.mid, FIRE.mid, { alpha: 0.35 })
+          fx.flash(this.v4.set(p.x, 0.6, p.z), 6, def.color, 0.4, 2.4)
         } else if (slot === 2) {
+          // 烈焰突進：原地炸開，整個人拖著一道火牆衝出去
           s.trail = FLAME_DASH_TIME + 0.1
-          fx.burst(feet.setY(1), 30, def.color, { speed: 9, life: 0.6, dir: this.v4.copy(dir).negate() })
+          s.ribbon?.end()
+          s.ribbon = fx.trail(2.8, 0xff7a22, 2.6, 0.75, 1)
+          s.scorchX = bx
+          s.scorchZ = bz
+          const chest = s.rig.chest(this.v4)
+          vfx.blast(this.v6.set(bx, 0.8, bz), 1.9, FIRE, { ground: true, smoke: false })
+          fx.ring(chest, 0.4, 4.6, 0.36, def.color, { normal: dir, width: 0.3, glow: 3 })
+          fx.burst(this.v6.set(bx, 1, bz), 30, def.color, { speed: 9, life: 0.6, dir: this.v7.copy(dir).negate() })
+          if (local) {
+            fx.recoil(0.15, 0.75)
+            post.jolt(0.3, 0.3)
+          }
         } else if (slot === 3) spells.channel(seat, id, local, BEAM_TIME)
         break
       case 'cryo':
         if (slot === 0) spells.shoot('shard', o, dir, spell.speed ?? 75, id, local)
         else if (slot === 1) spells.shoot('lance', o, dir, spell.speed ?? 62, id, local)
-        else if (slot === 2) fx.burst(feet.setY(0.4), 40, 0xbff4ff, { speed: 8, life: 0.8, up: 3, gravity: 6 })
-        else {
-          fx.flash(core, 30, 0x9fe6ff, 0.6, 2.4, 0.5)
-          fx.ring(this.v4.set(0, 0.4, 0), 2, 16, 0.9, 0x9fe6ff, { width: 0.3, glow: 3 })
+        else if (slot === 2) {
+          // 霜壁結界：一圈寒氣往外推（冰晶和罩子由 zones.ts 照伺服器的時間畫）
+          vfx.wave(this.v4.set(bx, 0.2, bz), 1, 8.5, 0.6, pal, { height: 3 })
+          vfx.smoke(this.v4, 8, 1.6, STEAM, 3, 0.8, 0, LOOK.mist)
+          vfx.glints(this.v4.setY(1.5), 8, 5, pal, 0.8)
+          fx.burst(this.v4.setY(0.4), 40, 0xbff4ff, { speed: 8, life: 0.8, up: 3, gravity: 6 })
+          if (local) fx.shake(0.25)
+        } else {
+          // 永冬：巨像腳下炸開一圈寒氣（暴風雪由 zones.ts 畫）
+          fx.flash(core, 20, 0x58d0ff, 0.5, 2.2, 0.5)
+          vfx.wave(this.v4.set(0, 0.5, 0), 3, 24, 0.95, pal, { height: 6 })
+          vfx.later(0.14, () => vfx.wave(this.v4.set(0, 0.5, 0), 2, 17, 0.8, pal, { height: 4, alpha: 0.45 }))
+          post.ripple(this.v4.set(0, 4, 0), 32, 0.8, 0.7)
+          post.glare(0x9fe6ff, 0.2)
+          fx.quake(0.35, 0.9)
         }
         break
       case 'storm':
         if (slot === 0) spells.zap(o, dir, id, local)
         else if (slot === 1) {
+          // 雷躍：原地留下一團電光，一道雷連到落點，落點再劈下一道
           const to = p ? this.v4.set(p.x, p.y + 1, p.z) : this.v4.copy(o).addScaledVector(dir, BLINK)
-          fx.bolt(o, to, def.glow, { width: 0.22, life: 0.3, jag: 0.9, fork: 2, glow: 3.4 })
-          fx.flash(o, 3.4, def.color, 0.25, 2.6)
-          fx.flash(to, 4, def.glow, 0.3, 2.8)
-          fx.burst(to, 24, def.glow, { speed: 8, life: 0.4 })
+          fx.bolt(o, to, def.glow, { width: 0.26, life: 0.32, jag: 1, fork: 3, glow: 3.6 })
+          fx.bolt(o, to, 0xffffff, { width: 0.1, life: 0.18, jag: 0.5, glow: 4 })
+          fx.flash(o, 3.8, def.color, 0.25, 2.8)
+          vfx.sprite(LOOK.zap, o.x, o.y, o.z, 0, 0, 0, 2.6, 4.6, 0.26, pal.hot, pal.mid)
+          vfx.sparks(o, 10, 9, pal, 0.18, 0.2)
+          for (const k of [0.3, 0.65]) vfx.decal('crack', o.x + (to.x - o.x) * k, o.z + (to.z - o.z) * k, 1.1, 4, pal.mid, pal.dark, { sides: 4, heat: 1.1 })
+          vfx.thunder(this.v6.set(to.x, Math.max(0.1, to.y - 1), to.z), 1.25, { shake: local ? 0.3 : 0.12 })
+          fx.ring(this.v6.set(to.x, 0.2, to.z), 0.4, 5.4, 0.4, def.glow, { width: 0.26, glow: 3 })
+          if (local) {
+            fx.recoil(0, 0.65)
+            post.jolt(0.3, 0.36)
+          }
         } else if (slot === 2) {
-          fx.bolt(o, core, def.color, { width: 0.2, life: 0.35, jag: 1.2, fork: 2, glow: 3.2 })
-          fx.ring(core, 1, 8, 0.6, def.color, { face: true, width: 0.2, glow: 3 })
+          // 雷印：一道雷打在核心上，烙下一圈轉動的印（印在 statusFx 裡照伺服器的時間畫）
+          fx.bolt(o, core, def.color, { width: 0.24, life: 0.4, jag: 1.3, fork: 3, glow: 3.4 })
+          fx.bolt(o, core, 0xffffff, { width: 0.09, life: 0.2, jag: 0.6, glow: 4 })
+          vfx.sprite(LOOK.zap, core.x, core.y, core.z, 0, 0, 0, 6, 11, 0.35, pal.hot, pal.mid)
+          vfx.pop(core, 9, pal, 0.4)
+          fx.ring(core, 1, 9, 0.6, def.color, { face: true, width: 0.2, glow: 3 })
+          vfx.sparks(core, 14, 14, pal, 0.24, 0.2)
           this.boss.flash(0.8)
+          this.markSeed = Math.random() * 10
+          fx.shake(0.2, core)
         } else {
-          fx.flash(this.v4.set(0, 40, 0), 60, def.color, 0.7, 2.2, 0.3)
+          // 萬雷：法杖往天上劈一道雷，整片天亮一下（烏雲、法陣和落雷由 zones.ts 照伺服器的時間畫）
+          fx.bolt(o, this.v4.set(o.x * 0.5, 48, o.z * 0.5), def.color, { width: 0.3, life: 0.5, jag: 2, fork: 3, glow: 3.6 })
+          fx.flash(this.v4.set(0, 44, 0), 70, def.color, 0.7, 2.4, 0.3)
+          post.glare(0xb898ff, 0.18)
+          fx.quake(0.3, 1)
         }
         break
       case 'lumen':
         if (slot === 0) spells.shoot('arrow', o, dir, spell.speed ?? 60, id, local)
-        else if (slot === 1) fx.burst(feet.setY(0.3), 40, 0x8dffa0, { speed: 6, life: 1, up: 4, gravity: -1 })
-        else if (slot === 2) {
-          for (const a of this.seats) {
-            if (a.down || Math.hypot(a.body.x - s.body.x, a.body.z - s.body.z) > 14) continue
-            const at = a.rig.chest(this.v4)
-            fx.ring(at, 0.3, 2.2, 0.5, 0xffe9a8, { face: true, width: 0.25, glow: 3 })
-            fx.burst(at, 14, 0xffe9a8, { speed: 3, life: 0.7 })
+        else if (slot === 1) {
+          // 癒光陣：一道光落在腳下（陣本身由 zones.ts 畫）
+          vfx.holy(this.v4.set(bx, 0, bz), 1.5, { pal: HEAL, height: 30, life: 0.9, sigil: false })
+          fx.burst(this.v4.set(bx, 0.3, bz), 40, 0x30f070, { speed: 6, life: 1, up: 4, gravity: -1 })
+        } else if (slot === 2) {
+          // 聖盾：一圈光往外推，一道光弧連到每個隊友身上，罩子「啪」地張開
+          fx.ring(feet, 0.5, 14, 0.6, 0xffc040, { width: 0.3, glow: 2.8 })
+          const from = s.rig.chest(this.v6)
+          for (const ally of this.seats) {
+            if (ally.down || Math.hypot(ally.body.x - bx, ally.body.z - bz) > 14) continue
+            const at = ally.rig.chest(this.v4)
+            if (ally !== s) fx.bolt(from, at, 0xffb020, { width: 0.08, life: 0.3, jag: 0.25, glow: 2 })
+            // 腳邊一圈尖齒狀的光竄上來、身上炸一朵光（罩子本身是角色身上那顆切面晶殼，見 rig.ts）
+            vfx.wave(this.v7.set(at.x, 0.1, at.z), 0.5, 2, 0.42, pal, { height: 3 })
+            vfx.pop(at, 3, pal, 0.3)
+            vfx.sprite(LOOK.flare, at.x, at.y, at.z, 0, 0, 0, 2.4, 3.8, 0.3, pal.hot, pal.mid)
+            fx.burst(at, 14, 0xffc040, { speed: 3, life: 0.7 })
+            vfx.glints(at, 4, 1.4, pal, 0.7)
           }
-        } else {
-          // 復甦聖歌：每個人身上一道光柱
-          for (const a of this.seats) {
-            const at = this.v4.set(a.body.x, 0.2, a.body.z)
-            fx.bolt(this.v3.set(a.body.x, 45, a.body.z), at, 0xfff3c0, { width: 0.5, life: 0.7, jag: 0.15, segs: 4, glow: 3.4 })
-            fx.ring(at, 0.4, 5, 0.8, 0xfff3c0, { width: 0.3, glow: 3 })
-            fx.burst(at.setY(1), 36, 0xfff3c0, { speed: 4, life: 1.2, up: 5, gravity: -2 })
-          }
-          fx.bolt(this.v3.set(0, 60, 0), core, 0xfff3c0, { width: 0.9, life: 0.6, jag: 0.3, segs: 5, glow: 3.6 })
-          fx.explode(core, 0xfff3c0, 5, { sparks: 60 })
-          this.post.flash = Math.max(this.post.flash, 0.35)
-        }
+        } else this.hymn(s, local)
         break
+    }
+  }
+
+  /** 復甦聖歌：天上兩圈光環、每個人身上一道光柱、施法的人背後張開一對光翼，慢半拍一道巨大的聖光砸在巨像身上 */
+  private hymn(s: Seat, local: boolean) {
+    const fx = this.fx
+    const vfx = this.vfx
+    const post = this.post
+    const pal = LIGHT
+    vfx.sigil(this.v4.set(0, 40, 0), DOWN, 30, 2.8, pal, { sides: 8, spin: 0.6, reveal: 0.6 })
+    vfx.sigil(this.v4.set(0, 36, 0), DOWN, 18, 2.6, pal, { sides: 4, spin: -1, reveal: 0.5 })
+    for (const ally of this.seats) vfx.holy(this.v4.set(ally.body.x, 0, ally.body.z), 0.9, { height: 44, life: 1.4 })
+    this.moodT = 1.8
+    this.moodTo.setRGB(1.08, 1, 0.84)
+    // 光翼：左右各兩層羽毛，從背後往外、往上張開
+    const b = s.body
+    const back = this.v4.set(b.x - Math.sin(b.yaw) * 0.35, b.y + 1.45, b.z - Math.cos(b.yaw) * 0.35)
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 7; i++) {
+        const lean = 0.42 + i * 0.2
+        vfx.sprite(FEATHER, back.x, back.y, back.z, 0, 0.25, 0, 0.2, 0.64 - Math.abs(i - 2.5) * 0.06, 1.5, WING.hot, WING.mid, i * 0.035, -side * lean)
+        if (i < 5) vfx.sprite(FEATHER, back.x, back.y - 0.2, back.z, 0, 0.2, 0, 0.16, 0.42, 1.3, WING.hot, WING.mid, 0.1 + i * 0.035, -side * (0.7 + i * 0.24))
+      }
+    }
+    fx.ring(this.v6.set(0, 0.4, 0), 3, 46, 1.2, 0xffc848, { width: 0.3, glow: 3 })
+    vfx.decal('glow', 0, 0, 40, 1.6, pal.mid, pal.mid, { alpha: 0.1 })
+    post.glare(0xffe9a8, 0.12)
+    vfx.later(0.38, () => {
+      const core = this.boss.core
+      const at = new Vector3(core.x, 0, core.z)
+      vfx.holy(at, 5, { height: 70, life: 1.5, shake: 0.6 })
+      vfx.blast(core, 5.5, pal, { ground: false, smoke: false, pillar: false })
+      vfx.wave(at.setY(0.4), 3, 32, 0.8, pal, { height: 5.5, alpha: 0.66 })
+      post.ripple(core, 36, 0.7, 0.9)
+      post.jolt(0.5, 0.4, core)
+      if (!(local && post.impact(0xffe9a8))) post.white(0.35)
+      fx.freeze(0.07)
+      fx.quake(0.4, 0.7, core)
+      this.boss.flash(1)
+      this.boss.jolt(0.8, -s.body.x, -s.body.z)
+      this.audio.boom(core.distanceTo(fx.listener), 2)
+    })
+  }
+
+  /** 元素反應：每一種炸得不一樣 */
+  private reactFx(mark: number, pos: Vector3, element: number, mine: boolean) {
+    const fx = this.fx
+    const vfx = this.vfx
+    const post = this.post
+    const pal = ELEMENTS[element] ?? LIGHT
+    fx.ring(pos, 0.6, 8.5, 0.38, pal.hex, { face: true, width: 0.3, glow: 3 })
+    vfx.pop(pos, 5.2, pal, 0.3)
+    switch (mark) {
+      case MARK.melt:
+        // 融解：火球裡噴出一大團蒸氣和碎冰
+        vfx.blast(pos, 3.8, FIRE, { ground: false, smoke: false })
+        vfx.smoke(pos, 10, 2.4, STEAM, 1.5, 3.2, 0.05)
+        for (let i = 0; i < 18; i++) vfx.sprite(LOOK.shard, pos.x, pos.y, pos.z, rand(-13, 13), rand(0, 13), rand(-13, 13), rand(0.26, 0.52), 0.08, rand(0.5, 0.9), FROST.hot, FROST.mid)
+        break
+      case MARK.vapor:
+        // 蒸發：一大片白霧炸開
+        vfx.shock(pos, { r0: 0.8, r1: 7, life: 0.55, pal: STEAM, fill: 1, d0: 0.15, d1: 1.2, bump: 0.6, occlude: 0.8, tile: 2 })
+        vfx.smoke(pos, 16, 2.8, STEAM, 2.2, 3.8, 0)
+        vfx.pop(pos, 8.5, FROST, 0.34)
+        fx.burst(pos, 36, 0x9fe0ff, { speed: 15, size: 0.3, life: 0.6, drag: 2 })
+        break
+      case MARK.overload:
+        // 超載：火球加上往四面八方竄的電弧
+        vfx.blast(pos, 4.2, FIRE, { ground: false, smoke: false })
+        vfx.sprite(LOOK.zap, pos.x, pos.y, pos.z, 0, 0, 0, 7, 13, 0.34, STORM.hot, STORM.mid)
+        for (let i = 0; i < 8; i++) fx.bolt(pos, this.v6.set(pos.x + rand(-11, 11), Math.max(0.2, pos.y + rand(-7, 9)), pos.z + rand(-11, 11)), 0xa070ff, { width: 0.16, life: 0.3, jag: 1, fork: 1, glow: 3.6 })
+        vfx.sparks(pos, 22, 19, STORM, 0.24, 0.3)
+        break
+      case MARK.shatter: {
+        // 碎冰：一大叢冰晶從打中的地方朝外瞬間長出來又碎掉
+        const out = this.v6.copy(pos).sub(this.boss.core)
+        if (out.lengthSq() < 1) out.set(0, 1, 0)
+        else out.normalize().setY(out.y + 0.5).normalize()
+        vfx.frost(pos, 6, { ground: false, normal: out, spikes: 22, hold: 0.75 })
+        fx.debris(pos, 24, 14, { color: 0xcfeeff, size: 1.1 })
+        break
+      }
+      case MARK.conduct:
+        // 超導：一圈寒氣裡竄著電
+        vfx.frost(pos, 2.6, { ground: false, spikes: 9, hold: 0.45 })
+        vfx.sprite(LOOK.zap, pos.x, pos.y, pos.z, 0, 0, 0, 6, 12, 0.34, STORM.hot, FROST.mid)
+        for (let i = 0; i < 7; i++) fx.bolt(pos, this.v6.set(pos.x + rand(-10, 10), Math.max(0.2, pos.y + rand(-6, 8)), pos.z + rand(-10, 10)), 0x58c8ff, { width: 0.18, life: 0.3, jag: 1, fork: 1, glow: 3.6 })
+        vfx.glints(pos, 10, 5, FROST, 1)
+        break
+      case MARK.resonate:
+        // 共鳴：一圈一圈的光往外盪
+        vfx.blast(pos, 3.2, LIGHT, { ground: false, smoke: false, pillar: false })
+        vfx.holy(pos, 1.5, { height: 34, life: 0.55, sigil: false })
+        for (let i = 0; i < 3; i++) vfx.later(i * 0.09, () => fx.ring(pos, 0.8, 7 + i * 3, 0.45, 0xffc040, { face: true, width: 0.3, glow: 3 }))
+        vfx.glints(pos, 12, 5.5, LIGHT, 1)
+        vfx.sparks(pos, 18, 15, LIGHT, 0.22, 0.3)
+        break
+      case MARK.detonate: {
+        // 雷印引爆：一道巨雷打穿巨像，旁邊再落好幾道
+        const at = pos.clone()
+        vfx.thunder(at, 3.2, { shake: 0.6, scar: false })
+        vfx.wave(this.v6.set(at.x, 0.2, at.z), 2, 22, 0.6, STORM, { height: 5 })
+        vfx.blast(at, 5, STORM, { ground: false, smoke: false, pillar: false })
+        for (let i = 0; i < 5; i++) vfx.later(0.06 + i * 0.07, () => vfx.thunder(new Vector3(at.x + rand(-9, 9), rand(0.1, 12), at.z + rand(-9, 9)), 1.5, { scar: false }))
+        post.ripple(at, 34, 0.7, 0.9)
+        post.jolt(mine ? 0.5 : 0.22, mine ? 0.45 : 0.2, at)
+        if (!(mine && post.impact(0xc8a8ff))) post.glare(0xc8a8ff, mine ? 0.26 : 0.1)
+        if (mine) fx.freeze(0.07)
+        fx.quake(0.4, 0.7, at)
+        this.audio.thunder(at.distanceTo(fx.listener))
+        this.audio.boom(at.distanceTo(fx.listener), 1.8)
+        return
+      }
+      default:
+        fx.explode(pos, pal.hex, 2.4, { sparks: 36 })
+    }
+    fx.light(pos, pal.hex, 240, 0.3, 30)
+    post.ripple(pos, 16, 0.45, 0.6)
+    fx.shake(mine ? 0.36 : 0.12, pos)
+    if (mine) {
+      post.jolt(0.22, 0.2, pos)
+      fx.freeze(0.05)
+    }
+  }
+
+  /** 巨像被打到癱瘓：外殼炸開、整個畫面慢下來 */
+  private breakFx() {
+    const fx = this.fx
+    const vfx = this.vfx
+    const post = this.post
+    const core = this.boss.core
+    vfx.blast(core, 6.5, LIGHT, { ground: false, smoke: false, pillar: false })
+    vfx.pop(core, 15, LIGHT, 0.5)
+    fx.debris(core, 44, 17, { color: 0x8a8fa8, size: 1.7 })
+    vfx.sparks(core, 44, 24, LIGHT, 0.3, 0.3)
+    for (let i = 0; i < 7; i++) fx.bolt(core, this.boss.randomPoint(this.v6), 0xffe9a8, { width: 0.14, life: 0.4, jag: 1.2, fork: 1, glow: 3.6 })
+    vfx.wave(this.v1.set(0, 0.4, 0), 3, 38, 0.9, LIGHT, { height: 6.5, alpha: 0.7 })
+    fx.ring(core, 2, 22, 0.6, 0xffd060, { face: true, width: 0.26, glow: 3.4 })
+    vfx.dust(this.v1.set(0, 0.3, 0), 6, 12)
+    post.ripple(core, 44, 0.85, 1)
+    post.jolt(0.7, 0.5, core)
+    if (!post.impact(0xffe9a8)) post.white(0.45)
+    fx.shake(0.8)
+    fx.freeze(0.55, 0.2)
+    fx.quake(0.5, 1.3)
+    this.boss.jolt(1.4, 0.3, 1)
+  }
+
+  /** 換階段：巨像朝四面八方吼出三圈衝擊波，地面裂開、碎石震起來 */
+  private roarFx(phase: number) {
+    const fx = this.fx
+    const vfx = this.vfx
+    const post = this.post
+    const pal = phase >= 3 ? VOID : RUIN
+    const color = phase >= 3 ? 0xff4660 : 0x86b0ff
+    const core = this.boss.core
+    const ground = new Vector3(0, 0.4, 0)
+    for (let i = 0; i < 3; i++) {
+      vfx.later(i * 0.22, () => {
+        vfx.wave(ground, 4, 60, 1.15, pal, { height: 9 - i * 2, alpha: 0.7 - i * 0.14, ring: color })
+        post.ripple(core, 62, 1, 0.9 - i * 0.2)
+      })
+    }
+    vfx.pillar(new Vector3(0, 0, 0), { r0: 7, r1: 11, h0: 30, h1: 70, life: 1.8, pal, pow: 1.1, rag: 0.9, cut: 0.4, tile: [3, 1.4], scroll: [0.7, 2.2], top: 1.5, ends: [0, 0.6], alpha: 0.5 })
+    vfx.decal('crack', 0, 0, 30, 10, pal.mid, pal.dark, { sides: 11, heat: 1.6 })
+    vfx.spikeRing(1, 0, 0, 12, 16, 4.5, 1.6, { wave: 0.3, hold: 2.2, lean: 0.6 })
+    fx.debris(ground, 50, 15, { size: 1.5 })
+    vfx.dust(ground, 7, 14)
+    vfx.sparks(core, 40, 26, pal, 0.3, 0.3)
+    post.jolt(0.6, 0.5, core)
+    post.glare(color, 0.22)
+    fx.shake(0.8)
+    fx.quake(0.7, 1.8)
+    this.boss.jolt(1, 0, 1)
+  }
+
+  /** 巨像倒下：全身接連爆炸、光從裂縫裡射出來，最後整個炸開 */
+  private deathFx() {
+    const fx = this.fx
+    const vfx = this.vfx
+    const post = this.post
+    const boss = this.boss
+    const t = this.deadT
+    const core = boss.core
+    if (t < 2.2) {
+      fx.rumble = Math.max(fx.rumble, 0.1 + t * 0.16)
+      if (t >= this.deathNext) {
+        this.deathNext = t + Math.max(0.09, 0.3 - t * 0.09)
+        const at = boss.randomPoint(this.v6)
+        const pal = Math.random() < 0.5 ? LIGHT : RUIN
+        vfx.blast(at, rand(1.8, 3.6), pal, { ground: false, smoke: Math.random() < 0.4, pillar: false })
+        // 從核心射出來的一道光
+        this.v7.set(rand(-1, 1), rand(-0.2, 1), rand(-1, 1)).normalize()
+        vfx.pillar(core, { r0: 0.25, r1: 0.9, h0: 46, h1: 60, life: 0.7, pal: LIGHT, pow: 2.2, rag: 0.3, scroll: [0, 6], ends: [0, 0.5], dir: this.v7, fadeIn: 0.04 })
+        fx.debris(at, 5, 10, { color: 0x8a8fa8, size: 1.2 })
+        this.audio.boom(at.distanceTo(fx.listener) + 6, 0.9 + t * 0.3)
+      }
+    } else if (!this.deathDone) {
+      this.deathDone = true
+      const ground = new Vector3(0, 0.4, 0)
+      vfx.blast(core, 12, LIGHT, { ground: false, pillar: false, smoke: false })
+      vfx.blast(core, 7, RUIN, { ground: false, pillar: false })
+      vfx.pop(core, 22, LIGHT, 0.6)
+      vfx.wave(ground, 4, 56, 1.2, LIGHT, { height: 10, alpha: 0.75 })
+      vfx.later(0.16, () => vfx.wave(ground, 3, 44, 1.05, RUIN, { height: 6, alpha: 0.55 }))
+      vfx.holy(ground, 6, { height: 90, life: 3.2, sigil: false })
+      vfx.decal('sigil', 0, 0, 24, 5, LIGHT.hot, LIGHT.mid, { sides: 8, spin: 0.5, reveal: 0.8 })
+      vfx.decal('scorch', 0, 0, 20, 30, RUIN.mid, RUIN.dark, { heat: 1.6 })
+      fx.debris(core, 70, 22, { color: 0x8a8fa8, size: 1.8 })
+      vfx.sparks(core, 60, 30, LIGHT, 0.34, 0.3)
+      vfx.dust(ground, 9, 16)
+      for (let i = 0; i < 3; i++) vfx.later(i * 0.16, () => fx.ring(ground, 3, 64, 1.3, i ? 0xffc040 : 0xffe08a, { width: 0.3, glow: 3.4 }))
+      post.ripple(core, 80, 1.2, 1)
+      post.jolt(0.9, 0.6, core)
+      if (!post.impact(0xffe9a8)) post.white(0.6)
+      post.white(0.5)
+      fx.shake(1)
+      fx.freeze(0.9, 0.25)
+      fx.quake(0.8, 2.4)
+      this.audio.boom(0, 2.6)
+      this.audio.nova()
+    } else if (t < 7 && t >= this.deathNext) {
+      // 之後好一陣子：光點和羽毛慢慢飄下來
+      this.deathNext = t + 0.07
+      const a = Math.random() * Math.PI * 2
+      const r = Math.sqrt(Math.random()) * 26
+      this.vfx.sprite(Math.random() < 0.5 ? LOOK.petal : LOOK.flare, Math.cos(a) * r, rand(8, 26), Math.sin(a) * r, rand(-0.5, 0.5), rand(-3.2, -1.2), rand(-0.5, 0.5), rand(0.3, 0.6), 0.25, rand(1.6, 2.6), LIGHT.hot, LIGHT.mid)
     }
   }
 
@@ -1168,15 +1547,26 @@ export class RaidGame {
     const dt = clamp(raw, 0.001, 0.05)
     this.time += dt
     this.measure(raw)
+    const fx = this.fx
+    const vfx = this.vfx
+    const post = this.post
+    // 震動、後座力、閃光照真實的時間退；定格（重擊的那一瞬間）時特效和動作的時間走得很慢
+    fx.tick(dt)
+    post.tick(dt)
+    // 選單的背景不定格、衝擊收斂一點
+    post.quiet = this.mode !== 'battle'
+    if (post.quiet) fx.hold = 0
+    const vdt = dt * fx.pace
     this.actions.length = 0
     this.input.read(this.controls, this.lookDelta, this.actions, dt)
 
     const view = this.view
     const battle = this.mode === 'battle' && view !== null
-    const clock = battle ? (view.ended ? view.clock : this.clock.now()) : 0
+    // 選單的背景自己演：時間照畫面的走
+    const clock = battle ? (view.ended ? view.clock : this.clock.now()) : this.mode === 'preview' ? this.time * 1000 : 0
 
     if (battle) this.stepBattle(dt, clock, view)
-    else if (this.mode === 'preview') this.stepPreview(dt)
+    else if (this.mode === 'preview') this.stepPreview(dt, clock)
     else this.stepShowroom(dt)
 
     // 角色
@@ -1184,64 +1574,82 @@ export class RaidGame {
     spots.length = 0
     this.seats.forEach((s, seat) => {
       const b = s.body
-      s.rig.update(dt, this.time, b, s.down, s.shield > 0)
+      s.rig.update(vdt, this.time, b, s.down, s.shield > 0)
       spots.push(b)
       const ring = s.ring
       ring.mesh.position.set(b.x, 0, b.z)
       const mine = seat === this.me
       ring.mesh.scale.setScalar(s.down ? 1.7 + 0.2 * Math.sin(this.time * 5) : 1.05)
       ring.u.uAlpha.value = this.mode === 'battle' ? (s.down ? 1.2 : mine ? 0.75 : 0.45) * clamp(1 - b.y / 3, 0.25, 1) : 0.3
-      if (s.trail > 0) {
-        s.trail -= dt
-        const color = CLASSES[s.cls].color
-        for (let i = 0; i < 5; i++) {
-          this.fx.spark(b.x + rand(-0.4, 0.4), b.y + rand(0.2, 1.6), b.z + rand(-0.4, 0.4), rand(-1, 1), rand(0.5, 3), rand(-1, 1), Math.random() < 0.3 ? 0xffd070 : color, rand(0.5, 1.1), rand(0.3, 0.7), -1, 1, 2)
-        }
-      }
+      if (s.trail > 0) this.flameTrail(s, vdt)
     })
 
     // boss
     const input = this.bossInput
     input.clock = clock
-    if (this.deadT >= 0) this.deadT += dt
-    input.dead = this.deadT
-    this.boss.update(dt, this.time, input)
-
-    this.hazards.update(clock, dt, this.time, this.deadT < 0 ? this.boss : null)
-    this.fields.update(clock, dt, this.time, this.deadT < 0 ? this.boss : null)
-    this.adds.update(clock, dt, this.time, this.camera, this.deadT < 0 ? this.boss : null)
-    this.spells.update(dt, this.time)
-
-    // 鏡頭震動
-    const cam = this.camera
-    const shake = this.fx.trauma * this.fx.trauma
-    if (shake > 0.0005) {
-      cam.position.x += rand(-1, 1) * shake * 0.4
-      cam.position.y += rand(-1, 1) * shake * 0.3
-      cam.rotation.z += rand(-1, 1) * shake * 0.035
+    if (this.deadT >= 0) {
+      this.deadT += vdt
+      this.deathFx()
     }
-    const fov = this.lens(this.fov)
-    if (Math.abs(cam.fov - fov) > 0.05) {
-      cam.fov += (fov - cam.fov) * (1 - Math.exp(-dt * 9))
+    input.dead = this.deadT
+    this.boss.update(vdt, this.time, input)
+
+    this.hazards.update(clock, vdt, this.time, this.deadT < 0 ? this.boss : null)
+    this.fields.update(clock, vdt, this.time, this.deadT < 0 ? this.boss : null)
+    this.adds.update(clock, vdt, this.time, this.camera, this.deadT < 0 ? this.boss : null)
+    this.spells.update(vdt, this.time)
+
+    // 鏡頭的震動：幾個頻率疊起來的平滑晃動（位置和角度都晃），比每一格亂跳的自然
+    const cam = this.camera
+    const amp = Math.min(1.5, fx.shaking) * (this.mode === 'battle' ? 1 : 0.3)
+    if (amp > 0.0004) {
+      const t = this.time
+      const nx = Math.sin(t * 41.3) + Math.sin(t * 67.9 + 1.7) * 0.6
+      const ny = Math.sin(t * 47.1 + 4.1) + Math.sin(t * 73.3 + 0.4) * 0.6
+      const nz = Math.sin(t * 37.7 + 2.3) + Math.sin(t * 59.9 + 5.2) * 0.6
+      cam.position.x += nx * amp * 0.17
+      cam.position.y += ny * amp * 0.15
+      cam.rotateX(ny * amp * 0.013)
+      cam.rotateY(nx * amp * 0.013)
+      cam.rotateZ(nz * amp * 0.02)
+    }
+    // 後座力：往後退一點、微微上揚
+    if (fx.kick > 0.002 && this.mode === 'battle') {
+      cam.translateZ(fx.kick * 1.15)
+      cam.rotateX(fx.kick * 0.04)
+    }
+    this.baseFov += (this.lens(this.fov) - this.baseFov) * (1 - Math.exp(-dt * 9))
+    const fov = this.baseFov + fx.punch * 13
+    if (Math.abs(cam.fov - fov) > 0.02) {
+      cam.fov = fov
       cam.updateProjectionMatrix()
     }
     cam.updateMatrixWorld()
 
     const scale = (this.renderer.domElement.height * 0.5) / Math.tan((cam.fov * Math.PI) / 360)
-    this.fx.listener.copy(this.camTarget)
-    this.fx.update(dt, cam, scale)
-    this.pulse = Math.max(this.pulse * Math.exp(-dt * 3), this.fx.trauma * 0.5)
+    fx.listener.copy(this.camTarget)
+    fx.update(vdt, cam, scale)
+    vfx.update(vdt)
+    this.pulse = Math.max(this.pulse * Math.exp(-dt * 3), fx.trauma * 0.5)
     const dread = battle ? this.dread(view, clock) : 0
     this.world.update(dt, this.time, cam, spots, this.pulse, dread, scale)
 
-    this.post.hurt = Math.max(0, this.post.hurt - dt * 1.6)
-    this.post.flash = Math.max(0, this.post.flash - dt * 1.8)
+    post.hurt = Math.max(0, post.hurt - dt * 1.6)
+    post.flash = Math.max(0, post.flash - dt * 1.8)
+    post.frost *= Math.exp(-dt * 2.2)
+    this.ultT = Math.max(0, this.ultT - dt)
+    this.dimT = Math.max(0, this.dimT - dt)
+    if (this.moodT > 0) {
+      this.moodT -= dt
+      post.tone(this.moodTo.r, this.moodTo.g, this.moodTo.b, Math.min(1, this.moodT * 2))
+    }
+    post.dim += ((this.dimT > 0 ? this.dimK : 0) - post.dim) * (1 - Math.exp(-dt * (this.dimT > 0 ? 9 : 4)))
     const me = this.me !== null ? this.seats[this.me] : null
     const grey = this.mode === 'battle' && ((me?.down ?? false) || (this.phase === 'ended' && view !== null && !view.won)) ? 0.85 : 0
-    this.post.grey += (grey - this.post.grey) * (1 - Math.exp(-dt * 3))
+    post.grey += (grey - post.grey) * (1 - Math.exp(-dt * 3))
 
     this.tele.render(this.renderer)
-    this.post.render(this.scene, cam, this.time)
+    post.render(this.scene, cam, this.time)
 
     this.audio.tick()
     this.audio.beam(Math.max(this.hazards.humming, this.channelT > 0 ? 0.8 : 0))
@@ -1250,7 +1658,31 @@ export class RaidGame {
     this.draw(this.frameData)
   }
 
-  private stepPreview(dt: number) {
+  /** 烈焰突進：衝過的地方留下一道火牆和焦痕，停下來時再炸一下 */
+  private flameTrail(s: Seat, dt: number) {
+    const b = s.body
+    const vfx = this.vfx
+    s.trail -= dt
+    s.ribbon?.move(this.v1.set(b.x, b.y + 1, b.z))
+    const color = CLASSES[s.cls].color
+    for (let i = 0; i < 2; i++) {
+      vfx.sprite(LOOK.flame, b.x + rand(-0.5, 0.5), b.y + rand(0, 0.4), b.z + rand(-0.5, 0.5), rand(-1, 1), rand(1, 4), rand(-1, 1), rand(1.4, 2), rand(2.1, 2.9), rand(0.5, 0.95), FIRE.hot, FIRE.mid)
+      this.fx.spark(b.x + rand(-0.4, 0.4), b.y + rand(0.2, 1.6), b.z + rand(-0.4, 0.4), rand(-1, 1), rand(0.5, 3), rand(-1, 1), Math.random() < 0.3 ? 0xffd070 : color, rand(0.5, 1.1), rand(0.3, 0.7), -1, 1, 2)
+    }
+    vfx.sprite(LOOK.streak, b.x, b.y + rand(0.3, 1.5), b.z, rand(-6, 6), rand(2, 9), rand(-6, 6), 0.2, 0.07, rand(0.3, 0.6), FIRE.spark, FIRE.mid)
+    if (Math.hypot(b.x - s.scorchX, b.z - s.scorchZ) > 2.2) {
+      s.scorchX = b.x
+      s.scorchZ = b.z
+      vfx.decal('scorch', b.x, b.z, 1.8, 5.5, FIRE.mid, FIRE.dark, { heat: 1.3 })
+    }
+    if (s.trail <= 0) {
+      s.ribbon?.end()
+      s.ribbon = null
+      vfx.blast(this.v1.set(b.x, 0.8, b.z), 1.7, FIRE, { ground: true, smoke: false })
+    }
+  }
+
+  private stepPreview(dt: number, clock: number) {
     this.orbit += dt * 0.06
     const a = this.orbit
     const cam = this.camera
@@ -1273,14 +1705,97 @@ export class RaidGame {
     if (this.demoT <= 0 && this.seats.length) {
       this.demoT = rand(0.35, 0.9)
       const seat = Math.floor(Math.random() * this.seats.length)
-      const s = this.seats[seat]
-      const o = s.rig.tip(this.v1)
-      const to = this.boss.randomPoint(this.v2)
-      const dir = to.sub(o).normalize()
-      s.body.aimYaw = Math.atan2(dir.x, dir.z)
-      s.body.aimPitch = Math.asin(clamp(dir.y, -1, 1))
-      s.body.aiming = true
-      this.perform(seat, s.cls, 0, 0, o, dir, null, s.cls === 'pyro' && Math.random() < 0.4, false)
+      if (seat !== this.beamSeat) this.demoCast(seat, 0, this.seats[seat].cls === 'pyro' && Math.random() < 0.4)
+    }
+    // 每隔幾秒輪流演一場大招
+    this.actT -= dt
+    if (this.actT <= 0 && this.seats.length === 4) {
+      this.actT = this.demoAct(this.act, clock)
+      this.act = (this.act + 1) % 9
+    }
+    if (this.beamSeat >= 0 && !this.spells.channeling(this.beamSeat)) this.beamSeat = -1
+    // 自己模擬的場地：隕火砸下來變火海，時間到的拿掉
+    const fields = this.demoFields
+    for (let i = fields.length - 1; i >= 0; i--) {
+      const f = fields[i]
+      if (clock < f.t1) continue
+      if (f.k === 'meteor') fields[i] = { ...f, k: 'fire', t0: f.t1, t1: f.t1 + 4000 }
+      else fields.splice(i, 1)
+    }
+    this.fields.sync(fields, clock)
+  }
+
+  /** 示範：`seat` 對著巨像放第 `slot` 招（`p` 是放在地上的位置） */
+  private demoCast(seat: number, slot: number, charged = false, p: Vector3 | null = null) {
+    const s = this.seats[seat]
+    if (!s) return
+    const o = s.rig.tip(this.v1)
+    const to = slot === 0 ? this.boss.randomPoint(this.v2) : this.v2.copy(this.boss.core)
+    const dir = to.sub(o).normalize()
+    s.body.aimYaw = Math.atan2(dir.x, dir.z)
+    s.body.aimPitch = Math.asin(clamp(dir.y, -1, 1))
+    s.body.aiming = true
+    this.perform(seat, s.cls, slot, 0, o, dir, p, charged, false)
+  }
+
+  private demoField(k: FieldKind, seat: number, x: number, z: number, r: number, clock: number, ms: number) {
+    this.demoFields.push({ id: ++this.demoId, k, seat, x, z, r, t0: clock, t1: clock + ms })
+  }
+
+  /** 示範的第 `n` 場；回傳幾秒後演下一場 */
+  private demoAct(n: number, clock: number): number {
+    const seats = this.seats
+    const at = (seat: number) => seats[seat].body
+    switch (n) {
+      case 0: {
+        // 炎術士：隕火砸在巨像腳邊
+        const b = at(0)
+        const k = 10.5 / Math.hypot(b.x, b.z)
+        const p = this.v3.set(b.x * k, 0, b.z * k)
+        this.demoCast(0, 1, false, p)
+        this.demoField('meteor', 0, p.x, p.z, 7, clock, 1100)
+        return 3.4
+      }
+      case 1:
+        // 霜語者：冰槍
+        this.demoCast(1, 1)
+        return 1.6
+      case 2:
+        // 雷行者：雷印，接著萬雷
+        this.demoCast(2, 2)
+        return 1.3
+      case 3:
+        this.demoCast(2, 3)
+        this.demoField('tempest', 2, 0, 0, 12, clock, 3000)
+        return 4.2
+      case 4: {
+        // 聖詠者：癒光陣、聖盾
+        const b = at(3)
+        this.demoCast(3, 1)
+        this.demoField('heal', 3, b.x, b.z, 7, clock, 7000)
+        return 1.4
+      }
+      case 5:
+        this.demoCast(3, 2)
+        return 1.6
+      case 6:
+        // 炎術士：焚天
+        this.demoCast(0, 3)
+        this.beamSeat = 0
+        return 4
+      case 7: {
+        // 霜語者：霜壁結界，接著永冬
+        const b = at(1)
+        this.demoCast(1, 2)
+        this.demoField('dome', 1, b.x, b.z, 6, clock, 6000)
+        this.demoCast(1, 3)
+        this.demoField('blizzard', 1, 0, 0, 14, clock, 8000)
+        return 5
+      }
+      default:
+        // 聖詠者：復甦聖歌
+        this.demoCast(3, 3)
+        return 3.2
     }
   }
 
@@ -1422,8 +1937,18 @@ export class RaidGame {
       const c = boss.randomPoint(this.v2)
       fx.bolt(a, c, 0xc3a6ff, { width: 0.07, life: 0.14, jag: 0.8, glow: 3 })
     }
-    if (clock < u[5] && Math.random() < 0.3) {
-      fx.ring(boss.core, 4.6, 5.4, 0.5, 0xb898ff, { face: true, width: 0.28, glow: 1.4 })
+    if (clock < u[5]) {
+      // 雷印：核心外面兩圈轉動的印（每隔一下重畫一次，圖案和角度接著上一次的）
+      this.markT -= 0.08
+      if (this.markT <= 0) {
+        this.markT = 0.3
+        const core = boss.core
+        const t = this.time
+        this.v1.set(this.camera.position.x - core.x, 0, this.camera.position.z - core.z).normalize()
+        this.vfx.sigil(core, this.v1, 6.4, 0.55, STORM, { sides: 3, spin: 1.3, seed: this.markSeed, phase: t * 1.3, pop: false, reveal: 0.01, alpha: 0.9 })
+        this.vfx.sigil(core, this.v2.set(0.25, 1, 0.1).normalize(), 7.6, 0.55, STORM, { sides: 4, spin: -0.9, seed: this.markSeed + 3, phase: -t * 0.9, pop: false, reveal: 0.01, alpha: 0.6 })
+      }
+      if (Math.random() < 0.25) fx.bolt(boss.randomPoint(this.v1), boss.randomPoint(this.v2), 0xc8a8ff, { width: 0.06, life: 0.14, jag: 0.8, glow: 3 })
     }
   }
 
@@ -1739,7 +2264,9 @@ export class RaidGame {
     b.aimYaw = this.camYaw
     b.aimPitch = this.camPitch
 
-    this.follow(dt, b, s.down ? CAM_DIST + 3 : CAM_DIST, s.down ? 0 : this.width < this.height ? SHOULDER * 0.45 : SHOULDER)
+    // 放大招時鏡頭往後拉，看得到整個場面
+    const pull = clamp(this.ultT / 0.7, 0, 1) * 2.6
+    this.follow(dt, b, (s.down ? CAM_DIST + 3 : CAM_DIST) + pull, s.down ? 0 : this.width < this.height ? SHOULDER * 0.45 : SHOULDER)
     this.fov = FOV + (this.dashT > 0 || this.burstT > 0 ? 9 : 0) + (channeling ? -4 : 0)
     this.solveAim()
 
@@ -1765,6 +2292,10 @@ export class RaidGame {
             const u = Math.random() * 2 - 1
             const q = Math.sqrt(1 - u * u) * (1.2 - k * 0.6)
             fx.spark(tip.x + Math.cos(a) * q, tip.y + u * 0.8, tip.z + Math.sin(a) * q, -Math.cos(a) * q * 4, -u * 3, -Math.sin(a) * q * 4, color, rand(0.15, 0.3) + k * 0.2, 0.25, 0, 0, 2.2)
+            // 法杖上的火越燒越大，蓄滿了整個人都在抖
+            if (Math.random() < 0.5 + k * 0.5) this.vfx.sprite(LOOK.flame, tip.x + rand(-0.15, 0.15), tip.y - 0.25, tip.z + rand(-0.15, 0.15), rand(-0.6, 0.6), rand(0.5, 2), rand(-0.6, 0.6), 0.3 + k * 0.5, 0.5 + k * 0.9, rand(0.2, 0.35), FIRE.hot, FIRE.mid)
+            if (k >= 1 && Math.random() < 0.3) this.vfx.sprite(LOOK.flare, tip.x, tip.y, tip.z, 0, 0, 0, 1.6, 2.6, 0.14, FIRE.hot, FIRE.mid)
+            fx.rumble = Math.max(fx.rumble, k * k * 0.1)
             s.rig.flare = Math.max(s.rig.flare, k * 2)
             this.aimT = 0.3
           }
@@ -2010,6 +2541,7 @@ export class RaidGame {
     this.fields.dispose()
     this.adds.dispose()
     this.boss.dispose()
+    this.vfx.dispose()
     this.fx.dispose()
     this.world.dispose()
     this.tele.dispose()
