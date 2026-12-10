@@ -10,7 +10,8 @@ export const LEAD = `這裡是我順手寫東西的地方：Discord 機器人歐
 
 export const PROFILE = [
   { label: '現在', value: '軟體工程師' },
-  { label: '學歷', value: '中央大學物理研究所' },
+  // to：點了打開站內的頁面（碩士論文在 thesis/）
+  { label: '學歷', value: '中央大學物理研究所', to: '/thesis' },
   { label: '做過', value: '推薦系統、棋牌類強化學習、公司的 AI 管理方案' },
   { label: '擅長', value: 'Claude Code、知識庫、Harness 建置' },
 ]

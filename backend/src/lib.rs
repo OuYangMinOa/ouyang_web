@@ -45,6 +45,7 @@ pub mod poker;
 pub mod puyo;
 pub mod puyo_scores;
 pub mod racing;
+pub mod raid;
 pub mod registration;
 pub mod short_links;
 pub mod site_catalog;
@@ -115,6 +116,7 @@ pub struct AppState {
     pub minesrace: Arc<party::Parties<minesrace::MinesRace>>,
     pub racing: Arc<party::Parties<racing::Racing>>,
     pub mecha: Arc<party::Parties<mecha::Mecha>>,
+    pub raid: Arc<party::Parties<raid::Raid>>,
     pub draw: Arc<party::Parties<draw::Draw>>,
     pub antique: Arc<party::Parties<antique::Antique>>,
     pub uno: Arc<party::Parties<uno::Uno>>,
@@ -192,6 +194,7 @@ impl AppState {
             minesrace: Arc::default(),
             racing: Arc::default(),
             mecha: Arc::default(),
+            raid: Arc::default(),
             draw: Arc::default(),
             antique: Arc::default(),
             uno: Arc::default(),
@@ -331,6 +334,8 @@ pub fn router(state: AppState, static_dir: &Path) -> Router {
         .route("/games/racing/party/{code}/ws", get(party::connect::<racing::Racing>))
         .route("/games/mecha/party", post(party::create::<mecha::Mecha>))
         .route("/games/mecha/party/{code}/ws", get(party::connect::<mecha::Mecha>))
+        .route("/games/raid/party", post(party::create::<raid::Raid>))
+        .route("/games/raid/party/{code}/ws", get(party::connect::<raid::Raid>))
         .route("/games/draw/party", post(party::create::<draw::Draw>))
         .route("/games/draw/party/{code}/ws", get(party::connect::<draw::Draw>))
         .route("/games/draw/categories", get(draw_words::categories_list))

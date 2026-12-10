@@ -34,7 +34,10 @@ function staticHome(home, apps) {
       ? `<li><a class="home-item" href="${escapeHtml(entry.to)}">${body}<span class="home-item-go" aria-hidden="true">→</span></a></li>`
       : `<li><div class="home-item">${body}</div></li>`
   }
-  const profile = home.PROFILE.map((row) => `<div><dt>${escapeHtml(row.label)}</dt><dd>${escapeHtml(row.value)}</dd></div>`)
+  const profile = home.PROFILE.map((row) => {
+    const value = row.to ? `<a href="${escapeHtml(row.to)}">${escapeHtml(row.value)}</a>` : escapeHtml(row.value)
+    return `<div><dt>${escapeHtml(row.label)}</dt><dd>${value}</dd></div>`
+  })
   return `<div id="root">
       <div class="site-top">
         <header class="site-header">

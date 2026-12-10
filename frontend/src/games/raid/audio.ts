@@ -1,0 +1,395 @@
+// 星穹討伐的聲音全部用 Web Audio 即時合成：四種元素的法術、boss 的招式、打中、被打、倒下和站起來，
+// 還有跟著階段越來越緊湊的配樂（低音、和弦、琶音，照拍子排進去）。遠處的聲音照距離變小。
+// 瀏覽器要等使用者點過畫面才肯出聲，所以第一次按按鈕時才建立 AudioContext。
+import type { ClassId } from './spec'
+
+/** 每個階段的配樂：速度（每分鐘幾拍）、和弦（半音，相對 A）、琶音的型 */
+const SCORES = [
+  { bpm: 88, chords: [[0, 3, 7], [-4, 0, 3], [-9, -5, 0], [-2, 2, 5]], arp: [0, 1, 2, 1], drive: 0 },
+  { bpm: 112, chords: [[0, 3, 7], [-2, 2, 5], [-4, 0, 3], [-5, -1, 2]], arp: [0, 2, 1, 2, 0, 2, 1, 2], drive: 0.6 },
+  { bpm: 138, chords: [[0, 3, 7], [1, 5, 8], [-4, 0, 3], [-5, -1, 2]], arp: [0, 1, 2, 1, 2, 1, 0, 2], drive: 1 },
+]
+
+export class RaidAudio {
+  private ctx: AudioContext | null = null
+  private master: GainNode | null = null
+  private music: GainNode | null = null
+  private noise: AudioBuffer | null = null
+  private hum: { gain: GainNode; osc: OscillatorNode } | null = null
+  private enabled: boolean
+  /** 同一種聲音太密時跳過 */
+  private readonly last = new Map<string, number>()
+  // 配樂
+  private phase = 0
+  private playing = false
+  private nextStep = 0
+  private step = 0
+
+  constructor(enabled: boolean) {
+    this.enabled = enabled
+  }
+
+  unlock() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {})
+      return
+    }
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!Ctx) return
+    const ctx = new Ctx()
+    this.ctx = ctx
+    this.master = ctx.createGain()
+    this.master.gain.value = this.enabled ? 0.55 : 0
+    const comp = ctx.createDynamicsCompressor()
+    comp.threshold.value = -14
+    comp.ratio.value = 6
+    this.master.connect(comp).connect(ctx.destination)
+    // 整個場地的殘響：爆炸、落雷的後面拖一段越來越悶的尾巴，聲音才有「大」的感覺
+    const verb = ctx.createConvolver()
+    const tail = ctx.createBuffer(2, Math.floor(ctx.sampleRate * 2.4), ctx.sampleRate)
+    for (let c = 0; c < 2; c++) {
+      const d = tail.getChannelData(c)
+      let low = 0
+      for (let i = 0; i < d.length; i++) {
+        const t = i / d.length
+        low += (Math.random() * 2 - 1 - low) * (0.6 - 0.45 * t)
+        d[i] = low * (1 - t) ** 2.6
+      }
+    }
+    verb.buffer = tail
+    const wet = ctx.createGain()
+    wet.gain.value = 0.28
+    this.master.connect(verb).connect(wet).connect(comp)
+    this.music = ctx.createGain()
+    this.music.gain.value = 0.5
+    this.music.connect(this.master)
+    const length = ctx.sampleRate
+    this.noise = ctx.createBuffer(1, length, ctx.sampleRate)
+    const data = this.noise.getChannelData(0)
+    for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1
+    // 光束的嗡嗡聲：一直開著，有光束時才聽得到
+    const osc = ctx.createOscillator()
+    osc.type = 'sawtooth'
+    osc.frequency.value = 70
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.value = 700
+    const gain = ctx.createGain()
+    gain.gain.value = 0
+    osc.connect(lp).connect(gain).connect(this.master)
+    osc.start()
+    this.hum = { gain, osc }
+  }
+
+  setEnabled(on: boolean) {
+    this.enabled = on
+    if (this.master && this.ctx) this.master.gain.setTargetAtTime(on ? 0.55 : 0, this.ctx.currentTime, 0.05)
+  }
+
+  dispose() {
+    void this.ctx?.close().catch(() => {})
+    this.ctx = null
+  }
+
+  /** 距離 `d` 公尺的音量 */
+  private vol(d: number) {
+    return 1 / (1 + d / 28)
+  }
+
+  private gate(key: string, gap: number): boolean {
+    const now = performance.now()
+    if (now - (this.last.get(key) ?? 0) < gap) return false
+    this.last.set(key, now)
+    return true
+  }
+
+  private burst(dur: number, freq: number, q: number, type: BiquadFilterType, volume: number, decay: number, delay = 0, sweepTo = 0) {
+    const ctx = this.ctx
+    if (!ctx || !this.master || !this.noise || !this.enabled || volume <= 0.001) return
+    const t = ctx.currentTime + delay
+    const src = ctx.createBufferSource()
+    src.buffer = this.noise
+    src.playbackRate.value = 0.8 + Math.random() * 0.4
+    const filter = ctx.createBiquadFilter()
+    filter.type = type
+    filter.frequency.setValueAtTime(freq, t)
+    if (sweepTo > 0) filter.frequency.exponentialRampToValueAtTime(sweepTo, t + decay)
+    filter.Q.value = q
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(volume, t)
+    gain.gain.exponentialRampToValueAtTime(0.0008, t + decay)
+    src.connect(filter).connect(gain).connect(this.master)
+    src.start(t, Math.random() * 0.5, dur)
+  }
+
+  private tone(type: OscillatorType, from: number, to: number, dur: number, volume: number, delay = 0, out: AudioNode | null = this.master, attack = 0.004) {
+    const ctx = this.ctx
+    if (!ctx || !out || !this.enabled || volume <= 0.001) return
+    const t = ctx.currentTime + delay
+    const osc = ctx.createOscillator()
+    osc.type = type
+    osc.frequency.setValueAtTime(from, t)
+    osc.frequency.exponentialRampToValueAtTime(Math.max(1, to), t + dur)
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0.0008, t)
+    gain.gain.exponentialRampToValueAtTime(volume, t + attack)
+    gain.gain.exponentialRampToValueAtTime(0.0008, t + dur)
+    osc.connect(gain).connect(out)
+    osc.start(t)
+    osc.stop(t + dur + 0.03)
+  }
+
+  /** 放法術：`slot` 0 是普通攻擊（`big` 是蓄滿的那一發）、1 和 2 是技能、3 是大招 */
+  cast(cls: ClassId, slot: number, d: number, big = false) {
+    const v = this.vol(d)
+    if (slot === 0 && !this.gate(`cast-${cls}-${d < 1 ? 'me' : 'x'}`, d < 1 ? 0 : 70)) return
+    const k = slot === 0 ? (big ? 1.5 : 1) : slot === 3 ? 2.2 : 1.6
+    switch (cls) {
+      case 'pyro':
+        this.burst(0.3 * k, 900, 0.7, 'bandpass', 0.5 * v, 0.22 * k, 0, 200)
+        this.tone('sawtooth', 220 / k, 70, 0.2 * k, 0.16 * v)
+        break
+      case 'cryo':
+        this.tone('triangle', 1900, 900 / k, 0.12 * k, 0.16 * v)
+        this.burst(0.12 * k, 5200, 3, 'highpass', 0.2 * v, 0.1 * k)
+        break
+      case 'storm':
+        this.burst(0.12 * k, 2600, 1.2, 'bandpass', 0.42 * v, 0.1 * k)
+        this.tone('square', 1500, 110, 0.09 * k, 0.1 * v)
+        break
+      case 'lumen':
+        this.tone('sine', 880, 1320, 0.16 * k, 0.16 * v)
+        this.tone('sine', 1320, 1980, 0.2 * k, 0.07 * v, 0.03)
+        break
+    }
+    if (slot === 3) {
+      // 大招：先往下沉的一聲低音，再一路往上衝
+      this.tone('sine', 84, 30, 0.6, 0.45 * v)
+      this.tone('sine', 110, 440, 0.9, 0.22 * v)
+      this.burst(1.1, 400, 0.6, 'lowpass', 0.4 * v, 1, 0, 3000)
+    } else if (slot > 0) {
+      this.tone('sine', 120, 44, 0.28, 0.28 * v)
+    }
+  }
+
+  /** 自己的法術打中了：`crit` 是爆擊、打到弱點 */
+  hit(crit: boolean) {
+    if (!this.gate('hit', 40)) return
+    this.tone('triangle', crit ? 1500 : 1100, crit ? 2400 : 700, 0.07, crit ? 0.2 : 0.11)
+    // 打在東西上的「咚」：少了這一下聽起來像打在空氣上
+    this.tone('sine', crit ? 210 : 170, 60, crit ? 0.12 : 0.08, crit ? 0.3 : 0.18)
+    this.burst(0.04, 2000, 0.8, 'bandpass', crit ? 0.22 : 0.12, 0.035)
+    if (crit) this.tone('sine', 2400, 3200, 0.12, 0.1, 0.04)
+  }
+
+  /** 元素反應：一聲清脆的碎裂 */
+  react() {
+    if (!this.gate('react', 150)) return
+    this.burst(0.3, 3200, 2, 'bandpass', 0.35, 0.26)
+    this.tone('sine', 660, 1320, 0.25, 0.16)
+    this.tone('sine', 990, 1980, 0.3, 0.1, 0.06)
+    this.tone('sine', 130, 40, 0.3, 0.4)
+    this.burst(0.25, 500, 0.6, 'lowpass', 0.4, 0.22)
+  }
+
+  /** 爆炸：`size` 越大越低沉 */
+  boom(d: number, size = 1) {
+    if (!this.gate('boom', 50)) return
+    const v = this.vol(d) * Math.min(1.4, 0.6 + size * 0.3)
+    // 先是脆的一聲「啪」，再是往下掉的低音和一團悶響；大的爆炸後面還有一陣碎石落地的沙沙聲
+    this.burst(0.05, 2600, 0.7, 'highpass', 0.45 * v, 0.04)
+    this.burst(0.5 + size * 0.2, 420 / size, 0.6, 'lowpass', 0.8 * v, 0.4 + size * 0.2)
+    this.tone('sine', 150 / size, 30, 0.4 + size * 0.12, 0.55 * v)
+    if (size >= 1.2) {
+      this.tone('sine', 62, 24, 0.7 + size * 0.15, 0.45 * v, 0.02)
+      this.burst(0.7, 1400, 0.8, 'bandpass', 0.16 * v, 0.6, 0.09, 500)
+    }
+  }
+
+  /** 巨手砸地 */
+  slam(d: number) {
+    const v = this.vol(d)
+    this.burst(0.06, 1800, 0.7, 'highpass', 0.5 * v, 0.05)
+    this.burst(0.9, 260, 0.5, 'lowpass', 1.1 * v, 0.8)
+    this.tone('sine', 78, 26, 0.7, 0.8 * v)
+    this.tone('sine', 46, 20, 1.2, 0.55 * v, 0.05)
+    this.burst(0.4, 2400, 0.8, 'bandpass', 0.25 * v, 0.3, 0.02)
+    // 餘震：地面還在抖
+    this.burst(1.6, 90, 0.5, 'lowpass', 0.5 * v, 1.4, 0.12)
+  }
+
+  /** 橫掃：一陣風切聲 */
+  sweep(d: number) {
+    const v = this.vol(d)
+    this.burst(0.5, 500, 1.2, 'bandpass', 0.7 * v, 0.42, 0, 3200)
+    this.tone('sine', 120, 36, 0.4, 0.5 * v, 0.05)
+    this.burst(0.6, 200, 0.5, 'lowpass', 0.5 * v, 0.5, 0.06)
+  }
+
+  /** 預告：招式開始時低沉的一聲 */
+  warn() {
+    if (!this.gate('warn', 300)) return
+    this.tone('sawtooth', 130, 98, 0.5, 0.14)
+    this.tone('sine', 196, 147, 0.5, 0.14)
+  }
+
+  thunder(d: number) {
+    if (!this.gate('thunder', 90)) return
+    const v = this.vol(d)
+    // 劈下來的那一聲脆響，緊接著炸開，然後是滾得很遠的悶雷
+    this.burst(0.05, 4200, 0.6, 'highpass', 0.55 * v, 0.04)
+    this.burst(0.16, 3000, 0.8, 'highpass', 0.5 * v, 0.14, 0.015)
+    this.burst(0.8, 240, 0.5, 'lowpass', 0.7 * v, 0.7, 0.03)
+    this.tone('sine', 90, 30, 0.5, 0.4 * v, 0.02)
+    this.burst(1.8, 110, 0.5, 'lowpass', 0.4 * v, 1.6, 0.22)
+  }
+
+  /** 光束的嗡嗡聲：`level` 0～1 */
+  beam(level: number) {
+    if (!this.hum || !this.ctx) return
+    this.hum.gain.gain.setTargetAtTime(this.enabled ? level * 0.2 : 0, this.ctx.currentTime, 0.06)
+    this.hum.osc.frequency.setTargetAtTime(64 + level * 26, this.ctx.currentTime, 0.1)
+  }
+
+  /** 「蝕」炸開 */
+  nova() {
+    this.burst(2.2, 180, 0.4, 'lowpass', 1.4, 2)
+    this.tone('sine', 60, 22, 1.8, 1)
+    this.burst(1.2, 5000, 0.5, 'highpass', 0.35, 1)
+  }
+
+  stagger() {
+    this.burst(0.06, 3000, 0.7, 'highpass', 0.6, 0.05)
+    this.burst(1.2, 1800, 0.7, 'bandpass', 0.7, 1, 0, 200)
+    this.tone('sawtooth', 320, 40, 1.1, 0.3)
+    this.tone('sine', 70, 24, 1.2, 0.7)
+    for (let i = 0; i < 5; i++) this.tone('sine', 1760 - i * 220, 880 - i * 110, 0.2, 0.09, i * 0.07)
+  }
+
+  phaseShift() {
+    for (let i = 0; i < 4; i++) this.tone('sawtooth', 55 * 2 ** (i / 4), 55 * 2 ** (i / 4) * 2, 1.6, 0.14, i * 0.05)
+    this.burst(1.8, 300, 0.5, 'lowpass', 0.5, 1.6, 0, 4000)
+  }
+
+  hurt() {
+    if (!this.gate('hurt', 120)) return
+    this.burst(0.2, 240, 0.7, 'lowpass', 0.8, 0.18)
+    this.tone('square', 180, 70, 0.16, 0.16)
+  }
+
+  down() {
+    this.tone('sine', 440, 110, 0.7, 0.3)
+    this.tone('sine', 330, 82, 0.9, 0.2, 0.08)
+  }
+
+  rise() {
+    for (let i = 0; i < 4; i++) this.tone('sine', 440 * 2 ** ((i * 4) / 12), 440 * 2 ** ((i * 4 + 0.3) / 12), 0.4, 0.14, i * 0.08)
+  }
+
+  heal() {
+    if (!this.gate('heal', 260)) return
+    this.tone('sine', 660, 990, 0.25, 0.09)
+    this.tone('sine', 990, 1320, 0.25, 0.06, 0.07)
+  }
+
+  pickup() {
+    this.tone('sine', 880, 1760, 0.18, 0.16)
+    this.tone('sine', 1320, 2640, 0.22, 0.1, 0.07)
+  }
+
+  dash() {
+    this.burst(0.22, 1400, 0.8, 'bandpass', 0.35, 0.18, 0, 400)
+  }
+
+  jump() {
+    this.burst(0.1, 700, 1, 'bandpass', 0.14, 0.09)
+  }
+
+  /** 蓄滿、大招存滿、冷卻好了 */
+  ready() {
+    this.tone('sine', 1320, 1760, 0.14, 0.12)
+  }
+
+  /** 倒數的嗶聲；`go` 是開打 */
+  count(go: boolean) {
+    this.tone('square', go ? 880 : 440, go ? 880 : 440, go ? 0.5 : 0.14, 0.14)
+  }
+
+  crystal(d: number) {
+    const v = this.vol(d)
+    this.burst(0.3, 4200, 2, 'bandpass', 0.45 * v, 0.26)
+    this.tone('triangle', 1800, 600, 0.22, 0.12 * v)
+  }
+
+  victory() {
+    const notes = [0, 4, 7, 12, 16]
+    notes.forEach((n, i) => this.tone('triangle', 440 * 2 ** (n / 12), 440 * 2 ** (n / 12), 0.7, 0.2, i * 0.13))
+    this.tone('sine', 110, 110, 1.6, 0.25, 0.1)
+  }
+
+  defeat() {
+    const notes = [7, 3, 0, -5]
+    notes.forEach((n, i) => this.tone('sawtooth', 220 * 2 ** (n / 12), 220 * 2 ** ((n - 0.4) / 12), 0.8, 0.12, i * 0.22))
+  }
+
+  /** 開始、停止配樂；`phase` 是第幾階段（1～3） */
+  setMusic(on: boolean, phase = 1) {
+    this.phase = Math.min(3, Math.max(1, phase)) - 1
+    if (on && !this.playing && this.ctx) {
+      this.nextStep = this.ctx.currentTime + 0.1
+      this.step = 0
+    }
+    this.playing = on
+  }
+
+  /** 每一格呼叫：把接下來一小段時間的音符排進去 */
+  tick() {
+    const ctx = this.ctx
+    if (!ctx || !this.music || !this.playing || !this.enabled) return
+    const score = SCORES[this.phase]
+    const stepTime = 60 / score.bpm / 2
+    if (this.nextStep < ctx.currentTime - 0.5) this.nextStep = ctx.currentTime + 0.05
+    while (this.nextStep < ctx.currentTime + 0.25) {
+      const delay = Math.max(0, this.nextStep - ctx.currentTime)
+      const bar = Math.floor(this.step / 16) % score.chords.length
+      const chord = score.chords[bar]
+      const beat = this.step % 16
+      const hz = (semi: number, octave = 0) => 220 * 2 ** (semi / 12 + octave)
+      // 和弦墊底：每小節一次，慢慢進來
+      if (beat === 0) for (const n of chord) this.tone('sine', hz(n), hz(n), stepTime * 16, 0.07, delay, this.music, stepTime * 3)
+      // 低音
+      if (beat % 8 === 0 || (score.drive > 0 && beat % 2 === 0)) {
+        const strong = beat % 8 === 0
+        this.tone('triangle', hz(chord[0], -2), hz(chord[0], -2), stepTime * (strong ? 3.5 : 0.9), strong ? 0.2 : 0.11 * score.drive, delay, this.music, 0.01)
+      }
+      // 琶音
+      const note = chord[score.arp[this.step % score.arp.length]]
+      if (score.drive > 0 || beat % 2 === 0) this.tone('triangle', hz(note, 1), hz(note, 1), stepTime * 1.6, 0.05, delay, this.music, 0.01)
+      // 鼓：後兩個階段才有
+      if (score.drive > 0 && beat % 4 === 0) this.kick(delay, 0.3 * score.drive)
+      if (score.drive >= 1 && beat % 4 === 2) this.tick2(delay)
+      this.step++
+      this.nextStep += stepTime
+    }
+  }
+
+  private kick(delay: number, volume: number) {
+    this.tone('sine', 120, 38, 0.16, volume, delay, this.music, 0.002)
+  }
+
+  private tick2(delay: number) {
+    const ctx = this.ctx
+    if (!ctx || !this.music || !this.noise) return
+    const t = ctx.currentTime + delay
+    const src = ctx.createBufferSource()
+    src.buffer = this.noise
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'highpass'
+    filter.frequency.value = 6000
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0.08, t)
+    gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.05)
+    src.connect(filter).connect(gain).connect(this.music)
+    src.start(t, Math.random() * 0.5, 0.06)
+  }
+}

@@ -80,6 +80,9 @@ const FuncSayRandom = lazyPage(() => import('./funcsay/RandomQuote'))
 // 詳細頁帶著產生 QR Code 的 bwip-js
 const LinksPage = lazyPage(() => import('./links/LinksPage'))
 const LinkPage = lazyPage(() => import('./links/LinkPage'))
+// 碩士論文：閱讀器帶著 PDF.js，進到那一頁才下載
+const ThesisHome = lazyPage(() => import('./thesis/ThesisHome'))
+const ThesisReader = lazyPage(() => import('./thesis/ThesisReader'))
 
 function Lazy({ page: Page }: { page: ComponentType }) {
   return (
@@ -270,6 +273,11 @@ function App() {
                     <Route path="standings" element={<Standings />} />
                     <Route path="match/:id" element={<MatchPage />} />
                   </Route>
+                </Route>
+                <Route path="/thesis" element={<AppLayout />}>
+                  <Route index element={<Lazy page={ThesisHome} />} />
+                  {/* 讀到第幾頁放在 ?page=，重新整理或分享都停在那一頁 */}
+                  <Route path="read" element={<Lazy page={ThesisReader} />} />
                 </Route>
                 <Route
                   path="/threads"
