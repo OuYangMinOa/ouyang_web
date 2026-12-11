@@ -97,7 +97,7 @@
   padding-top: 16px;
 }
 
-/* 標題列：返回、遊戲名稱、遊戲室、音樂；放不下時遊戲室換到第二行 */
+/* 標題列：返回、遊戲名稱、房間列、遊戲室、音樂；放不下時房間列、遊戲室換到第二行 */
 .game-head {
   display: flex;
   flex-wrap: wrap;
@@ -126,9 +126,37 @@
 .game-title-music {
   flex-shrink: 0;
 }
-/* 有遊戲室時音樂跟在遊戲室後面，沒有時自己靠右 */
-.game-head > h1 + .game-title-music {
+/* 有房間列或遊戲室時音樂跟在後面，沒有時自己靠右 */
+.game-head > :is(h1, .game-head-room:empty) + .game-title-music {
   margin-left: auto;
+}
+
+/*
+ * 房間列（派對、大逃殺的房間代碼、邀請、離開，GamePage 留的位置，shared/ui.tsx 的 InGameHead 放進來）：
+ * 跟遊戲名稱同一行靠右，不另外佔一行，盤面能用的高度就多一行
+ */
+.game-head-room {
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.game-head-room:empty {
+  display: none;
+}
+.game-head-room > :is(.party-header, .arena-room) {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  gap: 8px 12px;
+}
+.game-head .game-head-room .room-code strong {
+  font-size: 20px;
+}
+.game-head .game-head-room .game-toolbar {
+  flex: 0 1 auto;
+}
+.game-head .game-head-room .game-toolbar > button {
+  flex: 0 1 auto;
 }
 .game-back {
   display: inline-flex;
@@ -169,14 +197,45 @@
   min-width: 0;
 }
 
+/*
+ * 主畫面放進一個畫面（shared/fit.ts 的 fitBox 掛在外框上）：.fit-grow 是可以縮的那一塊（桌面、牌桌），
+ * 高度是「標題列底下剩的高度 − 外框裡其他東西的高度（--fit-rest）」，最矮 --grow-min、最高 --grow-max。
+ * 視窗矮到連最矮的桌面都放不下（手機橫放）才要捲動。.fit-grow 是尺寸容器，裡面的牌、骰子用 cqh 跟著縮放。
+ */
+.fit-grow {
+  box-sizing: border-box;
+  height: clamp(var(--grow-min, 120px), calc(var(--game-vh, 100dvh) - var(--fit-rest, 0px)), var(--grow-max, 320px));
+  container-type: size;
+}
+/* 清單版：內容少就照內容高，多了最高到剩下的高度、裡面自己捲（例如吃哪家的投票清單） */
+.fit-grow.fit-cap {
+  height: auto;
+  max-height: clamp(
+    var(--grow-min, 120px),
+    calc(var(--game-vh, 100dvh) - var(--fit-rest, 0px)),
+    var(--grow-max, 320px)
+  );
+  container-type: normal;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 俄羅斯方塊、魔法氣泡：下面那排按鈕不用跟盤面一樣窄（不然會擠成兩排），最寬 560px */
+.game-main:has(> :is(.tetris-play, .puyo-play)) > .game-toolbar {
+  width: min(100%, 560px);
+  margin-inline: auto;
+}
+
 /* 方形棋盤：不超過可用寬度，也不超過標題列底下剩的高度（扣掉狀態列和按鈕）；底下的按鈕跟棋盤一樣寬 */
 .game-main {
+  /* <GameLayout fit> 的主畫面：狀態列、按鈕佔多高是量出來的（--fit-rest），沒量的照估的 108px */
+  --board-vh: calc(var(--game-vh) - var(--fit-rest, 108px));
   --board-w: min(100%, 800px, var(--board-vh));
 }
 .board-box {
   position: relative;
   width: var(--board-w);
-  min-width: min(100%, 300px);
+  min-width: min(100%, 240px);
   margin: 0 auto;
 }
 .game-main > .game-toolbar {
@@ -371,6 +430,25 @@ button.music-volume-toggle {
   color: var(--text-h);
 }
 
+/*
+ * 並排的時候側欄（聊天、規則、設定）黏在畫面上，最高到標題列底下剩的高度，再多就在側欄裡捲：
+ * 盤面旁邊一直看得到聊天，頁面也不會被很長的規則撐高
+ */
+@container (min-width: 681px) {
+  .game-layout:not(.single) > .game-side {
+    position: sticky;
+    top: calc(var(--site-top-h, 65px) + 12px);
+    max-height: var(--game-vh, calc(100dvh - var(--site-top-h, 65px) - 24px));
+    box-sizing: border-box;
+    /* 按鈕的焦點框不要被切掉 */
+    margin: -4px;
+    padding: 4px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+}
+
 /* 依內容區寬度（扣掉側邊欄）判斷，不是視窗寬度 */
 @container (max-width: 680px) {
   .game-layout {
@@ -379,25 +457,118 @@ button.music-volume-toggle {
   }
 }
 
-@container (max-width: 560px) {
-  /* 窄的時候遊戲室換到第二行、按鈕撐滿；音樂開關留在第一行標題的右邊 */
-  .game-head .lobby-chip,
-  .game-head-actions {
-    order: 1;
-    flex: 1 1 100%;
-    margin-left: 0;
-  }
-  .game-head .game-title-music {
-    margin-left: auto;
-  }
-  /* 標題列擠：開關只寫「♪ 開」，「音樂：」只留給螢幕報讀，四個字的遊戲名稱才放得下 */
-  .game-head .music-label {
+/*
+ * 標題列擠（平板、開著側邊欄的小筆電）：房間代碼和按鈕縮小、「房間」「音樂：」只留給螢幕報讀（音樂開關只寫「♪ 開」），
+ * 遊戲名稱、房間列和音樂還能排在同一行
+ */
+@container (max-width: 900px) {
+  .game-head .game-head-room .room-code > .muted:first-child {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+  .game-head .game-head-room .room-code strong {
+    font-size: 18px;
+    letter-spacing: 0.1em;
+  }
+  .game-head .game-head-room .game-toolbar {
+    gap: 6px;
+  }
+  .game-head .game-head-room .game-toolbar > button,
+  .game-head .game-head-room .game-toolbar > .music-control > button:first-child {
+    min-width: 0;
+    padding-inline: 8px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .game-head :is(.music-label, .sfx-label) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container (max-width: 560px) {
+  /* 窄的時候遊戲室、房間列換到第二行、按鈕撐滿（代碼和按鈕擠在同一行，太擠才換行）；音樂開關留在第一行標題的右邊 */
+  .game-head .lobby-chip,
+  .game-head-actions,
+  .game-head-room {
+    order: 1;
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+  .game-head-room > :is(.party-header, .arena-room) {
+    flex: 1 1 auto;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .game-head .game-title-music {
+    margin-left: auto;
+  }
+  /*
+   * 大逃殺的房間列：房間代碼擠到第一行遊戲名稱的右邊，音樂、音效、邀請、離開排第二行撐滿，
+   * 手機上標題列只要兩行（不然要四行，盤面和觸控按鈕放不進一個畫面）
+   */
+  .game-head-room:has(> .arena-room:not(.in-lobby)),
+  .game-head-room > .arena-room:not(.in-lobby) {
+    display: contents;
+  }
+  .game-head .arena-room:not(.in-lobby) .room-code {
+    margin-left: auto;
+  }
+  .game-head .arena-room:not(.in-lobby) :is(.game-toolbar, .error) {
+    order: 1;
+    flex: 1 1 100%;
+  }
+  .game-head .arena-room:not(.in-lobby) .game-toolbar > button {
+    flex: 1 1 auto;
+  }
+}
+
+/* 矮的視窗（小筆電、手機橫放）：標題列上下的空白縮小，空間留給盤面 */
+@media (max-height: 680px) {
+  .game-page {
+    --game-pad-top: 8px;
+  }
+  .app-content:has(> .game-page) {
+    padding-top: 8px;
+  }
+  .game-head {
+    padding-bottom: 8px;
+  }
+  .game-main {
+    gap: 8px;
+  }
+}
+
+/*
+ * 很矮的視窗（手機橫放，高度 500px 以下）：頁首和標題列加起來就佔掉三分之一，扣掉它們剩下的放不下盤面。
+ * 這時頁首不黏在上面（跟著捲走），遊戲畫面照整個視窗的高度排：往下捲一點把頁首和標題列捲上去，
+ * 盤面和按鈕就整個在畫面裡；側欄也改黏在視窗最上面
+ */
+@media (max-height: 500px) {
+  body:has(.game-page) .site-top {
+    position: static;
+  }
+  /* 頁首不黏在上面了，捲動到錨點時也不用替它留位置 */
+  :root:has(.game-page) {
+    scroll-padding-top: 0;
+  }
+  .game-page {
+    --game-vh: calc(100dvh - 8px);
+  }
+  .game-layout:not(.single) > .game-side {
+    top: 4px;
+  }
+  /* 方形棋盤可以再小一點，狀態列和按鈕才放得下 */
+  .board-box {
+    min-width: min(100%, 160px);
   }
 }
 
@@ -414,8 +585,33 @@ button.music-volume-toggle {
   .game-head h1 {
     font-size: 20px;
   }
-  .board-box {
-    width: 100%;
+  /* 放不下的次要按鈕（俄羅斯方塊的「回到選單」）手機上收進暫停畫面 */
+  .game-main > .game-toolbar > .game-toolbar-wide {
+    display: none;
+  }
+}
+
+/* 手機、手機橫放：下面那排按鈕擠一點、標籤只留圖示和開／關，盡量排成一行，盤面才不用縮那麼小 */
+@media (max-width: 640px), (max-height: 500px) {
+  .game-main > .game-toolbar {
+    gap: 6px;
+  }
+  .game-main > .game-toolbar button {
+    min-width: 0;
+    padding-inline: 8px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .game-main > .game-toolbar button.music-volume-toggle {
+    min-width: 40px;
+  }
+  .game-main > .game-toolbar :is(.music-label, .sfx-label) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 
@@ -810,6 +1006,45 @@ button.music-volume-toggle {
 }
 .arena-strategy .muted {
   font-size: 14px;
+}
+/* 主盤面下面、可以在畫面外的那一塊（窄的時候其他玩家的小盤面、KO 訊息、結算後的大廳） */
+.arena-below {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-width: 0;
+}
+/*
+ * 手機、手機橫放：間距小一點，攻擊目標下面的說明收起來（看按鈕上的字就懂），「攻擊目標」只留這四個字、跟按鈕排同一行，
+ * 主盤面和觸控按鈕才放得進一個畫面
+ */
+@media (max-width: 640px), (max-height: 500px) {
+  .arena-online {
+    gap: 8px;
+  }
+  .arena-strategy > .muted,
+  .arena-strategy-more {
+    display: none;
+  }
+  .arena-strategy .segmented-field {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+  .arena-strategy .segmented-label {
+    white-space: nowrap;
+  }
+  .arena-strategy .segmented {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  .arena-strategy .segmented button {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-inline: 6px;
+    white-space: nowrap;
+  }
 }
 
 .arena-feed {

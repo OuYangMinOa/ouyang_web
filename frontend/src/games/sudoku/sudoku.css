@@ -205,3 +205,40 @@
     width: 100%;
   }
 }
+
+/*
+ * 手機橫放（視窗很矮）：盤面在左邊、照整個高度；數字鍵盤（排成 3 × 3）和按鈕放右邊。側欄移到下面，主畫面才有整個寬度
+ */
+@media (max-height: 500px) and (orientation: landscape) {
+  .game-layout:has(.sudoku-stack) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sudoku-stack {
+    display: grid;
+    grid-template-columns: min(560px, var(--game-vh)) minmax(200px, 280px);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'board info'
+      'board pad'
+      'board tools';
+    justify-content: center;
+    gap: 8px 16px;
+    width: auto;
+  }
+  .sudoku-stack > .sudoku-info {
+    grid-area: info;
+  }
+  .sudoku-stack > .board-box {
+    grid-area: board;
+  }
+  .sudoku-stack > .sudoku-pad {
+    grid-area: pad;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-content: center;
+  }
+  .sudoku-stack > .game-toolbar {
+    grid-area: tools;
+    width: auto;
+    min-width: 0;
+  }
+}

@@ -138,16 +138,19 @@ export function Setup({
       <p className={`bs-hint${message ? ' bad' : ''}`} role="status" aria-live="polite">
         {hint}
       </p>
-      <Grid
-        label="我方海域（擺船）"
-        ships={ships}
-        marks={NO_MARKS}
-        fresh={null}
-        ghost={ghost}
-        canPick={() => true}
-        onPick={pick}
-        onHover={setHover}
-      />
+      {/* fit-grow：海域照船的清單、提示和按鈕量完剩下的高度縮放（shared/fit.ts） */}
+      <div className="bs-setup-sea fit-grow">
+        <Grid
+          label="我方海域（擺船）"
+          ships={ships}
+          marks={NO_MARKS}
+          fresh={null}
+          ghost={ghost}
+          canPick={() => true}
+          onPick={pick}
+          onHover={setHover}
+        />
+      </div>
       <Toolbar>
         <button
           type="button"
@@ -179,9 +182,8 @@ export function Setup({
         >
           清空
         </button>
-      </Toolbar>
-      <Toolbar>
-        <button type="button" onClick={onReady} disabled={!complete || busy}>
+        {/* 跟其他按鈕同一排（寬的時候），窄的時候自己換到下一行、撐滿 */}
+        <button type="button" className="bs-ready" onClick={onReady} disabled={!complete || busy}>
           {readyLabel}
         </button>
       </Toolbar>

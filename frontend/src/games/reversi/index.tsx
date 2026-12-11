@@ -206,7 +206,7 @@ export default function Reversi() {
   const turnClass = (disc: Disc) => `reversi-count${!result && toMove === disc ? ' turn' : ''}`
 
   return (
-    <GameLayout side={side}>
+    <GameLayout side={side} fit>
       <StatusLine tone={tone}>{status}</StatusLine>
       {mode === 'online' && <TakebackNotice {...takebackProps} />}
       <div className="reversi-score" aria-label={`黑 ${blackCount}，白 ${whiteCount}`}>

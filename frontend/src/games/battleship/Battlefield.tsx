@@ -68,7 +68,8 @@ export function Battlefield({
     const isPrimary = primary === which
     const title = isEnemy ? titles[0] : titles[1]
     return (
-      <section className={`bs-board ${which} ${isPrimary ? 'primary' : 'secondary'}`} aria-label={title}>
+      // 大的那片是 .fit-grow：照狀態列、小的那片和按鈕量完剩下的高度縮放（shared/fit.ts）
+      <section className={`bs-board ${which} ${isPrimary ? 'primary fit-grow' : 'secondary'}`} aria-label={title}>
         <header className="bs-board-head">
           <h2>{title}</h2>
           {!isPrimary && (

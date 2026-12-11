@@ -302,7 +302,7 @@ export default function Xiangqi() {
   )
 
   return (
-    <GameLayout side={side}>
+    <GameLayout side={side} fit>
       <StatusLine tone={tone}>{status}</StatusLine>
       {mode === 'online' && <TakebackNotice {...takebackProps} />}
       <div className="board-box xiangqi-box">

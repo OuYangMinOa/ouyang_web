@@ -260,6 +260,10 @@ function Practice({ onExit }: { onExit: () => void }) {
         <button type="button" onClick={() => setPhase('running')}>
           繼續
         </button>
+        {/* 手機上下面那排按鈕放不下「回到選單」，收在這裡 */}
+        <button type="button" className="secondary" onClick={onExit}>
+          回到選單
+        </button>
       </Overlay>
     ) : phase === 'over' ? (
       <Overlay>
@@ -282,11 +286,15 @@ function Practice({ onExit }: { onExit: () => void }) {
         <button type="button" onClick={restart}>
           再玩一次
         </button>
+        <button type="button" className="secondary" onClick={onExit}>
+          回到選單
+        </button>
       </Overlay>
     ) : null
 
   return (
     <GameLayout
+      fit
       side={
         <>
           <Leaderboard board={leaderboard.board} error={leaderboard.error} />
@@ -322,7 +330,7 @@ function Practice({ onExit }: { onExit: () => void }) {
         </button>
         <MusicButton music={music} />
         <SfxButton sfx={sfx} />
-        <button type="button" className="secondary" onClick={onExit}>
+        <button type="button" className="secondary game-toolbar-wide" onClick={onExit}>
           回到選單
         </button>
       </Toolbar>

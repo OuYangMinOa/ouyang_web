@@ -146,7 +146,7 @@ export function MineBoard({
   return (
     <div className="ms-scroll">
       <div
-        className={['ms-board', done ? 'done' : '', className ?? ''].filter(Boolean).join(' ')}
+        className={['ms-board fit-grow', done ? 'done' : '', className ?? ''].filter(Boolean).join(' ')}
         style={{ '--cols': viewCols, '--rows': viewRows } as CSSProperties}
         onClick={onClick}
         onContextMenu={onContextMenu}

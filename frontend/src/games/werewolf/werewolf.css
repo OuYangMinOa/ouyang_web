@@ -86,27 +86,48 @@
   color: var(--on-accent);
 }
 
-/* 自己的身分：好人綠框、狼人紅框，點一下遮住 */
+/*
+ * 自己的身分：好人綠框、狼人紅框，點一下遮住。
+ * 一條橫的：第一行身分、陣營和「點一下遮住」，第二行說明；玩家的按鈕才擠得進一個畫面
+ */
 .ww-role {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
   width: 100%;
-  padding: 16px;
+  padding: 8px 14px;
   border: 2px solid var(--ok);
   border-radius: 14px;
   background: var(--surface);
   color: var(--text-h);
-  text-align: center;
+  text-align: left;
   box-sizing: border-box;
 }
 .ww-role.wolf {
   border-color: var(--danger);
 }
 .ww-role strong {
-  font: 700 clamp(26px, 8vw, 38px) var(--serif);
+  order: 1;
+  font: 700 26px var(--serif);
   letter-spacing: 0.06em;
+}
+.ww-role-label {
+  order: 2;
+}
+.ww-role-hint {
+  order: 3;
+  margin-left: auto;
+}
+.ww-role-info {
+  order: 4;
+  flex: 1 1 100%;
+}
+.ww-role-mates {
+  order: 5;
+}
+.ww-role-dead {
+  order: 6;
 }
 .ww-role.hidden {
   border-style: dashed;
@@ -121,7 +142,6 @@
   color: var(--text);
 }
 .ww-role-info {
-  max-width: 36em;
   font-size: 14px;
   color: var(--text-h);
 }
@@ -144,7 +164,7 @@
   flex-direction: column;
   gap: 8px;
   margin: 0;
-  padding: 12px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
@@ -212,9 +232,9 @@
   gap: 4px;
   width: 100%;
   height: 100%;
-  min-height: 64px;
+  min-height: 56px;
   box-sizing: border-box;
-  padding: 10px 12px;
+  padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
@@ -288,6 +308,41 @@ button.ww-seat-body:hover {
 .ww-seat.chosen .ww-seat-cta,
 .ww-seat.chosen .ww-seat-points {
   color: var(--on-accent);
+}
+/* 手機：一排三格（9 到 12 人也只要四排），「電腦」標籤省掉 */
+@media (max-width: 480px) {
+  .ww-board {
+    gap: 10px;
+  }
+  .ww-seats {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 6px;
+  }
+  .ww-seat-body {
+    gap: 3px;
+    min-height: 48px;
+    padding: 6px 8px;
+  }
+  .ww-seat-top {
+    gap: 4px;
+  }
+  .ww-seat-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ww-seat-chips .ww-bot {
+    display: none;
+  }
+  .ww-role {
+    padding: 6px 10px;
+  }
+  .ww-role strong {
+    font-size: 22px;
+  }
+  .ww-role-info {
+    font-size: 13px;
+  }
 }
 
 /* 陣營的小標籤：狼人紅、好人綠 */

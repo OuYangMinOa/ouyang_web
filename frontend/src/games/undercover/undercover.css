@@ -24,25 +24,28 @@
   text-align: center;
 }
 
-/* 自己的詞：點一下遮住 */
+/* 自己的詞：點一下遮住。一條橫的（「你的詞」、詞、右邊「點一下遮住」），玩家的按鈕才擠得進一個畫面 */
 .uc-word {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
   width: 100%;
-  padding: 16px;
+  padding: 8px 14px;
   border: 2px solid var(--accent);
   border-radius: 14px;
   background: var(--surface);
   color: var(--text-h);
-  text-align: center;
+  text-align: left;
   box-sizing: border-box;
 }
 .uc-word strong {
-  font: 700 clamp(28px, 8vw, 40px) var(--serif);
+  font: 700 30px var(--serif);
   letter-spacing: 0.06em;
   overflow-wrap: anywhere;
+}
+.uc-word-hint {
+  margin-left: auto;
 }
 .uc-word.hidden {
   border-style: dashed;
@@ -68,7 +71,7 @@
   flex-direction: column;
   gap: 8px;
   margin: 0;
-  padding: 12px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
@@ -113,9 +116,9 @@
   gap: 4px;
   width: 100%;
   height: 100%;
-  min-height: 64px;
+  min-height: 56px;
   box-sizing: border-box;
-  padding: 10px 12px;
+  padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
@@ -168,6 +171,36 @@ button.uc-seat-body:hover {
 }
 .uc-seat.chosen .uc-seat-points {
   color: var(--on-accent);
+}
+/* 手機：一排三格，「電腦」標籤省掉；詞小一點 */
+@media (max-width: 480px) {
+  .uc-board {
+    gap: 10px;
+  }
+  .uc-seats {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 6px;
+  }
+  .uc-seat-body {
+    gap: 3px;
+    min-height: 48px;
+    padding: 6px 8px;
+  }
+  .uc-seat-name {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .uc-seat-chips .uc-bot {
+    display: none;
+  }
+  .uc-word {
+    padding: 6px 10px;
+  }
+  .uc-word strong {
+    font-size: 26px;
+  }
 }
 
 /* 身分：平民綠、臥底紅、白板灰 */

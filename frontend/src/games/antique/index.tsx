@@ -644,7 +644,7 @@ function Seats({
               查驗：{check.outcome === 'good' ? '好人' : '壞人'}
             </span>,
           )
-        if (player?.bot) chips.push(<span key="bot" className="chip subtle">電腦</span>)
+        if (player?.bot) chips.push(<span key="bot" className="chip subtle aq-bot">電腦</span>)
         if (!s.online) chips.push(<span key="off" className="chip subtle">離線</span>)
         if ((view.stage === 'peek' || view.stage === 'discuss' || view.stage === 'reveal') && s.ready)
           chips.push(<span key="ready" className="chip subtle">✓ 好了</span>)
