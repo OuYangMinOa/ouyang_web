@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { api } from '../../api'
+import { fitBox } from '../shared/fit'
 import { ChatBox, Countdown, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
 import { GameLayout, Segmented, SfxButton, StatusLine } from '../shared/ui'
 import { MAX_CHAT, useParty, type Party } from '../shared/useParty'
@@ -383,15 +384,20 @@ function Play({
     )
   }
 
+  // fitBox：畫布照狀態列、題目、工具列佔掉之後剩的高度縮放（shared/fit.ts）
   return (
-    <div className="dg-play">
+    <div className="dg-play" ref={fitBox}>
       <StatusLine tone={tone}>
         {status} {view.stage !== 'end' && <Countdown ms={view.endsIn} stamp={view} />}
+        {/* 手機上第幾棒併進狀態列，省一行給畫布 */}
+        <span className="muted dg-turn-short">
+          第 {view.turn} / {view.turns} 棒
+        </span>
       </StatusLine>
       <p className="muted dg-turn">
         第 {view.turn} / {view.turns} 棒 · {drawerName} 畫
       </p>
-      {view.stage === 'choose' && drawing && view.choices && (
+      {view.stage === 'choose' && drawing && view.choices ? (
         <div className="dg-choices" role="group" aria-label="選一個詞">
           {view.choices.map((c, i) => (
             <button key={i} type="button" onClick={() => party.act({ type: 'choose', index: i })}>
@@ -402,8 +408,9 @@ function Play({
             </button>
           ))}
         </div>
+      ) : (
+        <WordBar view={view} drawing={drawing} onHint={party.connected ? () => party.act({ type: 'hint' }) : null} />
       )}
-      <WordBar view={view} drawing={drawing} onHint={party.connected ? () => party.act({ type: 'hint' }) : null} />
       <Sketch
         board={board}
         canvasId={view.canvas.id}
@@ -490,7 +497,15 @@ function WordBar({ view, drawing, onHint }: { view: DrawView; drawing: boolean; 
             onClick={onHint ?? undefined}
             disabled={!onHint || view.hintsLeft === 0}
           >
-            {view.hintsLeft > 0 ? `💡 給提示（還能給 ${view.hintsLeft} 個字）` : '提示給完了'}
+            {view.hintsLeft > 0 ? (
+              <>
+                {/* 手機上縮成「💡 提示（1）」，題目列才排得進一行 */}
+                💡 <span className="dg-hint-more">給提示（還能給 {view.hintsLeft} 個字）</span>
+                <span className="dg-hint-short">提示（{view.hintsLeft}）</span>
+              </>
+            ) : (
+              '提示給完了'
+            )}
           </button>
         )}
       </div>
@@ -513,7 +528,8 @@ function WordBar({ view, drawing, onHint }: { view: DrawView; drawing: boolean; 
       </div>
     )
   }
-  return null
+  // 選題、揭曉時也留著題目列的位置，畫布才不會每個階段忽大忽小
+  return <div className="dg-word" aria-hidden="true" />
 }
 
 /** 分數：照這一局的分數排，作畫中標出誰在畫、誰猜中了 */

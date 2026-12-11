@@ -108,19 +108,43 @@
   color: var(--ok);
 }
 
-/* 挑店 */
+/* 挑店：用標題列底下剩的高度（.fit-grow），清單在裡面自己捲 */
 .dn-picker {
+  --grow-min: 240px;
+  --grow-max: 2000px;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 .dn-picker .dn-list {
-  max-height: 420px;
+  flex: 1 1 auto;
+  /* 至少看得到兩家，其他在清單裡捲 */
+  min-height: 96px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* 投票：候選太多的時候清單自己捲（.fit-cap），按鈕留在畫面裡 */
+.dn-board > .dn-list.fit-cap {
+  --grow-min: 180px;
+  --grow-max: 2000px;
+}
 .dn-picker .segmented {
   flex-wrap: wrap;
+}
+/* 手機、手機橫放：地區排成一行、左右滑（頁面本身不會橫向捲動），挑店的區塊可以再矮一點 */
+@media (max-width: 480px), (max-height: 500px) {
+  .dn-picker {
+    --grow-min: 220px;
+  }
+  .dn-picker .segmented {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+  .dn-picker .segmented button {
+    flex: 0 0 auto;
+  }
 }
 .dn-wants {
   display: flex;
@@ -252,5 +276,29 @@ a.dn-link.is-primary {
   from {
     opacity: 0;
     transform: scale(0.96);
+  }
+}
+
+/*
+ * 手機橫放（視窗很矮）：挑店的區塊放右邊、照整個高度，候選、按鈕和大家的進度放左邊；側欄（聊天）移到下面
+ */
+@media (max-height: 500px) and (orientation: landscape) {
+  .game-layout:has(.dn-picker) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dn-board:has(> .dn-picker) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    /* 右邊比左邊高的部分給最後一列，左邊不會被撐開 */
+    grid-template-rows: repeat(4, auto) minmax(0, 1fr);
+    align-items: start;
+    gap: 10px 16px;
+  }
+  .dn-board:has(> .dn-picker) > * {
+    grid-column: 1;
+  }
+  .dn-board:has(> .dn-picker) > .dn-picker {
+    grid-column: 2;
+    grid-row: 1 / -1;
   }
 }

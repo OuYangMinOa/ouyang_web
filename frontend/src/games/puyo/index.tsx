@@ -336,6 +336,7 @@ function Solo({ onExit }: { onExit: () => void }) {
 
   return (
     <GameLayout
+      fit
       side={
         <>
           <Leaderboard board={leaderboard.board} error={leaderboard.error} />
@@ -530,7 +531,7 @@ function Versus({ difficulty, onExit }: { difficulty: Difficulty; onExit: () => 
   )
 
   return (
-    <GameLayout side={<Help settings={keys} onEdit={() => setPhase((p) => (p === 'running' ? 'paused' : p))} />}>
+    <GameLayout fit side={<Help settings={keys} onEdit={() => setPhase((p) => (p === 'running' ? 'paused' : p))} />}>
       <StatusLine tone={winner === 'you' ? 'ok' : winner === 'cpu' ? 'danger' : undefined}>
         你 {tally.you} : {tally.cpu} 電腦
         <span className="puyo-muted">

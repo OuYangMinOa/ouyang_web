@@ -283,7 +283,7 @@ export function Playfield({ game, running, keys, handling, sound, hooks, overlay
           <canvas ref={holdRef} className="tetris-hold" aria-label="保留的方塊" />
           {info}
         </div>
-        <div className="tetris-board-box">
+        <div className="tetris-board-box fit-grow">
           <canvas ref={boardRef} className="tetris-board" aria-label="俄羅斯方塊盤面" />
           {flash && <div className="game-flash">{flash}</div>}
           {overlay}

@@ -437,7 +437,7 @@ function Seats({ party, view, name }: { party: UcParty; view: UcView; name: (sea
         if (view.speaker === i) chips.push(<span key="speak" className="chip">發言中</span>)
         if (!s.alive) chips.push(<span key="out" className="chip subtle">出局</span>)
         if (s.role) chips.push(<span key="role" className={`chip uc-role ${s.role}`}>{ROLE_NAMES[s.role]}</span>)
-        if (player?.bot) chips.push(<span key="bot" className="chip subtle">電腦</span>)
+        if (player?.bot) chips.push(<span key="bot" className="chip subtle uc-bot">電腦</span>)
         if (!s.online) chips.push(<span key="off" className="chip subtle">離線</span>)
         if ((view.stage === 'peek' || view.stage === 'discuss') && s.alive && s.ready)
           chips.push(<span key="ready" className="chip subtle">✓ 好了</span>)

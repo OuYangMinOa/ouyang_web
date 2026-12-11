@@ -53,13 +53,63 @@
   --cc: var(--cc-white);
 }
 
-/* ---- 棋盤：星形比較高，寬度依可用高度換算（viewBox 138 × 158），整張都在視窗裡 ---- */
+/*
+ * ---- 棋盤：星形比較高，寬度依標題列底下剩的高度換算（viewBox 138 × 158），整張都在視窗裡 ----
+ * .cc-play 是 shared/fit.ts 的外框：棋盤（.fit-grow）以外的東西（狀態、玩家）佔多高寫在 --fit-rest。
+ * 寬的時候玩家清單在棋盤右邊（只佔狀態列一行），窄的時候在下面
+ */
 
-.cc-game {
-  --cc-board-w: min(100%, 640px, calc(var(--board-vh) * 138 / 158));
+.cc-play {
+  container: cc-play / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
 }
-.board-box.cc-box {
-  width: var(--cc-board-w);
+.board-box.cc-box.fit-grow {
+  /* 不用 .fit-grow 的固定高度：寬度照剩的高度算，高度跟著棋盤（SVG）走 */
+  height: auto;
+  container-type: normal;
+  width: min(100%, 640px, max(240px, calc((var(--game-vh, 100dvh) - var(--fit-rest, 0px)) * 138 / 158)));
+  min-width: 0;
+}
+.cc-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+@container cc-play (min-width: 600px) {
+  .cc-play {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(200px, 280px);
+    grid-template-areas:
+      'status status'
+      'board aside';
+    align-items: start;
+    gap: 10px 16px;
+  }
+  .cc-play > .game-status {
+    grid-area: status;
+  }
+  .board-box.cc-box {
+    grid-area: board;
+  }
+  /* 玩家清單不撐高這一列（高度跟棋盤一樣），人多就在裡面捲 */
+  .cc-aside {
+    grid-area: aside;
+    align-self: stretch;
+    contain: size;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .cc-aside .cc-under {
+    width: auto;
+    min-width: 0;
+  }
+  .cc-aside .cc-seats {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .cc-board {
@@ -191,10 +241,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  width: var(--cc-board-w);
-  min-width: min(100%, 300px);
   min-height: 40px;
-  margin-inline: auto;
 }
 .cc-hint {
   margin: 0;
@@ -292,6 +339,33 @@
 .cc-seat-meta .chip {
   margin: 0;
 }
+/* 窄的時候一排三格、每格兩行（名字、進度），走了幾手、贏幾局到結算再看 */
+@container cc-play (max-width: 599px) {
+  .cc-seats {
+    grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+    gap: 6px;
+  }
+  .cc-seat {
+    gap: 4px;
+    padding: 5px 8px;
+  }
+  .cc-seat-head {
+    flex-wrap: nowrap;
+  }
+  .cc-seat-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cc-seat-color,
+  .cc-seat-more,
+  .cc-seat-meta .chip {
+    display: none;
+  }
+  .cc-seat-head > :not(.cc-seat-name) {
+    flex-shrink: 0;
+  }
+}
 
 /* ---- 結算 ---- */
 
@@ -309,4 +383,11 @@
 .cc-result-me td {
   font-weight: 600;
   color: var(--accent);
+}
+
+/* 手機橫放（視窗很矮）：側欄（聊天）移到下面，棋盤和玩家清單才能並排 */
+@media (max-height: 500px) and (orientation: landscape) {
+  .game-layout:has(.cc-play) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

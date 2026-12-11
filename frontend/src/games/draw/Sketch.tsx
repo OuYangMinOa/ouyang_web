@@ -291,7 +291,7 @@ export function Sketch({
 
   return (
     <div className="dg-sketch">
-      <div className={`dg-paper${canDraw ? ` drawing${tool === 'fill' ? ' filling' : ''}` : ''}`}>
+      <div className={`dg-paper fit-grow${canDraw ? ` drawing${tool === 'fill' ? ' filling' : ''}` : ''}`}>
         <canvas
           ref={canvas}
           onPointerDown={down}

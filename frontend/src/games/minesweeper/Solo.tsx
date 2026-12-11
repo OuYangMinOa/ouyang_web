@@ -113,7 +113,8 @@ export function Solo({ modeSwitch }: { modeSwitch: ReactNode }) {
   }
 
   return (
-    <GameLayout>
+    // fit：上面的選項、計數列和下面的紀錄佔多高是量的，格子照剩下的高度縮
+    <GameLayout fit>
       {modeSwitch}
       <div className="ms-top">
         <Segmented value={level} options={LEVEL_OPTIONS} onChange={changeLevel} />

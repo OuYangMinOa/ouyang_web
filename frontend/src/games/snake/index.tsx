@@ -358,7 +358,8 @@ export default function Snake() {
   )
 
   return (
-    <GameLayout side={side}>
+    // fit：觸控的方向鍵也算進去，棋盤縮到按鈕放得下
+    <GameLayout side={side} fit>
       <StatusLine tone={phase === 'over' ? (result?.won ? 'ok' : 'danger') : undefined}>
         分數 {score}
         <span className="snake-best"> · 最高 {Math.max(bestHere, phase === 'over' ? 0 : score)}</span>
