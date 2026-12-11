@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { fitBox } from '../shared/fit'
 import { ChatBox, Countdown, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
 import { GameLayout, Segmented, StatusLine } from '../shared/ui'
 import { useParty, type Party } from '../shared/useParty'
@@ -245,41 +246,51 @@ function Board({ party, view }: { party: PokerParty; view: PokerView }) {
   const n = view.seats.length
   const base = me ?? 0
   const order = Array.from({ length: n }, (_, k) => (base + k) % n)
+  // 還在這手牌局裡：自己的位子就是桌子下面的「你的手牌」，桌上不再畫一格
+  const playing = me !== null && mySeat !== null && !mySeat.out && !ended
+
+  const info = (
+    // 倒數每秒在變，不用一直念
+    <p className="pk-info" aria-live="off">
+      <span>第 {view.hand} 手</span>
+      <span>
+        盲注 {chips(view.smallBlind)}／{chips(view.bigBlind)}
+      </span>
+      {view.blindUpIn !== null && <span>{view.blindUpIn === 1 ? '下一手升盲' : `再 ${view.blindUpIn} 手升盲`}</span>}
+      {view.nextHandIn !== null && (
+        <span>
+          下一手 <Countdown ms={view.nextHandIn} stamp={view} />
+        </span>
+      )}
+    </p>
+  )
 
   return (
     <div className="pk-board">
-      <StatusLine tone={tone}>
-        {status} {view.turn !== null && <Countdown ms={view.endsIn} stamp={view} />}
-      </StatusLine>
-      <p className="pk-info">
-        <span>第 {view.hand} 手</span>
-        <span>
-          盲注 {chips(view.smallBlind)}／{chips(view.bigBlind)}
-        </span>
-        {view.blindUpIn !== null && <span>{view.blindUpIn === 1 ? '下一手升盲' : `再 ${view.blindUpIn} 手升盲`}</span>}
-        {view.nextHandIn !== null && (
-          <span>
-            下一手 <Countdown ms={view.nextHandIn} stamp={view} />
-          </span>
-        )}
-      </p>
-      <div className={`pk-table seats-${n}`}>
-        <Felt view={view} name={name} />
-        <ul className="pk-seats" aria-label="座位">
-          {order.map((seat, k) => {
-            // 從正下方（90°）開始順時針排：下一個行動的人在自己的左手邊
-            const angle = Math.PI / 2 + (k * 2 * Math.PI) / n
-            const style = {
-              '--x': `${50 + 47 * Math.cos(angle)}%`,
-              '--y': `${50 + 44 * Math.sin(angle)}%`,
-            } as CSSProperties
-            return <SeatTile key={seat} party={party} view={view} seat={seat} style={style} />
-          })}
-        </ul>
+      {/* 狀態、牌桌、自己的牌和按鈕放進一個畫面，牌桌跟著縮 */}
+      <div className="pk-play" ref={fitBox}>
+        <StatusLine tone={tone}>
+          {status} {view.turn !== null && <Countdown ms={view.endsIn} stamp={view} />}
+        </StatusLine>
+        <div className={`pk-table fit-grow seats-${n}${playing ? ' playing' : ''}`}>
+          <Felt view={view} name={name} info={info} />
+          <ul className="pk-seats" aria-label="座位">
+            {order.map((seat, k) => {
+              if (playing && seat === me) return null
+              // 從正下方（90°）開始順時針排：下一個行動的人在自己的左手邊
+              const angle = Math.PI / 2 + (k * 2 * Math.PI) / n
+              const style = {
+                '--x': `${50 + 47 * Math.cos(angle)}%`,
+                '--y': `${50 + 44 * Math.sin(angle)}%`,
+              } as CSSProperties
+              return <SeatTile key={seat} party={party} view={view} seat={seat} style={style} />
+            })}
+          </ul>
+        </div>
+        {playing && <MyHand party={party} view={view} no={me} seat={mySeat} />}
+        {mySeat?.out && !ended && <p className="muted pk-note">你輸光了籌碼，在旁邊看到這局結束。</p>}
+        {ended && view.ranking && <Ranking party={party} view={view} name={name} />}
       </div>
-      {mySeat && !mySeat.out && !ended && <MyHand party={party} view={view} seat={mySeat} />}
-      {mySeat?.out && !ended && <p className="muted pk-note">你輸光了籌碼，在旁邊看到這局結束。</p>}
-      {ended && view.ranking && <Ranking party={party} view={view} name={name} />}
       <p className="muted pk-game-no">第 {view.game} 局</p>
     </div>
   )
@@ -294,8 +305,8 @@ function resultText(view: PokerView, name: (seat: number) => string): string {
     .join('；')
 }
 
-/** 桌子中間：公牌、底池 */
-function Felt({ view, name }: { view: PokerView; name: (seat: number) => string }) {
+/** 桌子中間：公牌、底池、第幾手和盲注 */
+function Felt({ view, name, info }: { view: PokerView; name: (seat: number) => string; info: ReactNode }) {
   // 贏家最好的 5 張在公牌上標出來
   const best = new Set(view.results.flatMap((r) => r.best ?? []))
   const slots = Array.from({ length: 5 }, (_, i) => view.board[i] ?? null)
@@ -306,18 +317,20 @@ function Felt({ view, name }: { view: PokerView; name: (seat: number) => string 
           c === null ? <span key={i} className="pk-card slot" aria-hidden /> : <CardFace key={i} card={c} best={best.has(c)} />,
         )}
       </div>
-      <p className="pk-pot">
-        {view.pot > 0 ? (
-          <>
-            底池 <strong>{chips(view.pot)}</strong>
-          </>
-        ) : view.results.length > 0 ? (
-          resultText(view, name)
-        ) : (
-          STREET_NAMES[view.street]
-        )}
-      </p>
-      {view.pot > 0 && <p className="pk-street">{STREET_NAMES[view.street]}</p>}
+      <div className="pk-felt-text">
+        <p className="pk-pot">
+          {view.pot > 0 ? (
+            <>
+              底池 <strong>{chips(view.pot)}</strong> <span className="pk-street">{STREET_NAMES[view.street]}</span>
+            </>
+          ) : view.results.length > 0 ? (
+            resultText(view, name)
+          ) : (
+            STREET_NAMES[view.street]
+          )}
+        </p>
+        {info}
+      </div>
     </div>
   )
 }
@@ -352,7 +365,7 @@ function SeatTile({
         )}
         {view.sb === seat && <span className="chip subtle">小盲</span>}
         {view.bb === seat && <span className="chip subtle">大盲</span>}
-        {player?.bot && <span className="chip subtle">電腦</span>}
+        {player?.bot && <span className="chip subtle pk-bot">電腦</span>}
         {!s.online && <span className="chip subtle">離線</span>}
       </div>
       <div className="pk-seat-body">
@@ -383,40 +396,47 @@ function SeatTile({
   )
 }
 
-/** 自己的底牌、目前牌型和操作 */
-function MyHand({ party, view, seat }: { party: PokerParty; view: PokerView; seat: PokerSeat }) {
+/**
+ * 自己的位子：底牌、目前牌型、籌碼和按鈕。沒輪到你時按鈕也擺著（按不了），加注那一列也留著位置，
+ * 輪到你時版面才不會上下跳
+ */
+function MyHand({ party, view, no, seat }: { party: PokerParty; view: PokerView; no: number; seat: PokerSeat }) {
   const me = view.me
   const best = new Set(me?.best ?? [])
   const turn = me?.turn ?? null
   return (
     <section className={`pk-me${turn ? ' my-turn' : ''}`} aria-label="你的手牌">
-      <div className="pk-me-row">
-        <div className="pk-hole">
-          {seat.cards ? (
-            seat.cards.map((c) => <CardFace key={c} card={c} size="lg" best={best.has(c)} />)
-          ) : (
-            <span className="muted">這手沒有牌</span>
-          )}
-        </div>
-        <div className="pk-me-info">
-          {me && !seat.folded && (
-            <p className="pk-hint">
-              目前：<strong>{me.rank}</strong>
-            </p>
-          )}
-          {seat.folded && <p className="muted">你這手棄牌了</p>}
-          <p>
-            籌碼 <strong>{chips(seat.stack)}</strong>
-            {seat.bet > 0 && <span className="muted">（這輪已下 {chips(seat.bet)}）</span>}
-          </p>
-          {me?.canShow && seat.dealt && (
-            <button type="button" className="secondary" onClick={() => party.act({ type: 'show' })}>
-              亮牌給大家看
-            </button>
-          )}
-        </div>
+      <div className="pk-hole">
+        {seat.cards ? (
+          seat.cards.map((c) => <CardFace key={c} card={c} size="lg" best={best.has(c)} />)
+        ) : (
+          <span className="muted">這手沒有牌</span>
+        )}
       </div>
-      {turn && (
+      <p className="pk-me-info">
+        {view.button === no && (
+          <span className="pk-button" title="按鈕（莊家）">
+            D
+          </span>
+        )}
+        {view.sb === no && <span className="chip subtle">小盲</span>}
+        {view.bb === no && <span className="chip subtle">大盲</span>}
+        {seat.folded ? (
+          <span className="muted">你這手棄牌了</span>
+        ) : (
+          me && (
+            <span className="pk-hint">
+              目前：<strong>{me.rank}</strong>
+            </span>
+          )
+        )}
+        <span>
+          籌碼 <strong>{chips(seat.stack)}</strong>
+          {seat.bet > 0 && <span className="muted">（這輪已下 {chips(seat.bet)}）</span>}
+        </span>
+        {seat.won > 0 && <span className="pk-won">+{chips(seat.won)}</span>}
+      </p>
+      {turn ? (
         <Actions
           key={`${view.hand}-${view.street}-${turn.currentBet}`}
           party={party}
@@ -424,8 +444,43 @@ function MyHand({ party, view, seat }: { party: PokerParty; view: PokerView; sea
           turn={turn}
           bet={seat.bet}
         />
+      ) : (
+        <>
+          <div className="pk-action-buttons">
+            {me?.canShow && seat.dealt ? (
+              <button type="button" className="secondary" onClick={() => party.act({ type: 'show' })}>
+                亮牌給大家看
+              </button>
+            ) : (
+              <button type="button" className="secondary" disabled>
+                {view.turn === null || seat.folded ? '等下一手…' : '等其他人…'}
+              </button>
+            )}
+          </div>
+          <RaiseSpacer />
+        </>
       )}
     </section>
+  )
+}
+
+/** 沒有加注可以選的時候佔著加注那一列的位置（淡淡的、按不到），按鈕不會上下跳 */
+function RaiseSpacer() {
+  return (
+    <div className="pk-raise spacer" aria-hidden inert>
+      <div className="pk-presets">
+        {['最小', '½ 池', '¾ 池', '1 池', '全下'].map((label) => (
+          <button key={label} type="button" className="secondary" disabled>
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="pk-amount">
+        <input type="range" disabled />
+        <input type="number" disabled />
+      </div>
+      <p className="muted pk-range">加注到</p>
+    </div>
   )
 }
 
@@ -456,7 +511,7 @@ function Actions({ party, view, turn, bet }: { party: PokerParty; view: PokerVie
   const callAllIn = turn.toCall > 0 && turn.toCall >= max - bet
 
   return (
-    <div className="pk-actions">
+    <>
       <div className="pk-action-buttons">
         <button type="button" className="danger" onClick={() => send({ type: 'fold' })} disabled={waiting}>
           棄牌
@@ -480,7 +535,7 @@ function Actions({ party, view, turn, bet }: { party: PokerParty; view: PokerVie
           </button>
         )}
       </div>
-      {turn.canRaise && min < max && (
+      {turn.canRaise && min < max ? (
         <div className="pk-raise">
           <div className="pk-presets">
             {presets.map((p) => (
@@ -522,8 +577,10 @@ function Actions({ party, view, turn, bet }: { party: PokerParty; view: PokerVie
             {opening ? '下注' : '加注到'} {chips(min)}～{chips(max)}
           </p>
         </div>
+      ) : (
+        <RaiseSpacer />
       )}
-    </div>
+    </>
   )
 }
 

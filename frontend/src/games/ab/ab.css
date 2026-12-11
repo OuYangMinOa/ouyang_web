@@ -417,3 +417,17 @@
     gap: 6px;
   }
 }
+
+/* 手機橫放（視窗很矮）：數字格和鍵盤矮一點，下面的「放棄」也放得進一個畫面 */
+@media (max-height: 500px) {
+  .ab-slot {
+    height: 52px;
+    font-size: 28px;
+  }
+  .ab-keypad {
+    gap: 6px;
+  }
+  .ab-keypad button {
+    min-height: 44px;
+  }
+}

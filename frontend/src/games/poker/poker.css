@@ -8,11 +8,18 @@
 }
 
 .pk-board {
-  /* 牌桌照這一欄的寬度決定要畫成橢圓桌還是清單 */
-  container-type: inline-size;
+  /* 牌桌照這一欄的寬度決定要畫成橢圓桌還是清單（有名字：牌桌自己也是容器，裡面的規則要看的是這一欄） */
+  container: pk-board / inline-size;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+}
+/* 狀態、牌桌、自己的牌和按鈕：放進標題列底下剩的高度（shared/fit.ts），牌桌（.fit-grow）跟著縮 */
+.pk-play {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   min-width: 0;
 }
 .pk-board .game-status {
@@ -111,33 +118,44 @@
 /* ---- 牌桌：寬的時候是橢圓形桌子、座位繞一圈；窄的時候公牌在上、座位排成清單 ---- */
 
 .pk-table {
+  --grow-min: 150px;
+  --grow-max: 400px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
+/* 清單：桌子在上（公牌左邊、底池和盲注右邊），多出來的高度給桌子 */
 .pk-felt {
+  flex: 1 0 auto;
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 120px;
-  padding: 14px 10px;
+  gap: 6px 14px;
+  padding: 8px 10px;
   border-radius: 16px;
   background: var(--felt);
   color: var(--on-felt);
   box-shadow: inset 0 0 0 4px color-mix(in srgb, var(--on-felt) 12%, transparent);
   text-align: center;
 }
+.pk-felt .pk-card {
+  --w: 38px;
+}
 .pk-board-cards {
   display: flex;
-  flex-wrap: wrap;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
 }
-.pk-pot,
-.pk-street {
+.pk-felt-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.pk-pot {
   margin: 0;
   font-size: 14px;
   overflow-wrap: anywhere;
@@ -149,8 +167,18 @@
   font-size: 12px;
   opacity: 0.8;
 }
+.pk-felt .pk-info {
+  gap: 0 10px;
+  color: inherit;
+  font-size: 12px;
+  opacity: 0.85;
+}
 
+/* 人多、畫面又矮的時候座位清單自己捲，按鈕不會被擠出畫面 */
 .pk-seats {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -265,61 +293,177 @@
   font-size: 12px;
 }
 
-/* 夠寬：橢圓形的桌子，座位照角度擺在桌邊（--x、--y 是 index.tsx 算的百分比） */
-@container (min-width: 640px) {
+/*
+ * 手機：公牌小一點，底池和盲注擺在公牌右邊。座位一排三格、每格兩行（名字和籌碼一行，下注和動作一行）：
+ * 「電腦」「小盲」「大盲」的標籤讓位給名字（下注那行寫了「小盲 10」），
+ * 蓋著的牌不畫（棄牌的人整格變淡，看得出誰還在），攤牌時翻開的牌才畫
+ */
+@container pk-board (max-width: 480px) {
+  .pk-felt {
+    flex-wrap: nowrap;
+    gap: 10px;
+  }
+  .pk-felt .pk-card {
+    --w: 34px;
+  }
+  .pk-felt-text {
+    flex: 1 1 0;
+  }
+  .pk-seat-cards:not(:has(.pk-card:not(.back))) {
+    display: none;
+  }
+  .pk-seats {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 6px;
+  }
+  .pk-seat {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'head body'
+      'foot foot';
+    gap: 2px 4px;
+    padding: 4px 6px;
+    font-size: 13px;
+  }
+  .pk-seat.turn,
+  .pk-seat.won {
+    padding: 3px 5px;
+  }
+  .pk-seat-head {
+    grid-area: head;
+    flex-wrap: nowrap;
+    gap: 2px 4px;
+  }
+  .pk-seat-body {
+    grid-area: body;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .pk-seat-foot {
+    grid-area: foot;
+  }
+  .pk-seat .pk-button {
+    width: 16px;
+    height: 16px;
+    font-size: 10px;
+  }
+  .pk-seat-head .chip {
+    display: none;
+  }
+  .pk-seat-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pk-seat-head > :not(.pk-seat-name) {
+    flex-shrink: 0;
+  }
+  .pk-seat-foot {
+    min-height: 18px;
+  }
+}
+
+/*
+ * 夠寬：橢圓形的桌子，座位照角度擺在桌邊（--x、--y 是 index.tsx 算的百分比）。
+ * 桌子的高度是 .fit-grow 算的（畫面剩多少），寬度最多是高度的 1.9 倍，再寬就置中；桌上的東西跟著桌子的大小縮放
+ */
+@container pk-board (min-width: 640px) {
   .pk-table {
+    --grow-min: 250px;
+    --grow-max: 520px;
+    /* 跟 .fit-grow 的高度同一個算式 */
+    --pk-h: clamp(var(--grow-min), calc(var(--game-vh, 100dvh) - var(--fit-rest, 0px)), var(--grow-max));
+    --seat-w: clamp(104px, 21cqw, 136px);
     position: relative;
     display: block;
-    aspect-ratio: 16 / 11;
     width: 100%;
-    max-width: 900px;
-    /* 最上面、最下面的座位會超出桌子一點 */
-    margin: 36px auto;
+    max-width: calc(var(--pk-h) * 1.9);
+    margin-inline: auto;
   }
   .pk-table.seats-7,
   .pk-table.seats-8,
   .pk-table.seats-9 {
-    aspect-ratio: 4 / 3;
+    --seat-w: clamp(96px, 17cqw, 118px);
   }
   .pk-felt {
     position: absolute;
-    inset: 13% 11%;
-    min-height: 0;
+    inset: 12% 10%;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 4px;
     border-radius: 50%;
-    border: 10px solid var(--felt-rim);
-    padding: 8% 12%;
+    border: clamp(6px, 2.4cqh, 10px) solid var(--felt-rim);
+    padding: 3% 8%;
+  }
+  /* 自己的位子在桌子下面（你的手牌），桌子下半部是空的：公牌往下放，上面的座位才不會蓋到 */
+  .pk-table.playing .pk-felt {
+    padding-top: 14cqh;
+  }
+  .pk-felt .pk-card {
+    --w: clamp(32px, 13cqh, 50px);
+  }
+  .pk-board-cards {
+    gap: 6px;
   }
   .pk-seats {
     display: block;
     position: absolute;
     inset: 0;
+    overflow: visible;
     pointer-events: none;
   }
   .pk-seat {
     position: absolute;
-    /* 夾在桌子範圍內，左右兩邊的座位不會超出去造成橫向捲動 */
-    left: clamp(70px, var(--x), calc(100% - 70px));
-    top: clamp(40px, var(--y), calc(100% - 40px));
-    width: 136px;
+    /* 夾在桌子範圍內，左右兩邊的座位不會超出去造成橫向捲動，上下的不會超出桌子（一格固定三行，約 92px 高） */
+    left: clamp(calc(var(--seat-w) / 2 + 2px), var(--x), calc(100% - var(--seat-w) / 2 - 2px));
+    top: clamp(47px, var(--y), calc(100% - 47px));
+    width: var(--seat-w);
     transform: translate(-50%, -50%);
     pointer-events: auto;
     box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
   }
+  /* 名字那行不換行（太長就省略），「電腦」標籤省掉，每格一樣高 */
+  .pk-seat-head {
+    flex-wrap: nowrap;
+  }
+  .pk-seat-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pk-seat-head > :not(.pk-seat-name) {
+    flex-shrink: 0;
+  }
+  .pk-seat-head .pk-bot {
+    display: none;
+  }
+  .pk-seat-foot {
+    flex-wrap: nowrap;
+    overflow: hidden;
+    white-space: nowrap;
+  }
   .pk-table.seats-7 .pk-seat,
   .pk-table.seats-8 .pk-seat,
   .pk-table.seats-9 .pk-seat {
-    width: 118px;
     font-size: 13px;
   }
 }
 
-/* ---- 自己的手牌和操作 ---- */
+/* ---- 自己的手牌和操作：底牌在左；右邊上面一行牌型和籌碼、下面按鈕；最下面一列加注 ---- */
 
 .pk-me {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    'hole info'
+    'hole buttons'
+    'raise raise';
+  align-items: center;
+  gap: 6px 14px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
@@ -327,26 +471,28 @@
 }
 .pk-me.my-turn {
   border: 2px solid var(--accent);
-  padding: 11px;
-}
-.pk-me-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 16px;
+  padding: 9px 11px;
 }
 .pk-hole {
+  grid-area: hole;
   display: flex;
   gap: 6px;
 }
-.pk-me-info {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  color: var(--text-h);
+.pk-hole .pk-card.lg {
+  --w: 54px;
 }
-.pk-me-info p {
+.pk-me-info {
+  grid-area: info;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-h);
+  font-size: 14px;
+}
+.pk-me-info .chip {
   margin: 0;
 }
 .pk-hint strong {
@@ -354,65 +500,106 @@
   font-size: 18px;
 }
 
-.pk-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
+/* 按鈕：一到三顆平分一排 */
 .pk-action-buttons {
+  grid-area: buttons;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .pk-action-buttons button {
-  min-height: 48px;
+  min-height: 46px;
   padding-inline: 8px;
   font-weight: 600;
+  line-height: 1.2;
 }
+/* 加注：快捷鍵、拉桿和金額排一列，放不下才換行 */
 .pk-raise {
+  grid-area: raise;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+/* 沒輪到你、不能加注的時候：位置留著，淡淡的按不了 */
+.pk-raise.spacer {
+  opacity: 0.45;
 }
 .pk-presets {
+  flex: 1 1 260px;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
 }
 .pk-presets button {
   min-height: 40px;
-  padding-inline: 4px;
+  padding-inline: 2px;
 }
 .pk-presets button.active {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-@media (max-width: 420px) {
-  .pk-presets {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
 .pk-amount {
+  flex: 1 1 220px;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 8px;
+  min-width: 0;
 }
 .pk-amount input[type='range'] {
-  flex: 1 1 180px;
+  flex: 1 1 auto;
+  min-width: 60px;
   min-height: 40px;
   padding: 0;
   border: 0;
   accent-color: var(--accent);
 }
 .pk-amount input[type='number'] {
-  flex: 0 1 130px;
+  flex: 0 0 96px;
+  width: 96px;
+  min-width: 0;
+  box-sizing: border-box;
   font-size: 16px;
   font-variant-numeric: tabular-nums;
 }
 .pk-range {
+  flex: 0 0 auto;
   margin: 0;
   font-size: 13px;
+  white-space: nowrap;
+}
+/* 手機：牌型和籌碼一行在上，底牌和按鈕並排，加注的快捷鍵一排、拉桿一排 */
+@container pk-board (max-width: 480px) {
+  .pk-me {
+    grid-template-areas:
+      'info info'
+      'hole buttons'
+      'raise raise';
+    gap: 6px 10px;
+    padding: 8px;
+  }
+  .pk-me.my-turn {
+    padding: 7px;
+  }
+  .pk-hole {
+    gap: 4px;
+  }
+  .pk-hole .pk-card.lg {
+    --w: 42px;
+  }
+  .pk-action-buttons {
+    gap: 6px;
+  }
+  .pk-action-buttons button {
+    min-height: 44px;
+    padding-inline: 4px;
+    font-size: 14px;
+  }
+  .pk-range {
+    display: none;
+  }
 }
 
 /* ---- 行動紀錄 ---- */
@@ -475,4 +662,54 @@
 }
 .pk-result-me td.primary {
   color: var(--accent);
+}
+
+/*
+ * 手機橫放（視窗很矮）：上下疊放不下，改成左邊牌桌、右邊自己的手牌和按鈕（結束時是結果）；
+ * 側欄（行動紀錄、聊天）移到下面，主畫面才有整個寬度。右邊比較窄，手牌區用手機的排法
+ */
+@media (max-height: 500px) and (orientation: landscape) {
+  .game-layout:has(.pk-play) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pk-play {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    /* 右邊比左邊高的部分給最後一列，左邊不會被撐開 */
+    grid-template-rows: repeat(3, auto) minmax(0, 1fr);
+    align-items: start;
+    column-gap: 12px;
+  }
+  .pk-play > * {
+    grid-column: 1;
+  }
+  .pk-play > .game-status {
+    grid-column: 1 / -1;
+  }
+  .pk-play > :is(.pk-me, .pk-result) {
+    grid-column: 2;
+    grid-row: 2 / -1;
+  }
+  .pk-me {
+    grid-template-areas:
+      'info info'
+      'hole buttons'
+      'raise raise';
+    gap: 6px 10px;
+    padding: 8px;
+  }
+  .pk-me.my-turn {
+    padding: 7px;
+  }
+  .pk-hole .pk-card.lg {
+    --w: 42px;
+  }
+  .pk-action-buttons button {
+    min-height: 44px;
+    padding-inline: 4px;
+    font-size: 14px;
+  }
+  .pk-range {
+    display: none;
+  }
 }

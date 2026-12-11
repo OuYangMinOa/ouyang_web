@@ -254,6 +254,7 @@ export default function Chess() {
 
   return (
     <GameLayout
+      fit
       side={
         <>
           <Segmented

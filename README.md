@@ -148,8 +148,13 @@ cd ~/ouyang_web/<env> && docker compose exec -T app /app/backend create-admin ad
 
 ## 小遊戲線上對戰
 
-> 遊戲頁的盤面大小用 `games.css` 的 `--game-vh`（視窗扣掉頁首和標題列後剩的高度）或 `--board-vh`（再扣掉一行狀態和一排按鈕）來算，
-> 不要寫死 `100dvh - …`，整個遊戲才不用捲動就看得完（在遊戲室裡、窄螢幕標題列換成兩行也一樣）。
+> 遊戲頁的盤面大小用 `games.css` 的 `--game-vh`（視窗扣掉頁首和標題列後剩的高度）來算，不要寫死 `100dvh - …`，
+> 整個遊戲（狀態、對手、桌面、自己的手牌和按鈕）才不用捲動就看得完（在遊戲室裡、窄螢幕標題列換成兩行也一樣）。
+> 盤面上下還有別的東西時用 `frontend/src/games/shared/fit.ts`：主畫面的外框掛 `ref={fitBox}`（或 `<GameLayout fit>`），
+> 可以縮的那一塊（桌面、牌桌、盤面）加 `.fit-grow`，其他東西佔多高會量出來寫進 `--fit-rest`，`.fit-grow` 照「`--game-vh` − `--fit-rest`」縮放
+> （用 `--grow-min`／`--grow-max` 設上下限）；方形棋盤的 `.board-box` 寬度用 `--board-vh`，有量就照量的，沒量就估一行狀態和一排按鈕。
+> 可以留在畫面外、往下捲才看的東西（大逃殺窄螢幕時其他玩家的小盤面、KO 訊息）放進標了 `.fit-below` 的子元素，只量到它上面。
+> 不是自己回合時按鈕照樣排著（停用），輪到誰都不會整個版面跳一下。手機橫放（視窗高度 500px 以下）時頁首不黏在上面，往下捲就整個是遊戲畫面。
 
 後端只負責轉送訊息，不懂遊戲規則；規則由兩端各自執行（`frontend/src/games/shared/useRoom.ts`、`backend/src/games.rs`）。不需要登入，但登入後會用帳號認座位。
 

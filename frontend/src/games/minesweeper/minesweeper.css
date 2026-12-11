@@ -9,6 +9,23 @@
 .ms-top .segmented-field {
   flex: 1 1 220px;
 }
+/* 手機：難度和挖開／插旗並排成一行（按鈕縮窄），棋盤才放得下 */
+@media (max-width: 480px) {
+  .ms-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .ms-top .segmented {
+    flex-wrap: nowrap;
+  }
+  .ms-top .segmented button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-inline: 4px;
+    white-space: nowrap;
+  }
+}
 
 .ms-bar {
   display: flex;
@@ -47,12 +64,15 @@
 
 .ms-board {
   --gap: 1px;
-  /* 依容器寬度和標題列底下剩的高度（扣掉上面的選項和計數列）算格子大小，但至少 30px 好點、最多 44px */
+  /*
+   * 依容器寬度和標題列底下剩的高度（扣掉上面的選項、計數列和下面的紀錄：單人模式是 shared/fit.ts 量的 --fit-rest，
+   * 競速沒有量、用估的）算格子大小，但至少 30px 好點（用滑鼠的 22px）、最多 44px
+   */
   --cs: clamp(
-    30px,
+    var(--cs-min, 30px),
     min(
       calc((100cqw - 6px - (var(--cols) - 1) * var(--gap)) / var(--cols)),
-      calc((var(--game-vh, 100dvh) - 236px - (var(--rows) - 1) * var(--gap)) / var(--rows))
+      calc((var(--game-vh, 100dvh) - var(--fit-rest, 236px) - 6px - (var(--rows) - 1) * var(--gap)) / var(--rows))
     ),
     44px
   );
@@ -72,6 +92,17 @@
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
+}
+/* .fit-grow 只是讓 fitBox 認得它；高度照格子 */
+.ms-board.fit-grow {
+  height: auto;
+  container-type: normal;
+}
+/* 用滑鼠點得準，格子可以小一點，矮的筆電螢幕也放得下 */
+@media (hover: hover) and (pointer: fine) {
+  .ms-board {
+    --cs-min: 22px;
+  }
 }
 
 .ms-cell {
@@ -318,4 +349,25 @@
 }
 .ms-mini.heat > span.h2 {
   background: color-mix(in srgb, var(--accent) 50%, var(--cell));
+}
+
+/*
+ * 手機橫放（視窗很矮）：選項、計數列、狀態和紀錄排在左邊，棋盤在右邊、照整個高度算格子大小
+ */
+@media (max-height: 500px) and (orientation: landscape) {
+  .game-main:has(> .ms-scroll) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    /* 左邊五樣各佔一列，棋盤比它們加起來高的部分給最後一列，左邊不會被撐開 */
+    grid-template-rows: repeat(5, auto) minmax(0, 1fr);
+    align-items: start;
+    column-gap: 16px;
+  }
+  .game-main:has(> .ms-scroll) > * {
+    grid-column: 1;
+  }
+  .game-main:has(> .ms-scroll) > .ms-scroll {
+    grid-column: 2;
+    grid-row: 1 / -1;
+  }
 }

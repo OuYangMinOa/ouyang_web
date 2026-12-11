@@ -75,3 +75,36 @@
   }
 }
 
+/*
+ * 手機橫放（觸控、視窗很矮）：方向鍵放到棋盤右邊，不然棋盤底下放不下；側欄移到下面，主畫面才有整個寬度
+ */
+@media (max-height: 500px) and (orientation: landscape) and (not ((hover: hover) and (pointer: fine))) {
+  .game-layout:has(.snake-dpad) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .game-main:has(> .snake-dpad) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-areas:
+      'status status status'
+      '. board dpad'
+      'tools tools tools';
+    align-items: end;
+  }
+  .game-main:has(> .snake-dpad) > .game-status {
+    grid-area: status;
+  }
+  .game-main:has(> .snake-dpad) > .snake-board {
+    grid-area: board;
+    width: max(200px, var(--board-vh));
+    min-width: 0;
+  }
+  .game-main:has(> .snake-dpad) > .snake-dpad {
+    grid-area: dpad;
+    justify-content: start;
+  }
+  .game-main:has(> .snake-dpad) > .game-toolbar {
+    grid-area: tools;
+  }
+}
+

@@ -290,10 +290,12 @@ export function Playfield({ game, running, keys, hooks, overlay, flash, info, op
 
   return (
     <div className="puyo-play">
-      <div className={`puyo-field${opponent ? ' versus' : ''}`}>
+      <div className={`puyo-field${opponent ? ' versus' : ''}${info ? ' with-info' : ''}`}>
+        {/* 大逃殺的徽章、攻擊加成、被幾個人瞄準：放盤面左邊（像俄羅斯方塊放 HOLD 那一側），NEXT 那一欄才不會比盤面高 */}
+        {info && <div className="puyo-info">{info}</div>}
         <div className="puyo-side">
           {opponent && <span className="puyo-label">YOU</span>}
-          <div className="puyo-board-box">
+          <div className="puyo-board-box fit-grow">
             <canvas ref={boardRef} className="puyo-board" aria-label="魔法氣泡盤面" />
             {flash && <div className="game-flash">{flash}</div>}
             {overlay}
@@ -302,7 +304,6 @@ export function Playfield({ game, running, keys, hooks, overlay, flash, info, op
         <div className="puyo-col">
           <span className="puyo-label">NEXT</span>
           <canvas ref={nextRef} className="puyo-next" aria-label="接下來的氣泡" />
-          {info}
         </div>
         {opponent}
       </div>

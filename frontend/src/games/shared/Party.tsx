@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router'
 import { useAuth } from '../../auth'
 import { useInLobbyRoom, useLobbyWatch } from '../lobby/useLobby'
 import { useInvite } from './share'
-import { Segmented } from './ui'
+import { InGameHead, Segmented } from './ui'
 import { loadPartyName, MAX_CHAT, MAX_NAME, type AnyParty } from './useParty'
 import './party.css'
 
@@ -174,35 +174,39 @@ export function PartyHeader({
   if (inLobby) {
     if (!extra && !party.error) return null
     return (
-      <div className="party-header in-lobby">
-        <div className="game-toolbar">
-          {recover}
-          {extra}
+      <InGameHead>
+        <div className="party-header in-lobby">
+          <div className="game-toolbar">
+            {recover}
+            {extra}
+          </div>
+          {party.error && <p className="error">{party.error}</p>}
         </div>
-        {party.error && <p className="error">{party.error}</p>}
-      </div>
+      </InGameHead>
     )
   }
 
   return (
-    <div className="party-header">
-      <div className="room-code">
-        <span className="muted">房間</span>
-        <strong>{party.code}</strong>
-        {party.code && !party.connected && !party.error && <span className="muted">連線中…</span>}
+    <InGameHead>
+      <div className="party-header">
+        <div className="room-code">
+          <span className="muted">房間</span>
+          <strong>{party.code}</strong>
+          {party.code && !party.connected && !party.error && <span className="muted">連線中…</span>}
+        </div>
+        <div className="game-toolbar">
+          {recover}
+          {extra}
+          <button type="button" className="secondary" onClick={invite.share}>
+            {invite.copied ? '已複製連結' : '邀請朋友'}
+          </button>
+          <button type="button" className="secondary" onClick={party.leave}>
+            離開房間
+          </button>
+        </div>
+        {party.error && <p className="error">{party.error}</p>}
       </div>
-      <div className="game-toolbar">
-        {recover}
-        {extra}
-        <button type="button" className="secondary" onClick={invite.share}>
-          {invite.copied ? '已複製連結' : '邀請朋友'}
-        </button>
-        <button type="button" className="secondary" onClick={party.leave}>
-          離開房間
-        </button>
-      </div>
-      {party.error && <p className="error">{party.error}</p>}
-    </div>
+    </InGameHead>
   )
 }
 

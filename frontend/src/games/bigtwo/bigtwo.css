@@ -13,6 +13,13 @@
   gap: 12px;
   min-width: 0;
 }
+/* 狀態到自己的手牌：放進標題列底下剩的高度（shared/fit.ts），桌子中間（.fit-grow）跟著縮 */
+.b2-play {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
 .b2-board .game-status {
   display: flex;
   flex-wrap: wrap;
@@ -73,10 +80,10 @@
   line-height: 1;
 }
 .b2-card.small {
-  --w: 44px;
+  --w: var(--b2-table-w, 44px);
 }
 
-/* ---- 其他玩家 ---- */
+/* ---- 其他玩家：名字一行、張數和分數一行、上一手一行 ---- */
 
 .b2-seats {
   list-style: none;
@@ -97,9 +104,9 @@
 .b2-seat {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
-  padding: 8px 10px;
+  padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
@@ -107,32 +114,49 @@
 }
 .b2-seat.turn {
   border: 2px solid var(--accent);
-  padding: 7px 9px;
+  padding: 5px 9px;
 }
 .b2-seat.won {
   border: 2px solid var(--ok);
-  padding: 7px 9px;
+  padding: 5px 9px;
 }
 .b2-seat-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
   gap: 2px 6px;
   min-width: 0;
 }
 .b2-seat-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 600;
-  overflow-wrap: anywhere;
 }
 .b2-seat-pos {
+  flex-shrink: 0;
   font-size: 12px;
   color: var(--text);
+}
+.b2-seat-head .chip {
+  flex-shrink: 0;
+  margin: 0;
+  font-size: 12px;
 }
 .b2-seat-count {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 14px;
+}
+/* 手機上一格很窄：「電腦」標籤讓位給名字 */
+@media (max-width: 480px) {
+  .b2-seat {
+    padding-inline: 8px;
+  }
+  .b2-seat-head .chip {
+    display: none;
+  }
 }
 /* 牌背：小小一張，斜線花紋 */
 .b2-back {
@@ -151,22 +175,29 @@
   color: var(--danger);
   font-weight: 700;
 }
-.b2-seat-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  font-size: 13px;
-}
-.b2-seat-chips .chip {
-  margin: 0;
-}
 .b2-total {
+  margin-left: auto;
   color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
 }
 .b2-seat-last {
-  min-height: 24px;
+  min-height: 22px;
   font-size: 14px;
+}
+.b2-seat-kind {
+  display: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+/* 一格太窄放不下三張以上的小牌：改寫牌型，格子不會變高 */
+@media (max-width: 600px) {
+  .b2-seat-last:has(.b2-mini:nth-child(3)) .b2-mini-cards {
+    display: none;
+  }
+  .b2-seat-last:has(.b2-mini:nth-child(3)) .b2-seat-kind {
+    display: inline;
+  }
 }
 .b2-pass {
   display: inline-block;
@@ -198,16 +229,19 @@
   color: var(--card-red);
 }
 
-/* ---- 桌子中間 ---- */
+/* ---- 桌子中間：高度跟著畫面縮（.fit-grow），桌上的牌跟著桌子的高度 ---- */
 
 .b2-felt {
+  --grow-min: 88px;
+  --grow-max: 176px;
+  /* 桌上的牌多寬：桌子的高度扣掉下面那行字 */
+  --b2-table-w: clamp(30px, calc((100cqh - 40px) / 1.4), 52px);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 130px;
-  padding: 14px 10px;
+  gap: 6px;
+  padding: 10px;
   border-radius: 16px;
   background: var(--felt);
   color: var(--on-felt);
@@ -231,15 +265,19 @@
   opacity: 0.35;
 }
 
-/* ---- 自己的手牌：牌疊在一起，每張露出 --b2-card-step 寬（手機約 42px，夠手指點）；放不下就換第二排 ---- */
+/*
+ * ---- 自己的手牌：牌疊在一起排成一排，每張露出 --b2-card-step 寬；放不下一排時疊密一點（最少露出 20px，
+ * 左上角的點數和花色還看得到、手指點得到），再放不下才換第二排 ----
+ */
 
 .b2-hand-area {
   --b2-card-w: 64px;
   --b2-card-step: 44px;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: 8px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
@@ -247,16 +285,22 @@
 }
 .b2-hand-area.my-turn {
   border: 2px solid var(--accent);
-  padding: 11px;
+  padding: 9px 11px;
+}
+@media (max-height: 760px) {
+  .b2-hand-area {
+    --b2-card-w: 58px;
+    --b2-card-step: 40px;
+  }
 }
 @media (max-width: 600px) {
   .b2-hand-area {
-    --b2-card-w: 52px;
+    --b2-card-w: 48px;
     --b2-card-step: 40px;
-    padding: 10px 6px;
+    padding: 8px 6px;
   }
   .b2-hand-area.my-turn {
-    padding: 9px 5px;
+    padding: 7px 5px;
   }
 }
 .b2-me {
@@ -267,15 +311,36 @@
   color: var(--text-h);
   font-size: 14px;
 }
+/* 手牌排序：同一行靠右的兩個小按鈕 */
+.b2-sort {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.b2-sort button {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-h);
+  font-size: 13px;
+}
+.b2-sort button.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
 .b2-hand {
+  /* 一排放得下的話每張露出多少：手牌框的寬度扣掉最後一張整張，平分給其他張 */
+  --b2-fit: clamp(20px, calc((100cqw - var(--b2-card-w) - 4px) / max(1, var(--n, 1) - 1)), var(--b2-card-step));
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   row-gap: 16px;
-  padding: 14px 0 4px calc(var(--b2-card-w) - var(--b2-card-step));
+  padding: 14px 0 4px calc(var(--b2-card-w) - var(--b2-fit));
 }
 .b2-hand .b2-card {
-  margin-left: calc(var(--b2-card-step) - var(--b2-card-w));
+  margin-left: calc(var(--b2-fit) - var(--b2-card-w));
   cursor: pointer;
   transition: transform 0.12s ease;
 }
@@ -306,15 +371,23 @@
   min-height: 44px;
   padding-inline: 6px;
 }
+/* 手機上四個按鈕還是排一行，字小一點 */
 @media (max-width: 420px) {
   .b2-controls {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .b2-controls button {
+    padding-inline: 2px;
+    font-size: 14px;
   }
 }
 .b2-note {
   margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   text-align: center;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 /* ---- 結算 ---- */
@@ -365,5 +438,33 @@
 @media (max-width: 640px) {
   .b2-result table.responsive td {
     flex-wrap: wrap;
+  }
+}
+
+/*
+ * 手機橫放（視窗很矮）：上下疊放不下，改成左邊對手和桌子、右邊自己的手牌（結束時是結果）；
+ * 側欄（聊天）移到下面，主畫面才有整個寬度
+ */
+@media (max-height: 500px) and (orientation: landscape) {
+  .game-layout:has(.b2-play) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .b2-play {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    /* 右邊比左邊高的部分給最後一列，左邊的對手、桌子之間不會被撐開 */
+    grid-template-rows: repeat(3, auto) minmax(0, 1fr);
+    align-items: start;
+    column-gap: 12px;
+  }
+  .b2-play > * {
+    grid-column: 1;
+  }
+  .b2-play > .game-status {
+    grid-column: 1 / -1;
+  }
+  .b2-play > :is(.b2-hand-area, .b2-result) {
+    grid-column: 2;
+    grid-row: 2 / -1;
   }
 }

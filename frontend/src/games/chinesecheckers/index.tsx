@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { fitBox } from '../shared/fit'
 import { ChatBox, Countdown, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
 import { GameLayout, Segmented, StatusLine } from '../shared/ui'
 import { useParty, type Party } from '../shared/useParty'
@@ -248,29 +249,34 @@ function Game({ party, view }: { party: CcParty; view: CcView }) {
 
   return (
     <div className="cc-game">
-      <StatusLine tone={tone}>
-        {status} {!ended && myRank === null && <Countdown ms={view.endsIn} stamp={view} />}
-      </StatusLine>
-      <div className="board-box cc-box">
-        <Board view={view} me={me} selected={selected} dests={dests} active={myTurn && !waiting} onTap={tap} />
+      {/* 狀態、棋盤和玩家放進一個畫面：寬的時候玩家在棋盤右邊，窄的時候在下面；棋盤用剩下的高度 */}
+      <div className="cc-play" ref={fitBox}>
+        <StatusLine tone={tone}>
+          {status} {!ended && myRank === null && <Countdown ms={view.endsIn} stamp={view} />}
+        </StatusLine>
+        <div className="board-box cc-box fit-grow">
+          <Board view={view} me={me} selected={selected} dests={dests} active={myTurn && !waiting} onTap={tap} />
+        </div>
+        <div className="cc-aside">
+          <div className="cc-under">
+            <p className="muted cc-hint">
+              {me !== null && (
+                <>
+                  你是<span className={`cc-dot cc-seat-${me}`} aria-hidden />
+                  {colorName(me)}色。
+                </>
+              )}
+              {lastText && `上一手：${lastText}。`}
+            </p>
+            {selected !== null && (
+              <button type="button" className="secondary" onClick={() => setPicked(null)}>
+                取消選取
+              </button>
+            )}
+          </div>
+          <SeatList party={party} view={view} name={name} />
+        </div>
       </div>
-      <div className="cc-under">
-        <p className="muted cc-hint">
-          {me !== null && (
-            <>
-              你是<span className={`cc-dot cc-seat-${me}`} aria-hidden />
-              {colorName(me)}色。
-            </>
-          )}
-          {lastText && `上一手：${lastText}。`}
-        </p>
-        {selected !== null && (
-          <button type="button" className="secondary" onClick={() => setPicked(null)}>
-            取消選取
-          </button>
-        )}
-      </div>
-      <SeatList party={party} view={view} name={name} />
       {ended && view.result && <Result party={party} view={view} name={name} />}
       <p className="muted cc-game-no">第 {view.game} 局</p>
     </div>
@@ -474,7 +480,7 @@ function SeatList({ party, view, name }: { party: CcParty; view: CcView; name: N
             <div className="cc-seat-head">
               <span className="cc-dot" aria-hidden />
               <span className="cc-seat-name">{name(seat)}</span>
-              <span className="muted">{colorName(seat)}</span>
+              <span className="muted cc-seat-color">{colorName(seat)}</span>
               {s.rank !== null && <span className="cc-rank">第 {s.rank} 名</span>}
             </div>
             <div className="cc-progress" role="progressbar" aria-valuenow={s.progress} aria-valuemin={0} aria-valuemax={100} aria-label={`${name(seat)} 的進度`}>
@@ -484,10 +490,10 @@ function SeatList({ party, view, name }: { party: CcParty; view: CcView; name: N
               <span>
                 目標 {s.home}/{PIECES}
               </span>
-              <span>
+              <span className="cc-seat-more">
                 {s.moves}/{view.moveLimit} 手
               </span>
-              <span>贏 {s.wins} 局</span>
+              <span className="cc-seat-more">贏 {s.wins} 局</span>
               {player?.bot && <span className="chip subtle">電腦</span>}
               {!s.online && <span className="chip subtle">離線</span>}
             </div>

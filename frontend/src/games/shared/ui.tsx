@@ -1,5 +1,8 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import Icon from '../../music/Icon'
+import { fitBox } from './fit'
+import { HeadSlotContext } from './headSlot'
 import type { MusicControl } from './music'
 
 export type Option<T> = { value: T; label: ReactNode; disabled?: boolean }
@@ -45,11 +48,20 @@ export function Segmented<T extends string | number>({
   )
 }
 
+/** 房間列（代碼、邀請、離開）：遊戲頁有標題列就放進標題列，全螢幕的遊戲沒有標題列就留在原地 */
+export function InGameHead({ children }: { children: ReactNode }) {
+  const slot = useContext(HeadSlotContext)
+  return slot ? createPortal(children, slot) : children
+}
+
 /** 遊戲主畫面 + 側邊欄；桌機並排，手機上下排（側邊欄在下面） */
-export function GameLayout({ children, side }: { children: ReactNode; side?: ReactNode }) {
+export function GameLayout({ children, side, fit }: { children: ReactNode; side?: ReactNode; fit?: boolean }) {
   return (
     <div className={`game-layout${side ? '' : ' single'}`}>
-      <div className="game-main">{children}</div>
+      {/* fit：主畫面放進一個畫面，裡面的 .fit-grow（盤面）照剩下的高度縮放（shared/fit.ts） */}
+      <div className="game-main" ref={fit ? fitBox : undefined}>
+        {children}
+      </div>
       {side && <aside className="game-side">{side}</aside>}
     </div>
   )
@@ -155,7 +167,8 @@ export function MusicButton({ music }: { music: MusicControl }) {
 export function SfxButton({ sfx }: { sfx: { enabled: boolean; toggle: () => void } }) {
   return (
     <button type="button" className="secondary" onClick={sfx.toggle} aria-pressed={sfx.enabled}>
-      {sfx.enabled ? '🔊 音效：開' : '🔈 音效：關'}
+      {sfx.enabled ? '🔊' : '🔈'} <span className="sfx-label">音效：</span>
+      {sfx.enabled ? '開' : '關'}
     </button>
   )
 }

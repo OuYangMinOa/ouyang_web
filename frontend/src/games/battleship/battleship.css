@@ -17,6 +17,11 @@
   flex-direction: column;
   gap: 6px;
 }
+/* .fit-grow 只是讓 fitBox 認得大的那片；高度照海域，不用 .fit-grow 的固定高度 */
+.bs-board.fit-grow {
+  height: auto;
+  container-type: inline-size;
+}
 .bs-board-head {
   display: flex;
   align-items: center;
@@ -48,10 +53,10 @@
   .bs-board.primary {
     order: 0;
   }
-  /* 小的那片只是讓人看一眼，不能點，免得誤觸開砲 */
+  /* 小的那片只是讓人看一眼，不能點，免得誤觸開砲；視窗矮的時候再小一點，大的那片和按鈕才放得下 */
   .bs-board.secondary {
     order: 1;
-    width: min(62%, 240px);
+    width: min(62%, clamp(140px, calc(var(--game-vh) * 0.3), 240px));
     margin: 0 auto;
   }
   .bs-board.secondary .bs-grid {
@@ -69,6 +74,17 @@
     content: none;
   }
 }
+/*
+ * 一大一小還放不下（視窗矮）：小的那片只留標題和「放大」，大的那片才夠大、好點；
+ * 對手開砲時大的那片本來就會自動換成自己的海域，看得到砲彈落在哪裡
+ */
+@media (max-height: 800px) {
+  @container bs-field (max-width: 559px) {
+    .bs-board.secondary .bs-grid {
+      display: none;
+    }
+  }
+}
 
 /* 一片海域：左上角留給座標，格子依寬度縮放，永遠是正方形 */
 .bs-grid {
@@ -76,8 +92,11 @@
   grid-template-columns: minmax(14px, 0.6fr) repeat(10, minmax(0, 1fr));
   gap: 2px;
   width: 100%;
-  /* 不超過標題列底下剩的高度（扣掉狀態列和海域標題）；格子是正方形，高度約為寬度的 1.04 倍 */
-  max-width: min(460px, max(280px, calc((var(--game-vh) - 120px) / 1.04)));
+  /*
+   * 不超過標題列底下剩的高度：扣掉狀態列、按鈕、小的那片（shared/fit.ts 量的 --fit-rest，沒量就估的）和海域標題；
+   * 格子是正方形，高度約為寬度的 1.04 倍
+   */
+  max-width: min(460px, max(220px, calc((var(--game-vh) - var(--fit-rest, 82px) - 38px) / 1.04)));
   margin: 0 auto;
   border-radius: 8px;
   /* 避免點兩下放大、長按選字與點擊時的灰色閃爍 */
@@ -292,6 +311,12 @@
   font-size: 14px;
   line-height: 1.3;
 }
+/* 夠寬的時候五艘排成一行，海域才有空間 */
+@container (min-width: 440px) {
+  .bs-ship-chip {
+    flex-basis: calc(20% - 6px);
+  }
+}
 .bs-ship-chip.placed {
   border-color: color-mix(in srgb, var(--ok) 60%, var(--border));
 }
@@ -447,7 +472,44 @@
   }
 }
 
-/* 擺船時上面還有船的清單和提示、下面有按鈕，海域再小一點，整個畫面不用捲動 */
+/*
+ * 擺船時上面還有船的清單和提示、下面有按鈕：海域照它們佔掉之後剩的高度（shared/fit.ts 量的 --fit-rest，沒量就估的）縮小，
+ * 整個畫面不用捲動。.fit-grow 只是讓 fitBox 認得海域，高度照格子
+ */
+.bs-setup-sea.fit-grow {
+  height: auto;
+  container-type: normal;
+}
 .bs-setup .bs-grid {
-  max-width: min(460px, max(280px, calc((var(--game-vh) - 300px) / 1.04)));
+  max-width: min(460px, max(220px, calc((var(--game-vh) - var(--fit-rest, 300px)) / 1.04)));
+}
+.bs-setup .game-toolbar > .bs-ready {
+  flex-basis: 120px;
+}
+
+/*
+ * 手機橫放（視窗很矮）：側欄（艦隊、設定）移到下面，兩片海域才能並排；
+ * 擺船時海域在左邊，船的清單、提示和按鈕在右邊
+ */
+@media (max-height: 500px) and (orientation: landscape) {
+  .game-layout:has(:is(.bs-field, .bs-setup)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bs-setup {
+    display: grid;
+    grid-template-columns: auto minmax(220px, 1fr);
+    /* 右邊四樣各佔一列，海域比它們加起來高的部分給最後一列 */
+    grid-template-rows: repeat(4, auto) minmax(0, 1fr);
+    align-items: start;
+    gap: 8px 16px;
+    max-width: 720px;
+  }
+  .bs-setup > * {
+    grid-column: 2;
+  }
+  .bs-setup > .bs-setup-sea {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    width: min(460px, max(200px, calc((var(--game-vh) - var(--fit-rest, 60px)) / 1.04)));
+  }
 }

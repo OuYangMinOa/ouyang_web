@@ -269,7 +269,7 @@ export default function Connect4() {
   }
 
   return (
-    <GameLayout side={side}>
+    <GameLayout side={side} fit>
       <StatusLine tone={tone}>
         {chip !== null && <Chip disc={chip} />}
         {status}

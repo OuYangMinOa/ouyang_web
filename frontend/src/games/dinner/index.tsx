@@ -11,6 +11,7 @@ import {
 } from '../../michelin/data'
 import { useMine } from '../../michelin/mine'
 import { AwardBadge } from '../../michelin/RestaurantCard'
+import { fitBox } from '../shared/fit'
 import { ChatBox, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
 import { GameLayout, Segmented, StatusLine } from '../shared/ui'
 import { useParty, type Party } from '../shared/useParty'
@@ -210,7 +211,8 @@ function Nominate({ party, view }: { party: DinnerRoom; view: DinnerView }) {
   const nominate = (id: string) => party.act({ type: 'nominate', id })
 
   return (
-    <div className="dn-board">
+    // 挑店的清單用標題列底下剩的高度、自己捲，「好了」和候選不會被捲出畫面
+    <div className="dn-board" ref={fitBox}>
       <StatusLine>
         {you === null
           ? '觀戰中：大家正在提名'
@@ -255,7 +257,7 @@ function Nominate({ party, view }: { party: DinnerRoom; view: DinnerView }) {
       <Waiting view={view} doneLabel="好了" />
 
       {you !== null && !ready && (
-        <section className="dn-picker" aria-labelledby="dn-picker">
+        <section className="dn-picker fit-grow" aria-labelledby="dn-picker">
           <h3 id="dn-picker">挑一家提名</h3>
           {wants.length > 0 && (
             <div className="dn-wants">
@@ -321,7 +323,8 @@ function Vote({ party, view }: { party: DinnerRoom; view: DinnerView }) {
   }
 
   return (
-    <div className="dn-board">
+    // 候選多的時候清單自己捲，投票的按鈕留在畫面裡
+    <div className="dn-board" ref={fitBox}>
       <StatusLine>
         {you === null
           ? `觀戰中：大家正在投票（${view.done} / ${view.online} 人投好了）`
@@ -329,7 +332,7 @@ function Vote({ party, view }: { party: DinnerRoom; view: DinnerView }) {
             ? `投好了，等其他人（${view.done} / ${view.online} 人投好了）`
             : '勾所有你可以接受的店，要勾幾家都可以'}
       </StatusLine>
-      <ol className="dn-list">
+      <ol className="dn-list fit-grow fit-cap">
         {view.candidates.map((c, i) => {
           const r = byId.get(c.id)
           if (!r) return null

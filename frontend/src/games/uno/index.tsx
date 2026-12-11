@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
+import { fitBox } from '../shared/fit'
 import { ChatBox, Countdown, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
 import { GameLayout, Segmented, StatusLine } from '../shared/ui'
 import { useParty, type Party } from '../shared/useParty'
@@ -265,28 +266,31 @@ function Board({ party, view }: { party: UParty; view: UnoView }) {
 
   return (
     <div className="uno-board">
-      <StatusLine tone={tone}>
-        {status} {!ended && <Countdown ms={view.endsIn} stamp={view} />}
-      </StatusLine>
-      <ul className="uno-seats" aria-label="其他玩家">
-        {order.map((seat) => (
-          <SeatTile key={seat} party={party} view={view} seat={seat} name={name(seat)} motion={motion} />
-        ))}
-      </ul>
-      <CatchBar party={party} view={view} name={name} />
-      <Table party={party} view={view} name={name} motion={motion} />
-      {me !== null && view.hand && !ended && (
-        <Hand
-          key={view.game}
-          party={party}
-          view={view}
-          me={me}
-          hand={view.hand}
-          myTurn={myTurn}
-          motion={motion}
-        />
-      )}
-      {ended && view.result && <Result party={party} view={view} name={name} />}
+      {/* 狀態到自己的手牌放進一個畫面，桌子中間跟著縮；最近的動作在下面 */}
+      <div className="uno-play" ref={fitBox}>
+        <StatusLine tone={tone}>
+          {status} {!ended && <Countdown ms={view.endsIn} stamp={view} />}
+        </StatusLine>
+        <ul className="uno-seats" aria-label="其他玩家">
+          {order.map((seat) => (
+            <SeatTile key={seat} party={party} view={view} seat={seat} name={name(seat)} motion={motion} />
+          ))}
+        </ul>
+        <CatchBar party={party} view={view} name={name} />
+        <Table party={party} view={view} name={name} motion={motion} />
+        {me !== null && view.hand && !ended && (
+          <Hand
+            key={view.game}
+            party={party}
+            view={view}
+            me={me}
+            hand={view.hand}
+            myTurn={myTurn}
+            motion={motion}
+          />
+        )}
+        {ended && view.result && <Result party={party} view={view} name={name} />}
+      </div>
       <Log view={view} name={name} />
       <p className="muted uno-game-no">第 {view.game} 局</p>
     </div>
@@ -317,15 +321,15 @@ function SeatTile({
       className={`uno-seat${turn ? ' turn' : ''}${won ? ' won' : ''}`}
       ref={(el) => motion.attach.seat(seat, el)}
     >
-      <span className="uno-seat-name">{name}</span>
+      <div className="uno-seat-head">
+        <span className="uno-seat-name">{name}</span>
+        {player?.bot && <span className="chip subtle uno-bot">電腦</span>}
+        {!s.online && <span className="chip subtle">離線</span>}
+      </div>
       <div className="uno-seat-count">
         <span className="uno-back" aria-hidden />
         <span className={count === 1 ? 'uno-low' : ''}>{s.count === 0 ? '出完了' : `${count} 張`}</span>
         {s.uno && s.count === 1 && <span className="uno-said">UNO!</span>}
-      </div>
-      <div className="uno-seat-chips">
-        {player?.bot && <span className="chip subtle">電腦</span>}
-        {!s.online && <span className="chip subtle">離線</span>}
         <span className="uno-total">{s.total} 分</span>
       </div>
     </li>
@@ -368,53 +372,51 @@ function Table({ party, view, name, motion }: { party: UParty; view: UnoView; na
   const { attach, under, lag, hidden, landing } = motion
   const inFlight = lag.reduce((a, b) => a + b, 0) + hidden.length + landing.length
   return (
-    <div className={`uno-felt tint-${COLOR_KEYS[view.color]}`} aria-live="polite">
-      <div className="uno-felt-cards">
-        <button
-          type="button"
-          className="uno-pile"
-          onClick={() => party.act({ type: 'draw' })}
-          disabled={!canDraw}
-          aria-label={view.pending > 0 ? `抽 ${view.pending} 張` : '抽一張'}
-        >
-          <span
-            className="uno-pile-back"
-            aria-hidden
-            ref={(el) => attach.pile(el)}
+    <div className={`uno-felt fit-grow tint-${COLOR_KEYS[view.color]}`} aria-live="polite">
+      <div className="uno-felt-inner">
+        <div className="uno-felt-cards">
+          <button
+            type="button"
+            className="uno-pile"
+            onClick={() => party.act({ type: 'draw' })}
+            disabled={!canDraw}
+            aria-label={view.pending > 0 ? `抽 ${view.pending} 張` : '抽一張'}
           >
-            UNO
-          </span>
-          <span className="uno-pile-count">剩 {view.pile + inFlight} 張</span>
-        </button>
-        <span className="uno-discard">
-          {under !== null && (
-            <span key="under" className="uno-discard-under" aria-hidden>
-              <CardFace card={under} big />
+            <span className="uno-pile-back" aria-hidden ref={(el) => attach.pile(el)}>
+              UNO
             </span>
-          )}
-          <span
-            key="top"
-            className="uno-discard-top"
-            ref={(el) => attach.top(el)}
-          >
-            <CardFace card={view.top} big />
+            <span className="uno-pile-count">剩 {view.pile + inFlight} 張</span>
+          </button>
+          <span className="uno-discard">
+            {under !== null && (
+              <span key="under" className="uno-discard-under" aria-hidden>
+                <CardFace card={under} big />
+              </span>
+            )}
+            <span key="top" className="uno-discard-top" ref={(el) => attach.top(el)}>
+              <CardFace card={view.top} big />
+            </span>
           </span>
-        </span>
+        </div>
+        <div className="uno-felt-meta">
+          <div className="uno-felt-info">
+            <span className="uno-felt-color">
+              <span className={`uno-color-dot ${COLOR_KEYS[view.color]}`} aria-hidden />
+              現在是{COLOR_NAMES[view.color]}色
+            </span>
+            {/* key 換了就重播一次動畫 */}
+            <span key={`dir-${view.clockwise}`} className="uno-dir">
+              {view.clockwise ? '↻ 順時針' : '↺ 逆時針'}
+            </span>
+            {view.pending > 0 && (
+              <span key={`pending-${view.pending}`} className="uno-pending">
+                累積 +{view.pending}
+              </span>
+            )}
+          </div>
+          {last && <p>{name(last.seat)} 出的</p>}
+        </div>
       </div>
-      <div className="uno-felt-info">
-        <span className={`uno-color-dot ${COLOR_KEYS[view.color]}`} aria-hidden />
-        <span>現在是{COLOR_NAMES[view.color]}色</span>
-        {/* key 換了就重播一次動畫 */}
-        <span key={`dir-${view.clockwise}`} className="uno-dir">
-          {view.clockwise ? '↻ 順時針' : '↺ 逆時針'}
-        </span>
-        {view.pending > 0 && (
-          <span key={`pending-${view.pending}`} className="uno-pending">
-            累積 +{view.pending}
-          </span>
-        )}
-      </div>
-      {last && <p>{name(last.seat)} 出的</p>}
     </div>
   )
 }
@@ -485,8 +487,17 @@ function Hand({
         <span>{shown.length} 張</span>
         <span>{mySeat.total} 分</span>
         {mySeat.uno && hand.length === 1 && <span className="uno-said">UNO!</span>}
+        <span className="muted uno-note">
+          {hand.length === 2
+            ? uno
+              ? '出牌時會一起喊 UNO'
+              : '剩兩張：出牌前先按「UNO!」'
+            : myTurn
+              ? '點亮起來的牌直接出；萬用牌出之前要選顏色'
+              : '等其他人出牌…'}
+        </span>
       </div>
-      <div className="uno-hand" ref={(el) => attach.hand(el)}>
+      <div className="uno-hand" style={{ '--n': shown.length } as CSSProperties} ref={(el) => attach.hand(el)}>
         {shown.map((card) => {
           const ok = myTurn && view.playable.includes(card)
           return (
@@ -537,15 +548,6 @@ function Hand({
           {uno ? 'UNO! ✓' : 'UNO!'}
         </button>
       </div>
-      <p className="muted uno-note">
-        {hand.length === 2
-          ? uno
-            ? '出牌時會一起喊 UNO'
-            : '剩兩張：出牌前先按「UNO!」'
-          : myTurn
-            ? '點亮起來的牌直接出；萬用牌出之前要選顏色'
-            : '等其他人出牌…'}
-      </p>
     </section>
   )
 }

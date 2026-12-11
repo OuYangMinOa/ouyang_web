@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
+import { fitBox } from '../shared/fit'
 import { ChatBox, Countdown, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
 import { load, save } from '../shared/storage'
 import { GameLayout, Segmented, StatusLine } from '../shared/ui'
@@ -287,19 +288,22 @@ function Board({ party, view }: { party: B2Party; view: B2View }) {
 
   return (
     <div className="b2-board">
-      <StatusLine tone={tone}>
-        {status} {!ended && <Countdown ms={view.endsIn} stamp={view} />}
-      </StatusLine>
-      <ul className={`b2-seats${me === null ? ' four' : ''}`} aria-label="其他玩家">
-        {around.map(({ seat, pos }) => (
-          <SeatTile key={seat} party={party} view={view} seat={seat} pos={pos} name={name(seat)} />
-        ))}
-      </ul>
-      <Felt view={view} name={name} />
-      {me !== null && view.hand && !ended && (
-        <Hand key={view.game} party={party} view={view} me={me} hand={view.hand} myTurn={myTurn} />
-      )}
-      {ended && view.result && <Result party={party} view={view} name={name} />}
+      {/* 狀態到自己的手牌放進一個畫面，桌子中間跟著縮 */}
+      <div className="b2-play" ref={fitBox}>
+        <StatusLine tone={tone}>
+          {status} {!ended && <Countdown ms={view.endsIn} stamp={view} />}
+        </StatusLine>
+        <ul className={`b2-seats${me === null ? ' four' : ''}`} aria-label="其他玩家">
+          {around.map(({ seat, pos }) => (
+            <SeatTile key={seat} party={party} view={view} seat={seat} pos={pos} name={name(seat)} />
+          ))}
+        </ul>
+        <Felt view={view} name={name} />
+        {me !== null && view.hand && !ended && (
+          <Hand key={view.game} party={party} view={view} me={me} hand={view.hand} myTurn={myTurn} />
+        )}
+        {ended && view.result && <Result party={party} view={view} name={name} />}
+      </div>
       <p className="muted b2-game-no">第 {view.game} 局</p>
     </div>
   )
@@ -328,23 +332,25 @@ function SeatTile({
       <div className="b2-seat-head">
         <span className="b2-seat-name">{name}</span>
         {pos && <span className="b2-seat-pos">{pos}</span>}
+        {player?.bot && <span className="chip subtle">電腦</span>}
+        {!s.online && <span className="chip subtle">離線</span>}
       </div>
       <div className="b2-seat-count">
         <span className="b2-back" aria-hidden />
         <span className={s.count <= 2 && s.count > 0 ? 'b2-low' : ''}>
           {s.count === 0 ? '出完了' : s.count <= 2 ? `剩 ${s.count} 張！` : `${s.count} 張`}
         </span>
-      </div>
-      <div className="b2-seat-chips">
-        {player?.bot && <span className="chip subtle">電腦</span>}
-        {!s.online && <span className="chip subtle">離線</span>}
         <span className="b2-total">{s.total} 分</span>
       </div>
       <div className="b2-seat-last">
         {last && 'pass' in last ? (
           <span className="b2-pass">pass</span>
         ) : last ? (
-          <MiniCards cards={last.cards} />
+          <>
+            <MiniCards cards={last.cards} />
+            {/* 手機上一格放不下三張以上的小牌，改寫牌型（桌子中間看得到最大的那手） */}
+            <span className="b2-seat-kind">{KIND_NAMES[last.kind]}</span>
+          </>
         ) : turn ? (
           <span className="muted">思考中…</span>
         ) : null}
@@ -362,7 +368,7 @@ function Felt({ view, name }: { view: B2View; name: (seat: number) => string }) 
   else if (view.first) caption = `${name(view.turn)} 先出，第一手要包含 ♣3`
   else caption = `${name(view.turn)} 自由出牌`
   return (
-    <div className="b2-felt" aria-live="polite">
+    <div className="b2-felt fit-grow" aria-live="polite">
       {table ? (
         <div className="b2-felt-cards">
           {table.cards.map((c) => (
@@ -436,10 +442,13 @@ function Hand({
     setPicked([])
   }
 
-  let note: string | null = null
+  // 提示一直佔一行（沒事時也有話說），出現、消失時桌子才不會跟著跳
+  let note: string
   if (myTurn && view.plays.length === 0) note = '沒有壓得過的牌，只能 pass'
   else if (selected.length > 0 && myTurn && !match) note = '這組牌不能出（牌型不對或壓不過）'
   else if (selected.length > 0 && !myTurn) note = '可以先選好，輪到你再出'
+  else if (myTurn) note = '點牌選起來再按出牌；想不到出什麼可以按提示'
+  else note = '等其他人出牌…'
 
   return (
     <section className={`b2-hand-area${myTurn ? ' my-turn' : ''}`} aria-label="你的手牌">
@@ -449,8 +458,28 @@ function Hand({
         <span>{mySeat.total} 分</span>
         {mySeat.last && 'pass' in mySeat.last && <span className="b2-pass">pass</span>}
         {mySeat.last && !('pass' in mySeat.last) && <MiniCards cards={mySeat.last.cards} />}
+        {/* 排序放在同一行右邊，手牌和按鈕才放得進一個畫面 */}
+        <div className="b2-sort" role="radiogroup" aria-label="手牌排序">
+          {(
+            [
+              ['rank', '照點數'],
+              ['suit', '照花色'],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={sort === value}
+              className={sort === value ? 'active' : ''}
+              onClick={() => changeSort(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
-      <div className="b2-hand">
+      <div className="b2-hand" style={{ '--n': hand.length } as CSSProperties}>
         {sortHand(hand, sort).map((card) => {
           const on = selected.includes(card)
           return (
@@ -481,16 +510,7 @@ function Hand({
           取消選取
         </button>
       </div>
-      {note && <p className="muted b2-note">{note}</p>}
-      <Segmented
-        label="手牌排序"
-        value={sort}
-        options={[
-          { value: 'rank', label: '照點數' },
-          { value: 'suit', label: '照花色' },
-        ]}
-        onChange={changeSort}
-      />
+      <p className="muted b2-note">{note}</p>
     </section>
   )
 }

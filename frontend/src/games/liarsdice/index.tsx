@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { fitBox } from '../shared/fit'
 import { ChatBox, Countdown, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
 import { GameLayout, Segmented, StatusLine } from '../shared/ui'
 import { useParty, type Party } from '../shared/useParty'
@@ -305,40 +306,46 @@ function Board({ party, view }: { party: LParty; view: LiarsView }) {
   const order = Array.from({ length: n }, (_, k) => (base + 1 + k + n) % n).filter((s) => s !== me)
   const out = me !== null && view.seats[me].dice === 0
 
+  const info = (
+    <p className="ld-info">
+      <span>{points ? `第 ${view.round}／${view.options.rounds} 輪` : `第 ${view.round} 輪`}</span>
+      <span>場上 {view.total} 顆骰子</span>
+      <span className={view.wild ? 'ld-wild-on' : undefined}>
+        {view.options.wildOnes ? (view.wild ? '一點萬用' : '一點被喊過，不萬用') : '一點不萬用'}
+      </span>
+    </p>
+  )
+  const opened = (view.stage === 'reveal' || view.stage === 'end') && view.reveal
+
   return (
     <div className="ld-board">
-      <StatusLine tone={tone}>
-        {status} {view.stage === 'bidding' && <Countdown ms={view.endsIn} stamp={view} />}
-      </StatusLine>
-      <p className="ld-info">
-        <span>{points ? `第 ${view.round}／${view.options.rounds} 輪` : `第 ${view.round} 輪`}</span>
-        <span>場上 {view.total} 顆骰子</span>
-        <span className={view.wild ? 'ld-wild-on' : undefined}>
-          {view.options.wildOnes ? (view.wild ? '一點萬用' : '一點被喊過，不萬用') : '一點不萬用'}
-        </span>
-      </p>
-      <Table party={party} view={view} name={name} />
-      <ul className="ld-seats" aria-label="其他玩家">
-        {order.map((seat) => (
-          <SeatTile key={seat} party={party} view={view} seat={seat} name={name(seat)} />
-        ))}
-      </ul>
-      {(view.stage === 'reveal' || view.stage === 'end') && view.reveal && (
-        <RevealPanel party={party} view={view} reveal={view.reveal} name={name} />
-      )}
-      {/* 揭曉時自己的骰子在上面一起攤開，這裡先收起來 */}
-      {me !== null && view.mine && !out && (view.stage === 'rolling' || view.stage === 'bidding') && (
-        <MyArea party={party} view={view} me={me} mine={view.mine} myTurn={myTurn} />
-      )}
-      {out && view.stage !== 'end' && <p className="muted ld-note">你的骰子輸光了，在旁邊看到這局結束。</p>}
-      {view.stage === 'end' && view.result && <Result party={party} view={view} name={name} />}
+      {/* 狀態到自己的骰盅、喊價放進一個畫面，桌子中間（喊過的）跟著縮 */}
+      <div className="ld-play" ref={fitBox}>
+        <StatusLine tone={tone}>
+          {status} {view.stage === 'bidding' && <Countdown ms={view.endsIn} stamp={view} />}
+        </StatusLine>
+        {/* 開盅的時候下面會攤開大家的骰子、寫清楚喊了什麼，桌子先收起來，空間給揭曉 */}
+        {opened ? info : <Table party={party} view={view} name={name} info={info} />}
+        <ul className="ld-seats" aria-label="其他玩家">
+          {order.map((seat) => (
+            <SeatTile key={seat} party={party} view={view} seat={seat} name={name(seat)} />
+          ))}
+        </ul>
+        {opened && <RevealPanel party={party} view={view} reveal={opened} name={name} />}
+        {/* 揭曉時自己的骰子在上面一起攤開，這裡先收起來 */}
+        {me !== null && view.mine && !out && (view.stage === 'rolling' || view.stage === 'bidding') && (
+          <MyArea party={party} view={view} me={me} mine={view.mine} myTurn={myTurn} />
+        )}
+        {out && view.stage !== 'end' && <p className="muted ld-note">你的骰子輸光了，在旁邊看到這局結束。</p>}
+        {view.stage === 'end' && view.result && <Result party={party} view={view} name={name} />}
+      </div>
       <p className="muted ld-game-no">第 {view.game} 局</p>
     </div>
   )
 }
 
-/** 桌子中間：現在的喊價和這輪喊過的 */
-function Table({ party, view, name }: { party: LParty; view: LiarsView; name: NameOf }) {
+/** 桌子中間：第幾輪、現在的喊價和這輪喊過的 */
+function Table({ party, view, name, info }: { party: LParty; view: LiarsView; name: NameOf; info: ReactNode }) {
   let main: ReactNode
   if (view.stage === 'rolling') {
     main = <p className="ld-table-hint">搖搖搖…</p>
@@ -360,7 +367,8 @@ function Table({ party, view, name }: { party: LParty; view: LiarsView; name: Na
   }
   const earlier = view.history.slice(0, -1)
   return (
-    <div className="ld-felt" aria-live="polite">
+    <div className="ld-felt fit-grow" aria-live="polite">
+      {info}
       {main}
       {earlier.length > 0 && (
         <ol className="ld-history" aria-label="這輪喊過的">
@@ -438,7 +446,8 @@ function RevealPanel({ party, view, reveal, name }: { party: LParty; view: Liars
   const readyCount = humans.filter((s) => s.ready).length
 
   return (
-    <section className={`ld-reveal${holds ? ' holds' : ' fails'}`} aria-label="開盅">
+    // fit-grow fit-cap：最高到畫面剩下的高度，人多的時候大家的骰子在清單裡捲，結論和「下一輪」一直看得到
+    <section className={`ld-reveal fit-grow fit-cap${holds ? ' holds' : ' fails'}`} aria-label="開盅">
       <h3>
         <span className="ld-open-word">開！</span>
         {name(opener)}
@@ -532,50 +541,67 @@ function MyArea({
   const rolling = view.stage === 'rolling'
   const seat = view.seats[me]
   const have = mark === null ? 0 : mine.filter((d) => d === mark || (view.wild && mark !== 1 && d === 1)).length
+  const scatter = view.canReroll && !rolling
 
   return (
     <section className={`ld-me${myTurn ? ' my-turn' : ''}`} aria-label="你的骰盅">
-      <div className="ld-me-head">
-        <strong>你的骰子</strong>
-        <span>{seat.dice} 顆</span>
-        {seat.cups > 0 && <span>喝了 {seat.cups} 杯</span>}
-      </div>
-      <div className="ld-mycup">
-        {rolling ? (
-          <Cup key={seat.rolls} size="lg" shake />
+      {/* 「你的骰子」、骰子和算給你看的機率排同一行（手機上機率換到下一行），喊價的按鈕才放得進一個畫面 */}
+      <div className="ld-me-top">
+        <div className="ld-me-head">
+          <strong>你的骰子</strong>
+          <span>{seat.dice} 顆</span>
+          {seat.cups > 0 && <span>喝了 {seat.cups} 杯</span>}
+        </div>
+        <div className="ld-mycup">
+          {rolling ? (
+            <Cup key={seat.rolls} size="lg" shake />
+          ) : (
+            <span key={seat.rolls} className="ld-dice fresh" aria-label={`你的骰子：${mine.join('、')}`}>
+              {mine.map((d, i) => (
+                <Die
+                  key={i}
+                  face={d}
+                  size="lg"
+                  i={i}
+                  tone={mark !== null && (d === mark || (view.wild && mark !== 1 && d === 1)) ? 'mark' : undefined}
+                />
+              ))}
+            </span>
+          )}
+        </div>
+        {/* 散骰的話這一行改說可以重搖（重搖的按鈕在下面的按鈕列），版面不會變高 */}
+        {scatter ? (
+          <p className="ld-have ld-scatter">五顆全不同，是散骰！可以重搖</p>
         ) : (
-          <span key={seat.rolls} className="ld-dice fresh" aria-label={`你的骰子：${mine.join('、')}`}>
-            {mine.map((d, i) => (
-              <Die
-                key={i}
-                face={d}
-                size="lg"
-                i={i}
-                tone={mark !== null && (d === mark || (view.wild && mark !== 1 && d === 1)) ? 'mark' : undefined}
-              />
-            ))}
-          </span>
+          !rolling &&
+          mark !== null &&
+          view.stage === 'bidding' && (
+            <p className="muted ld-have">
+              <span>
+                你有 {have} 個 {mark}
+                {view.wild && mark !== 1 ? '（含萬用的一點）' : ''}，
+              </span>
+              <span>
+                其他 {view.total - mine.length} 顆平均約{' '}
+                {(((view.total - mine.length) * (view.wild && mark !== 1 ? 2 : 1)) / 6).toFixed(1)} 個
+              </span>
+            </p>
+          )
         )}
       </div>
-      {!rolling && mark !== null && view.stage === 'bidding' && (
-        <p className="muted ld-have">
-          你手上有 {have} 個 {mark}
-          {view.wild && mark !== 1 ? '（含萬用的一點）' : ''}；其他 {view.total - mine.length} 顆骰子平均約{' '}
-          {(((view.total - mine.length) * (view.wild && mark !== 1 ? 2 : 1)) / 6).toFixed(1)} 個
-        </p>
+      {/* 喊價的地方一直擺著：沒輪到你時按不了、搖骰時先藏起來，輪到你時版面才不會跳 */}
+      {(rolling || view.stage === 'bidding') && (
+        <BidPad
+          key={turnKey}
+          party={party}
+          view={view}
+          face={face ?? (mark !== null && legal(mark) ? mark : defaultFace(view, mine))}
+          onFace={(f) => setPick({ key: turnKey, face: f })}
+          idle={!myTurn}
+          shaking={rolling}
+          onReroll={scatter ? () => party.act({ type: 'reroll' }) : undefined}
+        />
       )}
-      {view.canReroll && !rolling && (
-        <div className="ld-scatter">
-          <span>五顆全不同，是散骰！</span>
-          <button type="button" className="secondary" onClick={() => party.act({ type: 'reroll' })}>
-            重搖
-          </button>
-        </div>
-      )}
-      {myTurn && face !== null && (
-        <BidPad key={turnKey} party={party} view={view} face={face} onFace={(f) => setPick({ key: turnKey, face: f })} />
-      )}
-      {!myTurn && view.stage === 'bidding' && <p className="muted ld-note">等其他人喊…</p>}
     </section>
   )
 }
@@ -603,17 +629,26 @@ function lowestBid(view: LiarsView): Bid | null {
   return best
 }
 
-/** 喊價：點數用六個按鈕，個數用加減，顯示最低能喊多少 */
+/**
+ * 喊價：點數用六個按鈕，個數用加減，顯示最低能喊多少；沒輪到你（idle）時都按不了，搖骰時（shaking）只佔位置。
+ * 散骰可以重搖的時候按鈕列多一顆「重搖」
+ */
 function BidPad({
   party,
   view,
   face,
   onFace,
+  idle,
+  shaking,
+  onReroll,
 }: {
   party: LParty
   view: LiarsView
   face: number
   onFace: (face: number) => void
+  idle: boolean
+  shaking: boolean
+  onReroll?: () => void
 }) {
   const [chosen, setChosen] = useState<{ face: number; count: number } | null>(null)
   // 送出後到收到新的 view 之前不能再按，避免連點送兩次
@@ -629,7 +664,7 @@ function BidPad({
   const step = (delta: number) => count !== null && setChosen({ face, count: count + delta })
 
   return (
-    <div className="ld-pad">
+    <div className={`ld-pad${shaking ? ' shaking' : ''}`} inert={shaking}>
       <div className="ld-faces" role="radiogroup" aria-label="點數">
         {FACES.map((f) => {
           const m = view.minCounts[f - 1]
@@ -640,7 +675,7 @@ function BidPad({
               role="radio"
               aria-checked={f === face}
               className={`ld-face${f === face ? ' active' : ''}`}
-              disabled={m === null}
+              disabled={idle || m === null}
               onClick={() => onFace(f)}
               aria-label={m === null ? `${f} 點（喊不上去了）` : `${f} 點，最少 ${m} 個`}
             >
@@ -650,26 +685,31 @@ function BidPad({
           )
         })}
       </div>
-      {count !== null && min !== null && (
-        <div className="ld-count">
-          <button type="button" className="secondary" onClick={() => step(-1)} disabled={count <= min} aria-label="少一個">
-            −
-          </button>
-          <span className="ld-count-value" aria-live="polite">
-            <BidLabel bid={{ count, face }} size="lg" />
-          </span>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => step(1)}
-            disabled={count >= view.total}
-            aria-label="多一個"
-          >
-            ＋
-          </button>
-        </div>
-      )}
-      <p className="muted ld-lowest">
+      {/* 這個點數喊不上去了也留著這一行（按不了），版面不會跳 */}
+      <div className="ld-count">
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => step(-1)}
+          disabled={idle || count === null || min === null || count <= min}
+          aria-label="少一個"
+        >
+          −
+        </button>
+        <span className="ld-count-value" aria-live="polite">
+          {count === null ? '—' : <BidLabel bid={{ count, face }} size="lg" />}
+        </span>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => step(1)}
+          disabled={idle || count === null || count >= view.total}
+          aria-label="多一個"
+        >
+          ＋
+        </button>
+      </div>
+      <p className={`muted ld-lowest${lowest ? '' : ' maxed'}`}>
         {lowest ? (
           <>
             最低能喊 <BidLabel bid={lowest} />
@@ -684,15 +724,28 @@ function BidPad({
         )}
       </p>
       <div className="ld-actions">
-        {view.bid && (
-          <button type="button" className="ld-open" onClick={() => send({ type: 'open' })} disabled={waiting}>
-            開！
+        {onReroll && (
+          <button type="button" className="secondary" onClick={onReroll}>
+            重搖
           </button>
         )}
-        {count !== null && (
-          <button type="button" onClick={() => send({ type: 'bid', count, face })} disabled={waiting}>
-            喊 {bidText({ count, face })}
+        {idle ? (
+          <button type="button" disabled>
+            等其他人喊…
           </button>
+        ) : (
+          <>
+            {view.bid && (
+              <button type="button" className="ld-open" onClick={() => send({ type: 'open' })} disabled={waiting}>
+                開！
+              </button>
+            )}
+            {count !== null && (
+              <button type="button" onClick={() => send({ type: 'bid', count, face })} disabled={waiting}>
+                喊 {bidText({ count, face })}
+              </button>
+            )}
+          </>
         )}
       </div>
     </div>

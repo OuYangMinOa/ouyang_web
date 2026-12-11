@@ -63,6 +63,14 @@
 .puyo-field.versus {
   grid-template-columns: auto 40px auto;
 }
+/* 大逃殺：左邊一欄放徽章、攻擊加成、被幾個人瞄準，跟右邊 NEXT 的標題對齊 */
+.puyo-field.with-info {
+  grid-template-columns: minmax(44px, 64px) auto minmax(44px, 64px);
+}
+.puyo-info {
+  min-width: 0;
+  padding-top: 20px;
+}
 .puyo-col,
 .puyo-side {
   display: flex;
@@ -88,26 +96,44 @@
   box-sizing: border-box;
 }
 
-/* 盤面大小：不超過視窗高度（扣掉頁首、狀態列和按鈕），也不超過寬度（扣掉 NEXT 欄；對戰時兩個盤面平分） */
+/*
+ * 盤面大小：不超過標題列底下剩的高度（扣掉狀態列、觸控按鈕和下面那排按鈕或大逃殺的攻擊目標，shared/fit.ts 量的 --fit-rest，
+ * 還沒量到時用估的），也不超過寬度（扣掉 NEXT 欄；對戰時兩個盤面平分）。.fit-grow 只是讓 fitBox 認得它
+ */
 .puyo-board-box {
   position: relative;
-  width: min(300px, calc((var(--game-vh) - 104px) * 6 / 12.9), calc(100vw - 32px - 64px - 8px));
+  width: min(300px, calc((var(--game-vh) - var(--fit-rest, 104px)) * 6 / 12.9), calc(100vw - 32px - 64px - 8px));
   min-width: 150px;
 }
+.puyo-board-box.fit-grow {
+  height: auto;
+  container-type: normal;
+}
+/* 手機：很矮的時候盤面可以再窄一點，按鈕才不會被擠到畫面外 */
+@media (max-width: 480px) {
+  .puyo-board-box {
+    min-width: 120px;
+  }
+}
 .puyo-field.versus .puyo-board-box {
-  width: min(260px, calc((var(--game-vh) - 124px) * 6 / 12.9), calc((100vw - 32px - 40px - 16px) / 2));
+  width: min(260px, calc((var(--game-vh) - var(--fit-rest, 124px)) * 6 / 12.9), calc((100vw - 32px - 40px - 16px) / 2));
   min-width: 120px;
 }
 /* 觸控裝置下面還有一排按鈕，盤面要再矮一點，按鈕才不會被擠到畫面外 */
 @media not ((hover: hover) and (pointer: fine)) {
   .puyo-board-box {
-    width: min(300px, calc((var(--game-vh) - 255px) * 6 / 12.9), calc(100vw - 32px - 64px - 8px));
+    width: min(300px, calc((var(--game-vh) - var(--fit-rest, 255px)) * 6 / 12.9), calc(100vw - 32px - 64px - 8px));
   }
   .puyo-field.versus .puyo-board-box {
-    width: min(260px, calc((var(--game-vh) - 275px) * 6 / 12.9), calc((100vw - 32px - 40px - 16px) / 2));
-  }  /* 大逃殺上面還有房間列 */
+    width: min(
+      260px,
+      calc((var(--game-vh) - var(--fit-rest, 275px)) * 6 / 12.9),
+      calc((100vw - 32px - 40px - 16px) / 2)
+    );
+  }
+  /* 大逃殺上面還有房間列 */
   .arena-field .puyo-board-box {
-    width: min(300px, calc((var(--game-vh) - 270px) * 6 / 12.9), calc(100vw - 32px - 64px - 8px));
+    width: min(300px, calc((var(--game-vh) - var(--fit-rest, 270px)) * 6 / 12.9), calc(100vw - 32px - 2 * 64px - 16px));
     min-width: 120px;
   }
 }
@@ -173,5 +199,39 @@
 @media (hover: hover) and (pointer: fine) {
   .puyo-pad {
     display: none;
+  }
+}
+
+/*
+ * 手機橫放（觸控、視窗很矮）：盤面底下放不下觸控按鈕，改分到盤面左右兩邊——左手移動、右手旋轉和落下；
+ * 側欄移到下面，主畫面才有整個寬度
+ */
+@media (max-height: 500px) and (orientation: landscape) and (not ((hover: hover) and (pointer: fine))) {
+  .game-layout:has(.puyo-play) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .puyo-play {
+    display: grid;
+    grid-template-columns: repeat(2, 64px) auto repeat(2, 64px);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      'left right field ccw cw'
+      'down down field drop drop';
+    justify-content: center;
+    gap: 8px;
+  }
+  .puyo-field {
+    grid-area: field;
+    margin-inline: 8px;
+  }
+  .puyo-pad {
+    display: contents;
+  }
+  .puyo-pad button {
+    min-height: 0;
+  }
+  .puyo-board-box,
+  .puyo-field.versus .puyo-board-box {
+    min-width: 100px;
   }
 }

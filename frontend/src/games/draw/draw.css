@@ -25,6 +25,11 @@
   margin: 0;
   text-align: center;
 }
+.dg-turn-short {
+  display: none;
+  font-size: 14px;
+  font-weight: 400;
+}
 
 /* 選題：三個大按鈕，窄螢幕直排 */
 .dg-choices {
@@ -99,6 +104,9 @@
 .dg-hint {
   min-height: 40px;
 }
+.dg-hint-short {
+  display: none;
+}
 .dg-level.easy {
   background: var(--ok);
 }
@@ -109,23 +117,36 @@
   background: var(--danger);
 }
 
-/* 畫布：撐滿可用寬度，但不超過視窗高度（扣掉頁首、狀態列和工具列），4:3 */
+/*
+ * 畫布：4:3，照標題列底下剩的高度縮放（扣掉狀態列、題目和工具列；你畫我猜是 shared/fit.ts 量的 --fit-rest，沒量到就用估的），
+ * 也不超過可用寬度。工具列不跟著畫布變窄（不然畫布一縮工具就換行變高、畫布又得再縮），
+ * 至少 520px（顏色一排、工具一排）。.fit-grow 只是讓 fitBox 認得畫布，高度照比例
+ */
 .dg-sketch {
+  --paper-w: min(960px, calc((var(--game-vh) - var(--fit-rest, 82px) - 4px) * 4 / 3 + 4px));
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 10px;
-  width: min(100%, 960px, calc((var(--game-vh) - 82px) * 4 / 3));
+  width: 100%;
   min-width: min(100%, 280px);
   margin: 0 auto;
 }
 .dg-paper {
   position: relative;
+  box-sizing: border-box;
+  width: min(100%, var(--paper-w));
+  min-width: min(100%, 280px);
   border: 2px solid var(--border);
   border-radius: 12px;
   overflow: hidden;
   line-height: 0;
   /* 畫布是「紙」，固定白色（和 types.ts 的 PAPER 一樣），不跟主題 */
   background: #fff;
+}
+.dg-paper.fit-grow {
+  height: auto;
+  container-type: normal;
 }
 .dg-paper.drawing {
   border-color: var(--accent);
@@ -221,6 +242,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  width: min(100%, max(520px, var(--paper-w)));
 }
 .dg-tools .error {
   margin: 0;
@@ -521,4 +543,51 @@
 }
 .dg-mine button {
   padding: 4px 12px;
+}
+
+/*
+ * 手機、手機橫放：間距小一點、第幾棒併進狀態列、題目列排成一行（「你要畫」跟狀態列重複，收起來；提示按鈕縮短）、
+ * 顏色排成一行（變窄，高度不變），畫布才放得大一點；還是放不下時畫布最窄到 220px，工具列不會被擠到畫面外
+ */
+@media (max-width: 640px), (max-height: 500px) {
+  .dg-play,
+  .dg-sketch {
+    gap: 8px;
+  }
+  .dg-paper {
+    min-width: min(100%, 220px);
+  }
+  .dg-word.known > .muted:first-child,
+  .dg-hint-more {
+    display: none;
+  }
+  .dg-hint-short {
+    display: inline;
+  }
+  .dg-turn {
+    display: none;
+  }
+  .dg-turn-short {
+    display: inline;
+  }
+  .dg-tools {
+    gap: 6px;
+  }
+  .dg-palette {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .dg-tool-row,
+  .dg-widths {
+    gap: 4px;
+  }
+  .dg-width {
+    width: 40px;
+  }
+  .dg-tool {
+    padding-inline: 8px;
+    font-size: 14px;
+  }
 }

@@ -876,7 +876,7 @@ function Seats({ party, view, name, pick }: { party: WwParty; view: WwView; name
           )
         }
         if (night && me?.suspect === i) chips.push(<span key="suspect" className="chip subtle">❓ 懷疑</span>)
-        if (player?.bot) chips.push(<span key="bot" className="chip subtle">電腦</span>)
+        if (player?.bot) chips.push(<span key="bot" className="chip subtle ww-bot">電腦</span>)
         if (!s.online) chips.push(<span key="off" className="chip subtle">離線</span>)
         const readyStage = view.stage === 'peek' || (view.stage === 'discuss' && !view.options.offline)
         if (readyStage && s.alive && s.ready) chips.push(<span key="ready" className="chip subtle">✓ 好了</span>)

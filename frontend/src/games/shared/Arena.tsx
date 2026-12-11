@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
 import { useAuth } from '../../auth'
 import { useInLobbyRoom, useLobbyWatch } from '../lobby/useLobby'
 import { badgeCount, stars } from './badges'
+import { fitBox } from './fit'
 import { MiniBoards, WatchBoards } from './MiniBoards'
 import type { MiniInfo } from './minis'
 import { useInvite } from './share'
-import { Overlay, Segmented, StatusLine } from './ui'
+import { InGameHead, Overlay, Segmented, StatusLine } from './ui'
 import { MAX_NAME, loadName, saveName, type Arena, type ArenaPlayer, type ArenaState, type Strategy } from './useArena'
 import { STRATEGIES, type ArenaMatch } from './useArenaMatch'
 
@@ -48,6 +49,11 @@ export function ArenaScreen<G>({
 }) {
   const { engine, arena, state, me, you, running, mine, local } = match
   const wrap = useRef<HTMLDivElement>(null)
+  // 外框也是 fitBox：主盤面照狀態列、觸控按鈕、攻擊目標佔掉之後剩的高度縮放（shared/fit.ts）
+  const frame = useCallback((el: HTMLDivElement | null) => {
+    wrap.current = el
+    return fitBox(el)
+  }, [])
   const [wide, setWide] = useState(false)
   useEffect(() => {
     const el = wrap.current
@@ -61,7 +67,7 @@ export function ArenaScreen<G>({
 
   if (!state || !me) {
     return (
-      <div ref={wrap} className="arena-online">
+      <div ref={frame} className="arena-online">
         {header}
         {!arena.error && <p className="muted">連線中…</p>}
       </div>
@@ -71,7 +77,7 @@ export function ArenaScreen<G>({
   const phase = state.phase
   if (phase === 'lobby') {
     return (
-      <div ref={wrap} className="arena-online">
+      <div ref={frame} className="arena-online">
         {header}
         <Lobby arena={arena} state={state} me={me} />
       </div>
@@ -80,7 +86,7 @@ export function ArenaScreen<G>({
 
   if (!me.inRound && me.watching) {
     return (
-      <div ref={wrap} className="arena-online">
+      <div ref={frame} className="arena-online">
         {header}
         <Watching match={match} state={state} />
         {phase === 'results' && <Lobby arena={arena} state={state} me={me} />}
@@ -159,7 +165,7 @@ export function ArenaScreen<G>({
   const hint = STRATEGIES.find((s) => s.value === current)?.hint ?? '手動指定的目標'
 
   return (
-    <div ref={wrap} className="arena-online">
+    <div ref={frame} className="arena-online">
       {header}
       <StatusLine tone={me.place === 1 ? 'ok' : undefined}>
         {phase === 'results' ? '這局結束' : `剩 ${alive} / ${inRound.length} 人`} · 速度 {state.level}
@@ -177,31 +183,42 @@ export function ArenaScreen<G>({
         {wide && miniBoards(minis.slice(half), true, '其他玩家（右半）')}
       </div>
 
-      {running && (
+      {/* 倒數時就先排出來（還不能按），開打時盤面才不會突然縮一截 */}
+      {(running || (phase === 'countdown' && me.inRound)) && (
         <div className="arena-strategy">
           <Segmented
-            label="攻擊目標（1～4，或點小盤面指定）"
+            label={
+              <>
+                攻擊目標<span className="arena-strategy-more">（1～4，或點小盤面指定）</span>
+              </>
+            }
             value={(current ?? 'manual') as Strategy}
             options={STRATEGIES.map((s) => ({ value: s.value, label: s.label }))}
             onChange={match.strategy}
+            disabled={!running}
           />
           <span className="muted">{hint}</span>
         </div>
       )}
 
-      {!wide && miniBoards(minis, false, '其他玩家')}
+      {/* 窄的時候其他玩家的小盤面、KO 訊息、結算後的大廳：可以在畫面外（往下捲），主盤面不用為了它們縮小 */}
+      {(!wide || match.feed.length > 0 || phase === 'results') && (
+        <div className="arena-below fit-below">
+          {!wide && miniBoards(minis, false, '其他玩家')}
 
-      {match.feed.length > 0 && (
-        <ul className="arena-feed" aria-live="polite">
-          {match.feed.map((f) => (
-            <li key={f.id} className={f.mine ? 'mine' : ''}>
-              {f.text}
-            </li>
-          ))}
-        </ul>
+          {match.feed.length > 0 && (
+            <ul className="arena-feed" aria-live="polite">
+              {match.feed.map((f) => (
+                <li key={f.id} className={f.mine ? 'mine' : ''}>
+                  {f.text}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {phase === 'results' && <Lobby arena={arena} state={state} me={me} />}
+        </div>
       )}
-
-      {phase === 'results' && <Lobby arena={arena} state={state} me={me} />}
     </div>
   )
 }
@@ -343,35 +360,37 @@ function RoomHeader({ arena, shareTitle, extra }: { arena: Arena; shareTitle: st
   const inLobby = useInLobbyRoom(arena.code)
 
   return (
-    <div className={`arena-room${inLobby ? ' in-lobby' : ''}`}>
-      {!inLobby && (
-        <div className="room-code">
-          <span className="muted">房間</span>
-          <strong>{arena.code}</strong>
-          {arena.state?.public && <span className="chip subtle">公開配對</span>}
-          {arena.code && !arena.connected && !arena.error && <span className="muted">連線中…</span>}
-        </div>
-      )}
-      <div className="game-toolbar">
-        {arena.errorCode === 'replaced' && (
-          <button type="button" onClick={arena.reconnect}>
-            在這裡繼續
-          </button>
-        )}
-        {extra}
+    <InGameHead>
+      <div className={`arena-room${inLobby ? ' in-lobby' : ''}`}>
         {!inLobby && (
-          <>
-            <button type="button" className="secondary" onClick={invite.share}>
-              {invite.copied ? '已複製連結' : '邀請朋友'}
-            </button>
-            <button type="button" className="secondary" onClick={arena.leave}>
-              離開房間
-            </button>
-          </>
+          <div className="room-code">
+            <span className="muted">房間</span>
+            <strong>{arena.code}</strong>
+            {arena.state?.public && <span className="chip subtle">公開配對</span>}
+            {arena.code && !arena.connected && !arena.error && <span className="muted">連線中…</span>}
+          </div>
         )}
+        <div className="game-toolbar">
+          {arena.errorCode === 'replaced' && (
+            <button type="button" onClick={arena.reconnect}>
+              在這裡繼續
+            </button>
+          )}
+          {extra}
+          {!inLobby && (
+            <>
+              <button type="button" className="secondary" onClick={invite.share}>
+                {invite.copied ? '已複製連結' : '邀請朋友'}
+              </button>
+              <button type="button" className="secondary" onClick={arena.leave}>
+                離開房間
+              </button>
+            </>
+          )}
+        </div>
+        {arena.error && <p className="error">{arena.error}</p>}
       </div>
-      {arena.error && <p className="error">{arena.error}</p>}
-    </div>
+    </InGameHead>
   )
 }
 

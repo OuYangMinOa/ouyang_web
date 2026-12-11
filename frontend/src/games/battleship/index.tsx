@@ -268,7 +268,7 @@ function ComputerGame({
   )
 
   return (
-    <GameLayout side={side}>
+    <GameLayout side={side} fit>
       <StatusLine tone={tone}>{status}</StatusLine>
       {phase === 'setup' ? (
         <Setup layout={draft} options={battle.options} onChange={setDraft} onReady={start} readyLabel="開始對戰" />
@@ -433,7 +433,7 @@ function LocalGame({
   }
 
   return (
-    <GameLayout side={side}>
+    <GameLayout side={side} fit>
       <StatusLine tone={tone}>{status}</StatusLine>
       {main}
       {phase !== 'setup' && !covered && (
@@ -562,7 +562,7 @@ function SpectateGame({ modeSwitch, room }: { modeSwitch: ReactNode; room: Room<
   )
 
   return (
-    <GameLayout side={side}>
+    <GameLayout side={side} fit>
       <StatusLine tone={tone}>{status}</StatusLine>
       {verify && (
         <p className={`bs-verify${verify.startsWith('⚠️') ? ' bad' : verify.startsWith('✓') ? ' good' : ''}`}>
@@ -796,7 +796,7 @@ function OnlineGame({ modeSwitch, room }: { modeSwitch: ReactNode; room: Room<Bs
   }
 
   return (
-    <GameLayout side={side}>
+    <GameLayout side={side} fit>
       <StatusLine tone={tone}>{status}</StatusLine>
       {verify && (
         <p className={`bs-verify${verify.startsWith('⚠️') ? ' bad' : verify.startsWith('✓') ? ' good' : ''}`}>
