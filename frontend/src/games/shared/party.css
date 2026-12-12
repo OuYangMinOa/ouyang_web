@@ -2,9 +2,6 @@
 
 .party-entry,
 .party-lobby {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
   max-width: 560px;
   padding: 16px;
   border: 1px solid var(--border);
@@ -13,16 +10,18 @@
   box-sizing: border-box;
   min-width: 0;
 }
+.party-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 .party-entry p,
 .party-lobby p {
   margin: 0;
 }
 .party-entry > button,
-.party-lobby > button.party-start {
+.party-lobby button.party-start {
   min-height: 44px;
-}
-.party-lobby > button.secondary {
-  align-self: flex-start;
 }
 .party-lobby h2 {
   margin: 0;
@@ -32,6 +31,195 @@
 .party-entry a,
 .party-lobby a {
   color: var(--accent);
+}
+
+/*
+ * 大廳：寬的時候左邊是名單、右邊是遊戲的選項；窄的時候排成一欄（名單、選項）。
+ * 「開始」在卡片的底，黏在畫面最下面：大廳比畫面高的時候捲到哪都按得到
+ */
+.party-lobby {
+  container: party-lobby / inline-size;
+  width: 100%;
+}
+.party-lobby.with-options {
+  max-width: 1080px;
+}
+.party-lobby-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.party-lobby-who,
+.party-lobby-go {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.party-lobby-options {
+  min-width: 0;
+}
+.party-lobby-bots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.party-lobby-go {
+  position: sticky;
+  /* 大廳在有留白的捲動面板裡（3D 遊戲的選單）：面板設 --sticky-gap，黏到面板的最下緣，不是留白的上面 */
+  bottom: calc(-1 * var(--sticky-gap, 0px));
+  z-index: 1;
+  gap: 8px;
+  /* 貼齊大廳的左右和底邊，看起來是卡片的底 */
+  margin: 0 -16px -16px;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 12px 12px;
+  background: var(--surface);
+}
+@container party-lobby (min-width: 680px) {
+  .party-lobby-grid:has(> .party-lobby-options) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    grid-template-areas:
+      'who options'
+      'go go';
+    column-gap: 32px;
+  }
+  .party-lobby-who {
+    grid-area: who;
+  }
+  .party-lobby-options {
+    grid-area: options;
+  }
+  /* 卡片的底排成一行：說明在左、「開始」在右 */
+  .party-lobby-go {
+    grid-area: go;
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 8px 16px;
+  }
+  .party-lobby-go > p {
+    flex: 1 1 0;
+  }
+  .party-lobby-go .party-start {
+    min-width: 200px;
+  }
+}
+
+/* ---- 一局結束：最下面浮出一條「這局結束了」，房間設定在對話框裡 ---- */
+
+.party-again {
+  position: sticky;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 8px 8px 16px;
+  border: 2px solid var(--accent);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  animation: party-again-in 0.25s ease-out;
+}
+.party-again p {
+  margin: 0;
+  color: var(--text-h);
+  font-weight: 600;
+}
+.party-again-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.party-again-actions button {
+  min-height: 44px;
+  white-space: nowrap;
+}
+@keyframes party-again-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .party-again {
+    animation: none;
+  }
+}
+@media (max-width: 480px) {
+  .party-again {
+    padding: 8px;
+  }
+  .party-again p {
+    padding-inline: 4px;
+  }
+  /* 狀態列已經寫了誰出完、誰贏：「這局結束了」不用再佔一行 */
+  .party-again.plain > p {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .party-again-actions {
+    flex: 1 1 100%;
+  }
+  .party-again-actions button {
+    flex: 1 1 0;
+  }
+}
+
+.party-dialog {
+  width: min(1080px, 100vw - 24px);
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+.party-dialog::backdrop {
+  background: var(--scrim);
+}
+.party-dialog-body {
+  position: relative;
+  padding: 16px;
+}
+/* 對話框本身就是卡片：大廳不再另外畫框 */
+.party-dialog .party-lobby {
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.party-dialog .party-lobby h2 {
+  padding-right: 44px;
+}
+.party-dialog-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 22px;
+  line-height: 1;
+}
+.party-dialog-close:hover {
+  color: var(--text-h);
 }
 
 .party-name {
