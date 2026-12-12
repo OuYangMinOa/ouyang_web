@@ -4,7 +4,7 @@ import { Paper } from '../draw/paper'
 import { Sketch } from '../draw/Sketch'
 import type { Stroke } from '../draw/types'
 import '../draw/draw.css'
-import { ChatBox, Countdown, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
+import { ChatBox, Countdown, PartyAgain, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
 import { GameLayout, Segmented, StatusLine } from '../shared/ui'
 import { useParty, type Party } from '../shared/useParty'
 import {
@@ -125,7 +125,7 @@ function InRoom({ party }: { party: TpParty }) {
       >
         <Play party={party} view={view} />
         <PartyNotice party={party} />
-        {room.phase === 'results' && <PartyLobby party={party} options={<OptionsForm party={party} />} />}
+        <PartyAgain party={party} lobby={<PartyLobby party={party} options={<OptionsForm party={party} />} />} />
       </GameLayout>
     </div>
   )

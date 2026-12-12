@@ -4,7 +4,7 @@ import { useAuth } from '../../auth'
 import { useInLobbyRoom, useLobbyWatch } from '../lobby/useLobby'
 import { useInvite } from './share'
 import { InGameHead, Segmented } from './ui'
-import { loadPartyName, MAX_CHAT, MAX_NAME, type AnyParty } from './useParty'
+import { loadPartyName, MAX_CHAT, MAX_NAME, type AnyParty, type PartyRoom } from './useParty'
 import './party.css'
 
 /**
@@ -12,10 +12,18 @@ import './party.css'
  * - `PartyEntry`：還沒進房間時的名字、建立／加入
  * - `PartyHeader`：房間代碼、邀請、離開、連線狀態
  * - `PartyLobby`：名單、上場／觀戰、房主的操作（加電腦、請人離開、開始），遊戲自己的選項放 `options`
+ * - `PartyAgain`：一局結束時最下面那條「再來一局」，房間設定（`PartyLobby`）在對話框裡
  * - `ChatBox`：聊天室
  * - `Countdown`、`PartyNotice`：倒數和「動作被拒絕」的提示
  * 遊戲只要畫自己的 view、用 `party.act` 送動作。
  */
+
+/** 開局時入座的：電腦，和連著線、沒選觀戰的人；`waiting` 是還差幾個人才能開 */
+function seating(room: PartyRoom<unknown>) {
+  const ready = room.players.filter((p) => p.bot || (p.online && !p.watching))
+  const seats = Math.min(ready.length, room.max)
+  return { ready, seats, waiting: room.min - seats }
+}
 
 /**
  * 剩下的秒數（往上取整），`ms` 是 null 就不顯示。
@@ -211,8 +219,9 @@ export function PartyHeader({
 }
 
 /**
- * 大廳（結算時也用這個開下一局）：名單、房主操作、遊戲的選項。
- * `options` 是遊戲自己的選項表單（不是房主時請畫成唯讀），`hint` 放開局前的說明。
+ * 大廳（結算時在「房間設定」對話框裡開下一局）：名單、房主操作、遊戲的選項。
+ * `options` 是遊戲自己的選項表單（不是房主時請畫成唯讀），`hint` 放人數的說明。
+ * 寬的時候左邊是名單和「開始」、右邊是選項，不用捲就按得到「開始」；窄的時候排成一欄，「開始」黏在畫面最下面。
  */
 export function PartyLobby({
   party,
@@ -227,15 +236,12 @@ export function PartyLobby({
   const syncLobby = useLobbyWatch(party.code)
   if (!room || !me) return null
   const results = room.phase === 'results'
-  // 開局時入座的：電腦，和連著線、沒選觀戰的人
-  const ready = room.players.filter((p) => p.bot || (p.online && !p.watching))
+  const { ready, seats, waiting } = seating(room)
   const watchers = room.players.filter((p) => !p.bot && p.online && p.watching).length
   const bots = room.players.filter((p) => p.bot).length
-  const seats = Math.min(ready.length, room.max)
   const canAddBot = room.maxBots > 0 && bots < room.maxBots && ready.length < room.max
   // 大房間（例如機甲 30 對 30）一台一台加太慢：一次補滿空的座位
   const fill = room.maxBots >= 10 ? Math.max(0, Math.min(room.maxBots - bots, room.max - ready.length)) : 0
-  const waiting = room.min - seats
 
   function watch(on: boolean) {
     party.watch(on)
@@ -243,76 +249,166 @@ export function PartyLobby({
   }
 
   return (
-    <section className="party-lobby">
-      <h2>{results ? '再來一局？' : '等待開始'}</h2>
-      <p>
-        <strong>{seats}</strong> 人上場（{room.min === room.max ? `${room.max} 人` : `${room.min}～${room.max} 人`}）
-        {watchers > 0 && <span className="muted">，{watchers} 人觀戰</span>}
-        {ready.length > room.max && <span className="muted">，坐不下的 {ready.length - room.max} 人也觀戰</span>}
-      </p>
-      <ul className="party-roster">
-        {room.players.map((p) => (
-          <li key={p.pid} className={`${p.pid === me.pid ? 'me' : ''}${!p.bot && !p.online ? ' offline' : ''}`}>
-            <span className="party-roster-name">{p.name}</span>
-            {p.pid === room.host && <span className="chip subtle">房主</span>}
-            {p.pid === me.pid && <span className="chip subtle">你</span>}
-            {p.bot && <span className="chip subtle">電腦</span>}
-            {p.watching && <span className="chip subtle">觀戰</span>}
-            {!p.bot && !p.online && <span className="chip subtle">離線</span>}
-            {isHost && p.pid !== me.pid && (
-              <button
-                type="button"
-                className="party-kick"
-                onClick={() => {
-                  if (p.bot || window.confirm(`請 ${p.name} 離開房間？他之後就不能再進來。`)) party.kick(p.pid)
-                }}
-                aria-label={p.bot ? `移除 ${p.name}` : `請 ${p.name} 離開`}
-                title={p.bot ? '移除' : '請他離開'}
-              >
-                ×
+    <section className={`party-lobby${options ? ' with-options' : ''}`}>
+      <div className="party-lobby-grid">
+        <div className="party-lobby-who">
+          <h2>{results ? '再來一局？' : '等待開始'}</h2>
+          <p>
+            <strong>{seats}</strong> 人上場（{room.min === room.max ? `${room.max} 人` : `${room.min}～${room.max} 人`}）
+            {watchers > 0 && <span className="muted">，{watchers} 人觀戰</span>}
+            {ready.length > room.max && <span className="muted">，坐不下的 {ready.length - room.max} 人也觀戰</span>}
+          </p>
+          {hint}
+          <ul className="party-roster">
+            {room.players.map((p) => (
+              <li key={p.pid} className={`${p.pid === me.pid ? 'me' : ''}${!p.bot && !p.online ? ' offline' : ''}`}>
+                <span className="party-roster-name">{p.name}</span>
+                {p.pid === room.host && <span className="chip subtle">房主</span>}
+                {p.pid === me.pid && <span className="chip subtle">你</span>}
+                {p.bot && <span className="chip subtle">電腦</span>}
+                {p.watching && <span className="chip subtle">觀戰</span>}
+                {!p.bot && !p.online && <span className="chip subtle">離線</span>}
+                {isHost && p.pid !== me.pid && (
+                  <button
+                    type="button"
+                    className="party-kick"
+                    onClick={() => {
+                      if (p.bot || window.confirm(`請 ${p.name} 離開房間？他之後就不能再進來。`)) party.kick(p.pid)
+                    }}
+                    aria-label={p.bot ? `移除 ${p.name}` : `請 ${p.name} 離開`}
+                    title={p.bot ? '移除' : '請他離開'}
+                  >
+                    ×
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {isHost && room.maxBots > 0 && (
+            <div className="party-lobby-bots">
+              <button type="button" className="secondary" onClick={() => party.addBot()} disabled={!canAddBot}>
+                ＋ 加電腦玩家
               </button>
-            )}
-          </li>
-        ))}
-      </ul>
-      {isHost && room.maxBots > 0 && (
-        <button type="button" className="secondary" onClick={() => party.addBot()} disabled={!canAddBot}>
-          ＋ 加電腦玩家
-        </button>
-      )}
-      {isHost && fill > 1 && (
-        <button type="button" className="secondary" onClick={() => party.addBot(fill)}>
-          ＋ 補滿電腦（{fill} 台）
-        </button>
-      )}
-      <Segmented
-        label="我要"
-        value={me.watching ? 'watch' : 'play'}
-        options={[
-          { value: 'play', label: '上場' },
-          { value: 'watch', label: '觀戰' },
-        ]}
-        onChange={(v) => watch(v === 'watch')}
-        disabled={!party.connected}
-      />
-      {!results && <NameField party={party} inRoom />}
-      {options}
-      {hint}
-      {isHost ? (
-        <button type="button" className="party-start" onClick={party.start} disabled={waiting > 0 || !party.connected}>
-          {results ? '再來一局' : '開始'}
-        </button>
-      ) : (
-        <p className="muted">等房主開始…</p>
-      )}
-      {isHost && waiting > 0 && (
-        <p className="muted">
-          還差 {waiting} 人上場才能開始{room.maxBots > 0 ? '，可以先加電腦玩家' : ''}，或按上面的「邀請朋友」。
-        </p>
-      )}
-      <LoginHint />
+              {fill > 1 && (
+                <button type="button" className="secondary" onClick={() => party.addBot(fill)}>
+                  ＋ 補滿電腦（{fill} 台）
+                </button>
+              )}
+            </div>
+          )}
+          <Segmented
+            label="我要"
+            value={me.watching ? 'watch' : 'play'}
+            options={[
+              { value: 'play', label: '上場' },
+              { value: 'watch', label: '觀戰' },
+            ]}
+            onChange={(v) => watch(v === 'watch')}
+            disabled={!party.connected}
+          />
+          {!results && <NameField party={party} inRoom />}
+          <LoginHint />
+        </div>
+        {options && <div className="party-lobby-options">{options}</div>}
+        <div className="party-lobby-go">
+          {isHost ? (
+            <button
+              type="button"
+              className="party-start"
+              onClick={party.start}
+              disabled={waiting > 0 || !party.connected}
+            >
+              {results ? '再來一局' : '開始'}
+            </button>
+          ) : (
+            <p className="muted">等房主{results ? '開下一局' : '開始'}…</p>
+          )}
+          {isHost && waiting > 0 && (
+            <p className="muted">
+              還差 {waiting} 人上場才能開始{room.maxBots > 0 ? '，可以先加電腦玩家' : ''}，或按上面的「邀請朋友」。
+            </p>
+          )}
+        </div>
+      </div>
     </section>
   )
+}
+
+/**
+ * 一局結束（結算）：遊戲自己的結果照樣畫在桌上，畫面最下面浮出一條「這局結束了」。
+ * 房主按「再來一局」直接用同樣的選項開下一局；要改選項、加電腦、換成觀戰就按「房間設定」，`lobby`（`PartyLobby`）在對話框裡打開。
+ * 開了下一局這條和對話框就一起收掉。
+ */
+export function PartyAgain({ party, lobby }: { party: AnyParty; lobby: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const pressedOutside = useRef(false)
+  const { room, isHost } = party
+  if (!room || room.phase !== 'results') return null
+  const { waiting } = seating(room)
+  let note = '這局結束了'
+  if (!isHost) note = '這局結束了，等房主開下一局…'
+  else if (waiting > 0) note = `這局結束了，還差 ${waiting} 人上場`
+  const close = () => dialog.current?.close()
+
+  return (
+    <>
+      {/* 只寫「這局結束了」的時候（plain）手機上不寫字，兩個按鈕排一行，桌上的結果才不會被蓋住 */}
+      <div
+        className={`party-again${note === '這局結束了' ? ' plain' : ''}`}
+        ref={footBar}
+        role="region"
+        aria-label="下一局"
+      >
+        <p>{note}</p>
+        <div className="party-again-actions">
+          <button type="button" className="secondary" onClick={() => dialog.current?.showModal()}>
+            房間設定
+          </button>
+          {isHost && (
+            <button type="button" onClick={party.start} disabled={waiting > 0 || !party.connected}>
+              再來一局
+            </button>
+          )}
+        </div>
+      </div>
+      {/* 點對話框外面（backdrop）也會關；按下去和放開都要在外面，從裡面拖出去選字不算 */}
+      <dialog
+        ref={dialog}
+        className="party-dialog"
+        aria-label="房間設定"
+        onPointerDown={(e) => (pressedOutside.current = e.target === e.currentTarget)}
+        onClick={(e) => pressedOutside.current && e.target === e.currentTarget && close()}
+      >
+        <div className="party-dialog-body">
+          <button type="button" className="party-dialog-close" onClick={close} aria-label="關閉">
+            ×
+          </button>
+          {lobby}
+        </div>
+      </dialog>
+    </>
+  )
+}
+
+/**
+ * 浮在最下面那條多高（加上它上面的間距、離畫面底的距離）寫進 .game-page 的 --game-foot-h：
+ * --game-vh 跟著扣掉，盤面縮一點，結束時桌上的結果不會被這條蓋住。
+ */
+function footBar(bar: HTMLElement | null) {
+  const page = bar?.closest<HTMLElement>('.game-page')
+  if (!bar || !page) return
+  const update = () => {
+    const gap = parseFloat(getComputedStyle(bar.parentElement ?? bar).rowGap) || 0
+    const bottom = parseFloat(getComputedStyle(bar).bottom) || 0
+    page.style.setProperty('--game-foot-h', `${Math.ceil(bar.offsetHeight + gap + bottom)}px`)
+  }
+  const sizes = new ResizeObserver(update)
+  sizes.observe(bar)
+  update()
+  return () => {
+    sizes.disconnect()
+    page.style.removeProperty('--game-foot-h')
+  }
 }
 
 /** 聊天室用到的部分：派對房間和遊戲室（`lobby/useLobby.tsx`）都有 */

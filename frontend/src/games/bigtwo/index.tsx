@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { fitBox } from '../shared/fit'
-import { ChatBox, Countdown, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
+import { ChatBox, Countdown, PartyAgain, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
 import { load, save } from '../shared/storage'
 import { GameLayout, Segmented, StatusLine } from '../shared/ui'
 import { useParty, type Party } from '../shared/useParty'
@@ -64,6 +64,7 @@ function Rules({ options }: { options?: B2Options }) {
           {o?.bombs ? '鐵支和同花順是炸彈，可以壓單張和對子。' : ''}
         </li>
         <li>第一局拿到 ♣3 的人先出，第一手要包含 ♣3；之後每局由上一局的贏家先出。</li>
+        <li>照順時針輪流出牌：下家坐在你的左手邊、對家在對面、上家在右手邊。</li>
         <li>可以 pass，pass 之後這一圈還能再出。其他三家都 pass，最後出牌的人重新自由出牌。</li>
         <li>
           有人出完就結束：其他人照剩下的張數扣分，剩 10 張以上加倍、一張都沒出（13 張）三倍
@@ -138,7 +139,7 @@ function InRoom({ party }: { party: B2Party }) {
       <GameLayout side={side}>
         <Board party={party} view={view} />
         <PartyNotice party={party} />
-        {room.phase === 'results' && lobby}
+        <PartyAgain party={party} lobby={lobby} />
       </GameLayout>
     </div>
   )
@@ -275,30 +276,35 @@ function Board({ party, view }: { party: B2Party; view: B2View }) {
     status = `${name(view.turn)} 思考中…`
   }
 
-  // 自己在下面，其他三家照出牌順序：上家（左）、對家（中）、下家（右）；觀戰時四家都列出來
+  // 四個人圍著牌桌坐一圈、照順時針出牌（和德州撲克一樣）：自己在下面，下家（下一個出牌的）在左手邊、
+  // 對家在對面、上家在右手邊；觀戰時座位 0 在下面，其他照順時針排。照出牌順序寫，牌桌的格子再把每家放到自己的位置
   const base = me ?? 0
-  const around =
+  const around: { seat: number; pos: string | null; at: SeatAt }[] =
     me === null
-      ? [0, 1, 2, 3].map((seat) => ({ seat, pos: null as string | null }))
+      ? (['bottom', 'left', 'top', 'right'] as const).map((at, seat) => ({ seat, pos: null, at }))
       : [
-          { seat: (base + 3) % 4, pos: '上家' },
-          { seat: (base + 2) % 4, pos: '對家' },
-          { seat: (base + 1) % 4, pos: '下家' },
+          { seat: (base + 1) % 4, pos: '下家', at: 'left' },
+          { seat: (base + 2) % 4, pos: '對家', at: 'top' },
+          { seat: (base + 3) % 4, pos: '上家', at: 'right' },
         ]
 
   return (
     <div className="b2-board">
-      {/* 狀態到自己的手牌放進一個畫面，桌子中間跟著縮 */}
+      {/* 狀態到自己的手牌放進一個畫面，牌桌跟著縮 */}
       <div className="b2-play" ref={fitBox}>
         <StatusLine tone={tone}>
           {status} {!ended && <Countdown ms={view.endsIn} stamp={view} />}
         </StatusLine>
-        <ul className={`b2-seats${me === null ? ' four' : ''}`} aria-label="其他玩家">
-          {around.map(({ seat, pos }) => (
-            <SeatTile key={seat} party={party} view={view} seat={seat} pos={pos} name={name(seat)} />
+        <div
+          className={`b2-table fit-grow${me === null ? ' watching' : ''}${ended ? ' ended' : ''}`}
+          role="group"
+          aria-label="牌桌"
+        >
+          {around.map(({ seat, pos, at }) => (
+            <SeatTile key={seat} party={party} view={view} seat={seat} pos={pos} at={at} name={name(seat)} />
           ))}
-        </ul>
-        <Felt view={view} name={name} />
+          <Felt view={view} name={name} />
+        </div>
         {me !== null && view.hand && !ended && (
           <Hand key={view.game} party={party} view={view} me={me} hand={view.hand} myTurn={myTurn} />
         )}
@@ -309,17 +315,22 @@ function Board({ party, view }: { party: B2Party; view: B2View }) {
   )
 }
 
+/** 坐在牌桌的哪一邊 */
+type SeatAt = 'top' | 'left' | 'right' | 'bottom'
+
 function SeatTile({
   party,
   view,
   seat,
   pos,
+  at,
   name,
 }: {
   party: B2Party
   view: B2View
   seat: number
   pos: string | null
+  at: SeatAt
   name: string
 }) {
   const s = view.seats[seat]
@@ -328,7 +339,7 @@ function SeatTile({
   const won = view.result?.winner === seat
   const last = s.last
   return (
-    <li className={`b2-seat${turn ? ' turn' : ''}${won ? ' won' : ''}`}>
+    <div className={`b2-seat at-${at}${turn ? ' turn' : ''}${won ? ' won' : ''}`}>
       <div className="b2-seat-head">
         <span className="b2-seat-name">{name}</span>
         {pos && <span className="b2-seat-pos">{pos}</span>}
@@ -338,7 +349,20 @@ function SeatTile({
       <div className="b2-seat-count">
         <span className="b2-back" aria-hidden />
         <span className={s.count <= 2 && s.count > 0 ? 'b2-low' : ''}>
-          {s.count === 0 ? '出完了' : s.count <= 2 ? `剩 ${s.count} 張！` : `${s.count} 張`}
+          {/* 桌邊的座位很窄時不寫「張」，分數才排得進同一行 */}
+          {s.count === 0 ? (
+            '出完了'
+          ) : s.count <= 2 ? (
+            <>
+              剩 {s.count}
+              <span className="b2-count-unit"> 張</span>！
+            </>
+          ) : (
+            <>
+              {s.count}
+              <span className="b2-count-unit"> 張</span>
+            </>
+          )}
         </span>
         <span className="b2-total">{s.total} 分</span>
       </div>
@@ -355,7 +379,7 @@ function SeatTile({
           <span className="muted">思考中…</span>
         ) : null}
       </div>
-    </li>
+    </div>
   )
 }
 
@@ -368,7 +392,7 @@ function Felt({ view, name }: { view: B2View; name: (seat: number) => string }) 
   else if (view.first) caption = `${name(view.turn)} 先出，第一手要包含 ♣3`
   else caption = `${name(view.turn)} 自由出牌`
   return (
-    <div className="b2-felt fit-grow" aria-live="polite">
+    <div className="b2-felt" aria-live="polite">
       {table ? (
         <div className="b2-felt-cards">
           {table.cards.map((c) => (
@@ -521,7 +545,8 @@ function Result({ party, view, name }: { party: B2Party; view: B2View; name: (se
   return (
     <section className="b2-result">
       <h3>第 {view.game} 局結算</h3>
-      <table className="responsive">
+      {/* 手機上也排成表格（不換成一人一張卡片），和桌子一起放得進一個畫面 */}
+      <table>
         <thead>
           <tr>
             <th>玩家</th>
