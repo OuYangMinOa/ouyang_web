@@ -868,7 +868,9 @@ button.mecha-click span {
   overflow-y: auto;
   overscroll-behavior: contain;
   box-sizing: border-box;
-  padding: 18px 20px 20px;
+  /* 面板底下的留白：大廳的「開始」黏在面板最下緣（party.css），捲上去的字不會從留白露出來 */
+  --sticky-gap: 20px;
+  padding: 18px 20px var(--sticky-gap);
   border-radius: 16px;
   background: color-mix(in srgb, var(--surface) 93%, transparent);
   border: 1px solid var(--m-line);
@@ -1350,7 +1352,9 @@ button.mecha-btn.on {
     display: none;
   }
   .mecha-panel {
-    padding: 14px 16px 16px;
+    /* 面板底下的留白：大廳的「開始」黏在面板最下緣（party.css），捲上去的字不會從留白露出來 */
+    --sticky-gap: 16px;
+    padding: 14px 16px var(--sticky-gap);
   }
   .mecha-sticky {
     bottom: -16px;

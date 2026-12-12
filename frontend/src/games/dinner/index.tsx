@@ -12,7 +12,7 @@ import {
 import { useMine } from '../../michelin/mine'
 import { AwardBadge } from '../../michelin/RestaurantCard'
 import { fitBox } from '../shared/fit'
-import { ChatBox, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
+import { ChatBox, PartyAgain, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
 import { GameLayout, Segmented, StatusLine } from '../shared/ui'
 import { useParty, type Party } from '../shared/useParty'
 import type { DinnerParty, DinnerView } from './types'
@@ -111,7 +111,7 @@ function InRoom({ party }: { party: DinnerRoom }) {
         {view.stage === 'vote' && <Vote party={party} view={view} />}
         {view.stage === 'result' && <Result view={view} />}
         <PartyNotice party={party} />
-        {room.phase === 'results' && <PartyLobby party={party} options={<OptionsForm party={party} />} />}
+        <PartyAgain party={party} lobby={<PartyLobby party={party} options={<OptionsForm party={party} />} />} />
       </GameLayout>
     </div>
   )

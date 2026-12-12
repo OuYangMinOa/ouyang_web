@@ -1,5 +1,5 @@
 import { memo, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
-import { ChatBox, Countdown, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
+import { ChatBox, Countdown, PartyAgain, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
 import { formatTime } from '../shared/format'
 import { GameLayout, Segmented, StatusLine } from '../shared/ui'
 import { useParty, type Party, type PartyRoom } from '../shared/useParty'
@@ -142,7 +142,7 @@ function InRoom({ party, modeSwitch }: { party: RaceRoom; modeSwitch: ReactNode 
       <GameLayout side={side}>
         <RaceBoard party={party} view={view} me={newerMe(view.me, eventMe)} />
         <PartyNotice party={party} />
-        {room.phase === 'results' && <PartyLobby party={party} options={<OptionsForm party={party} />} />}
+        <PartyAgain party={party} lobby={<PartyLobby party={party} options={<OptionsForm party={party} />} />} />
       </GameLayout>
     </div>
   )

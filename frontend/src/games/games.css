@@ -83,12 +83,15 @@
 /* ---- 小遊戲：共用版面 ---- */
 
 /*
- * 遊戲畫面可以用的高度：視窗扣掉頁首（--site-top-h）、內容區的上邊距和標題列（--game-head-h，GamePage 量的）。
+ * 遊戲畫面可以用的高度：視窗扣掉頁首（--site-top-h）、內容區的上邊距和標題列（--game-head-h，GamePage 量的），
+ * 一局結束時再扣掉最下面那條「再來一局」（--game-foot-h，Party.tsx 的 PartyAgain 量的）。
  * 各遊戲的盤面再扣掉自己的狀態列和按鈕，整個遊戲不用捲動就看得完。
  */
 .game-page {
   --game-pad-top: 16px;
-  --game-vh: calc(100dvh - var(--site-top-h, 65px) - var(--game-pad-top) - var(--game-head-h, 52px));
+  --game-vh: calc(
+    100dvh - var(--site-top-h, 65px) - var(--game-pad-top) - var(--game-head-h, 52px) - var(--game-foot-h, 0px)
+  );
   /* 方形盤面（上面一行狀態、下面一排按鈕）最高多少 */
   --board-vh: calc(var(--game-vh) - 108px);
 }
@@ -561,7 +564,7 @@ button.music-volume-toggle {
     scroll-padding-top: 0;
   }
   .game-page {
-    --game-vh: calc(100dvh - 8px);
+    --game-vh: calc(100dvh - 8px - var(--game-foot-h, 0px));
   }
   .game-layout:not(.single) > .game-side {
     top: 4px;

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { fitBox } from '../shared/fit'
-import { ChatBox, Countdown, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
+import { ChatBox, Countdown, PartyAgain, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
 import { GameLayout, Segmented, StatusLine } from '../shared/ui'
 import { useParty, type Party } from '../shared/useParty'
 import {
@@ -135,7 +135,7 @@ function InRoom({ party }: { party: CcParty }) {
       <GameLayout side={side}>
         <Game key={view.game} party={party} view={view} />
         <PartyNotice party={party} />
-        {room.phase === 'results' && lobby}
+        <PartyAgain party={party} lobby={lobby} />
       </GameLayout>
     </div>
   )

@@ -83,28 +83,81 @@
   --w: var(--b2-table-w, 44px);
 }
 
-/* ---- 其他玩家：名字一行、張數和分數一行、上一手一行 ---- */
+/*
+ * ---- 牌桌：四個人圍著桌子坐一圈，照順時針出牌。自己在下面（手牌），下家在左手邊、對家在對面、上家在右手邊；
+ * 觀戰時四家都坐在桌邊。座位疊在桌子的兩頭和上緣（和德州撲克一樣），看起來是圍著桌子坐。
+ * 整張牌桌（.fit-grow）的高度跟著畫面縮，中間的桌面吃掉對家那一排以外的高度 ----
+ */
 
-.b2-seats {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.b2-table {
+  --grow-min: 176px;
+  --grow-max: 300px;
+  /* 兩邊的座位多寬（桌子的兩頭藏在座位底下一半）、對家疊進桌子上緣多少 */
+  --b2-side: 22%;
+  --b2-overlap: 14px;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: var(--b2-side) minmax(0, 1fr) var(--b2-side);
+  grid-template-rows: auto minmax(0, 1fr);
+  align-items: center;
 }
-.b2-seats.four {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.b2-table.watching {
+  --grow-min: 264px;
+  --grow-max: 400px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
 }
-@media (max-width: 480px) {
-  .b2-seats.four {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+/* 結束時下面是結算，最下面還有「再來一局」那條：桌子可以再矮一點 */
+.b2-table.ended:not(.watching) {
+  --grow-min: 150px;
+}
+/* 手機（和手機橫放時的左半邊）：座位佔的比例大一點，名字和張數才排得下 */
+@media (max-width: 600px), (max-height: 500px) {
+  .b2-table {
+    --b2-side: 27%;
+    --b2-overlap: 10px;
+  }
+  .b2-table.watching {
+    --grow-min: 240px;
   }
 }
+.b2-table > .b2-seat {
+  z-index: 1;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
+}
+.b2-seat.at-top,
+.b2-seat.at-bottom {
+  grid-column: 2;
+  justify-self: center;
+  width: min(100%, 240px);
+}
+.b2-seat.at-top {
+  grid-row: 1;
+  margin-bottom: calc(-1 * var(--b2-overlap));
+}
+.b2-seat.at-bottom {
+  grid-row: 3;
+  margin-top: calc(-1 * var(--b2-overlap));
+}
+.b2-seat.at-left,
+.b2-seat.at-right {
+  grid-row: 2;
+  width: min(100%, 200px);
+}
+.b2-seat.at-left {
+  grid-column: 1;
+  justify-self: start;
+}
+.b2-seat.at-right {
+  grid-column: 3;
+  justify-self: end;
+}
+
+/* ---- 桌邊的座位：名字一行、張數和分數一行、上一手一行 ---- */
+
 .b2-seat {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  box-sizing: border-box;
   min-width: 0;
   padding: 6px 10px;
   border: 1px solid var(--border);
@@ -145,17 +198,61 @@
 }
 .b2-seat-count {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 0 6px;
   font-size: 14px;
 }
-/* 手機上一格很窄：「電腦」標籤讓位給名字 */
-@media (max-width: 480px) {
+/* 排不下時分數換到下一行，「出完了」「剩 2！」不會從中間斷開 */
+.b2-seat-count > span {
+  white-space: nowrap;
+}
+/*
+ * 牌桌很窄（手機、手機橫放）：座位的邊距小一點，「電腦」標籤讓位給名字，張數只寫數字；
+ * 放不下三張以上的小牌就改寫牌型（桌子中間看得到最大的那手），座位才不會變高
+ */
+@container (max-width: 560px) {
   .b2-seat {
-    padding-inline: 8px;
+    padding: 5px 7px;
   }
-  .b2-seat-head .chip {
+  .b2-seat.turn,
+  .b2-seat.won {
+    padding: 4px 6px;
+  }
+  .b2-seat-head .chip,
+  .b2-count-unit {
     display: none;
+  }
+  /* 「電腦 1 下家」排得進 360px 手機上的座位 */
+  .b2-seat-head {
+    gap: 2px 4px;
+  }
+  .b2-seat-name {
+    font-size: 14px;
+  }
+  .b2-seat-pos {
+    font-size: 11px;
+  }
+  .b2-seat-count {
+    column-gap: 4px;
+  }
+  .b2-seat-last:has(.b2-mini:nth-child(3)) .b2-mini-cards {
+    display: none;
+  }
+  .b2-seat-last:has(.b2-mini:nth-child(3)) .b2-seat-kind {
+    display: inline;
+  }
+}
+/*
+ * 牌桌很矮（矮的筆電、結束時縮到最小放結算）：兩邊座位的上一手三張以上也改寫牌型，
+ * 小牌排成兩行的座位會比桌面高，蓋到下面的手牌或結算
+ */
+@container (max-height: 210px) {
+  .b2-seat-last:has(.b2-mini:nth-child(3)) .b2-mini-cards {
+    display: none;
+  }
+  .b2-seat-last:has(.b2-mini:nth-child(3)) .b2-seat-kind {
+    display: inline;
   }
 }
 /* 牌背：小小一張，斜線花紋 */
@@ -190,15 +287,6 @@
   font-size: 13px;
   font-weight: 600;
 }
-/* 一格太窄放不下三張以上的小牌：改寫牌型，格子不會變高 */
-@media (max-width: 600px) {
-  .b2-seat-last:has(.b2-mini:nth-child(3)) .b2-mini-cards {
-    display: none;
-  }
-  .b2-seat-last:has(.b2-mini:nth-child(3)) .b2-seat-kind {
-    display: inline;
-  }
-}
 .b2-pass {
   display: inline-block;
   padding: 0 8px;
@@ -229,39 +317,79 @@
   color: var(--card-red);
 }
 
-/* ---- 桌子中間：高度跟著畫面縮（.fit-grow），桌上的牌跟著桌子的高度 ---- */
+/* ---- 桌面：木頭桌邊、綠色檯面（和德州撲克同一張桌子），桌上的牌跟著桌面的高度 ---- */
 
 .b2-felt {
-  --grow-min: 88px;
-  --grow-max: 176px;
-  /* 桌上的牌多寬：桌子的高度扣掉下面那行字 */
-  --b2-table-w: clamp(30px, calc((100cqh - 40px) / 1.4), 52px);
+  grid-row: 2;
+  grid-column: 1 / -1;
+  align-self: stretch;
+  container-type: size;
+  /* 桌上的牌多寬：桌面的高度扣掉下面那行字 */
+  --b2-table-w: clamp(28px, calc((100cqh - 26px) / 1.4), 52px);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 10px;
-  border-radius: 16px;
+  min-height: 0;
+  box-sizing: border-box;
+  /* 桌子從兩邊座位的中間開始，兩頭藏在座位底下；桌上的東西排在兩邊座位之間、對家下面 */
+  margin-inline: calc(var(--b2-side) / 2);
+  padding: calc(var(--b2-overlap) + 4px) calc(var(--b2-side) / 2 + 8px) 6px;
+  border: 6px solid var(--felt-rim);
+  border-radius: 999px;
   background: var(--felt);
   color: var(--on-felt);
-  box-shadow: inset 0 0 0 4px color-mix(in srgb, var(--on-felt) 12%, transparent);
+  box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--on-felt) 12%, transparent);
   text-align: center;
+  overflow: hidden;
 }
 .b2-felt p {
+  max-width: 100%;
   margin: 0;
   font-size: 14px;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.b2-table.watching .b2-felt {
+  padding-bottom: calc(var(--b2-overlap) + 4px);
+}
+/*
+ * 桌面很矮（結束時桌子縮到最小，下面要放結算）：最小的牌加上下面那行字放不下，
+ * 字只留給螢幕閱讀器（誰出了什麼，狀態列和座位都看得到），牌用滿整個高度
+ */
+@container (max-height: 66px) {
+  .b2-felt p {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .b2-felt-cards {
+    --b2-table-w: clamp(20px, calc(100cqh / 1.4), 52px);
+  }
 }
 .b2-felt-cards {
   display: flex;
-  flex-wrap: wrap;
   justify-content: center;
   gap: 4px;
 }
+/* 桌面很窄（手機）：桌上的牌疊在一起 */
+@container (max-width: 260px) {
+  .b2-felt-cards {
+    gap: 0;
+  }
+  .b2-felt-cards .b2-card + .b2-card {
+    margin-left: calc(var(--w) * -0.42);
+  }
+}
 .b2-felt-empty {
-  font-size: 26px;
+  /* 桌面窄的時候字小一點，四個花色排在同一行 */
+  font-size: min(26px, 12cqw);
   letter-spacing: 0.3em;
+  white-space: nowrap;
   opacity: 0.35;
 }
 
@@ -392,11 +520,12 @@
 
 /* ---- 結算 ---- */
 
+/* 四個人一人一列的小表格：和桌子、最下面「再來一局」那條一起放得進一個畫面 */
 .b2-result {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px;
+  gap: 4px;
+  padding: 8px 12px;
   border: 2px solid var(--ok);
   border-radius: 12px;
   background: var(--surface);
@@ -404,17 +533,52 @@
 }
 .b2-result h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
   color: var(--text-h);
 }
 .b2-result table {
   width: 100%;
 }
-.b2-result td {
-  vertical-align: top;
+.b2-result :is(th, td) {
+  padding: 5px 6px;
+}
+.b2-result th {
+  font-size: 13px;
+  color: var(--text);
+}
+.b2-result :is(th, td):nth-child(n + 3) {
+  text-align: right;
+  white-space: nowrap;
+}
+.b2-result td.primary {
+  white-space: nowrap;
 }
 .b2-result .chip {
   margin: 0 0 0 6px;
+}
+/* 「10 張」和小牌接著排，排不下才換行（不會整串小牌掉到下一行） */
+.b2-result .b2-mini-cards {
+  display: inline;
+}
+.b2-result .b2-mini {
+  display: inline-block;
+  margin: 1px 4px 1px 0;
+  font-size: 12px;
+}
+@media (max-width: 640px) {
+  .b2-result {
+    padding-inline: 8px;
+  }
+  .b2-result :is(th, td) {
+    padding: 4px 3px;
+  }
+  .b2-result .chip {
+    display: none;
+  }
+  .b2-result .b2-mini {
+    margin-right: 3px;
+    padding: 0 2px;
+  }
 }
 .b2-result-me td.primary {
   color: var(--accent);
@@ -422,6 +586,7 @@
 .b2-left-count {
   margin-right: 6px;
   color: var(--text-h);
+  white-space: nowrap;
 }
 .b2-won {
   color: var(--ok);
@@ -435,14 +600,9 @@
   color: var(--danger);
   font-weight: 700;
 }
-@media (max-width: 640px) {
-  .b2-result table.responsive td {
-    flex-wrap: wrap;
-  }
-}
 
 /*
- * 手機橫放（視窗很矮）：上下疊放不下，改成左邊對手和桌子、右邊自己的手牌（結束時是結果）；
+ * 手機橫放（視窗很矮）：上下疊放不下，改成左邊牌桌、右邊自己的手牌（結束時是結果）；
  * 側欄（聊天）移到下面，主畫面才有整個寬度
  */
 @media (max-height: 500px) and (orientation: landscape) {
@@ -452,8 +612,8 @@
   .b2-play {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    /* 右邊比左邊高的部分給最後一列，左邊的對手、桌子之間不會被撐開 */
-    grid-template-rows: repeat(3, auto) minmax(0, 1fr);
+    /* 右邊比左邊高的部分給最後一列，左邊的牌桌不會被撐開 */
+    grid-template-rows: auto auto minmax(0, 1fr);
     align-items: start;
     column-gap: 12px;
   }

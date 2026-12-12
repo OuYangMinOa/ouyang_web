@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { api } from '../../api'
 import { fitBox } from '../shared/fit'
-import { ChatBox, Countdown, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
+import { ChatBox, Countdown, PartyAgain, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
 import { GameLayout, Segmented, SfxButton, StatusLine } from '../shared/ui'
 import { MAX_CHAT, useParty, type Party } from '../shared/useParty'
 import { Board } from './board'
@@ -137,12 +137,8 @@ function InRoom({ party, board }: { party: DgParty; board: Board }) {
       >
         <Play party={party} view={view} board={board} play={sfx.play} />
         <PartyNotice party={party} />
-        {room.phase === 'results' && (
-          <>
-            <Results party={party} view={view} />
-            <PartyLobby party={party} options={<OptionsForm party={party} />} />
-          </>
-        )}
+        {room.phase === 'results' && <Results party={party} view={view} />}
+        <PartyAgain party={party} lobby={<PartyLobby party={party} options={<OptionsForm party={party} />} />} />
       </GameLayout>
     </div>
   )

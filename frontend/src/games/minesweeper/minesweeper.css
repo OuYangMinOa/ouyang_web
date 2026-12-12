@@ -213,6 +213,13 @@
 .ms-board.frozen .ms-cell {
   opacity: 0.6;
 }
+/*
+ * 整局結束、最下面浮出「再來一局」那條（shared/Party.tsx 的 PartyAgain）：盤面不用再點，
+ * 格子可以比手指好點的 30px 小，手機上整個盤面放得進那條上面
+ */
+.ms-race:has(.party-again) .ms-board.done {
+  --cs-min: 20px;
+}
 
 .ms-race-options {
   display: flex;
