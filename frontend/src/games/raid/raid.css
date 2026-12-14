@@ -506,7 +506,6 @@ button.raid-icon.on {
 .raid-slot.ult.ready {
   animation: raid-glow 0.9s ease-in-out infinite alternate;
 }
-.raid-slot.charging,
 .raid-slot.active {
   border-color: var(--accent);
 }
@@ -635,23 +634,6 @@ button.raid-icon.on {
   width: 30px;
   height: 3px;
   background: var(--r-on-warn);
-}
-.raid-charge {
-  --k: 0;
-  position: absolute;
-  left: 50%;
-  top: calc(50% - var(--r-lift, 0px));
-  width: 54px;
-  height: 54px;
-  margin: -27px 0 0 -27px;
-  border-radius: 50%;
-  background: conic-gradient(var(--r-on-fire) calc(var(--k) * 360deg), transparent 0);
-  mask: radial-gradient(circle, transparent 21px, #000 22px);
-  -webkit-mask: radial-gradient(circle, transparent 21px, #000 22px);
-}
-.raid-charge.full {
-  background: var(--r-on-warn);
-  animation: raid-pulse 0.25s ease-in-out infinite alternate;
 }
 
 /* 警告：跳！離開紅圈！快躲進結界！ */
@@ -1583,8 +1565,7 @@ button.raid-btn.on {
   .raid-mark.down .raid-mark-icon,
   .raid-boss.exposed .raid-stagger,
   .raid-boss.staggered .raid-stagger,
-  .raid-atk.nova,
-  .raid-charge.full {
+  .raid-atk.nova {
     animation: none;
   }
 }

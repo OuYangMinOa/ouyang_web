@@ -25,6 +25,7 @@ import {
   SphereGeometry,
   Sprite,
   SpriteMaterial,
+  Vector2,
   Vector3,
   Vector4,
   WebGLRenderTarget,
@@ -38,7 +39,7 @@ import { Beam, rand, type Fx, type Trail } from './fx'
 import { clamp, type Add, type Field, type FieldKind, type Zone } from './online'
 import type { Post } from './post'
 import type { AttackKind } from './spec'
-import { DUST, FIRE, FROST, HEAL, ICE, LIGHT, LOOK, ROCK, RUIN, SHARD, SMOKE, STEAM, STORM, VOID, WARD, type Look, type Palette, type Vfx } from './vfx'
+import { DUST, FIRE, FROST, HEAL, ICE, LIGHT, LOOK, ROCK, RUIN, SHARD, SMOKE, STEAM, STORM, VOID, WARD, type Look, type Palette, type Twister, type Vfx } from './vfx'
 import { ISLAND, TELE_SPAN } from './world'
 
 const teleVertex = /* glsl */ `
@@ -261,6 +262,43 @@ const curtainFragment = /* glsl */ `
     gl_FragColor = vec4( uColor, tooth * ( 0.3 + 0.7 * up * up ) * uAlpha * near );
   }
 `
+// 會發光的實心小東西（星露、星屑的水晶）：邊緣亮、正對鏡頭的那一面暗一階，看得出是一顆有厚度的東西。
+// 以前是一整顆超亮的純色，鏡頭從旁邊擦過去的時候半個畫面是一團白：貼著鏡頭的整顆暗下來、用網點透過去
+const jewelVertex = /* glsl */ `
+  uniform vec2 uNear;
+  varying vec3 vN;
+  varying vec3 vV;
+  varying float vNear;
+  void main() {
+    vec4 mv = modelViewMatrix * vec4( position, 1.0 );
+    vN = normalize( normalMatrix * normal );
+    vV = normalize( -mv.xyz );
+    // 照整顆的中心離鏡頭多遠算（不是一個面一個面各淡各的）
+    vNear = smoothstep( uNear.x, uNear.y, length( modelViewMatrix[ 3 ].xyz ) );
+    gl_Position = projectionMatrix * mv;
+  }
+`
+const jewelFragment = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uCore;
+  varying vec3 vN;
+  varying vec3 vV;
+  varying float vNear;
+  void main() {
+    float f = 1.0 - clamp( abs( dot( normalize( vN ), normalize( vV ) ) ), 0.0, 1.0 );
+    float keep = 0.3 + 0.7 * vNear;
+    if ( keep < fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) ) discard;
+    gl_FragColor = vec4( uColor * mix( uCore, 1.0, f ) * ( 0.35 + 0.65 * vNear ), 1.0 );
+  }
+`
+/** `core` 是正對鏡頭的那一面剩幾成亮；離鏡頭 `near0` 公尺以內最淡、`near1` 以外照原樣 */
+function jewel(color: Color, core: number, near0: number, near1: number): ShaderMaterial {
+  return new ShaderMaterial({
+    vertexShader: jewelVertex,
+    fragmentShader: jewelFragment,
+    uniforms: { uColor: { value: color }, uCore: { value: core }, uNear: { value: new Vector2(near0, near1) } },
+  })
+}
 const barVertex = /* glsl */ `
   varying vec2 vUv;
   void main() {
@@ -404,6 +442,8 @@ const HERO_METEOR = new Vector3(14, -60, -10).normalize()
 /** 暴風雪裡橫著飛的雪、萬雷的烏雲 */
 const SNOW: Look = { ...LOOK.streak, gravity: 1.5, drag: 0.2, stretch: 0.07 }
 const CLOUD: Palette = { ...STORM, hot: new Color(0x53427e), dark: new Color(0x130d26) }
+/** 炎龍捲有多高（公尺） */
+const TORNADO_HEIGHT = 26
 /** 永冬的雪牆：整片都是藍的（白的留給雪花） */
 const SNOWALL: Palette = { ...FROST, hot: FROST.mid }
 /** 火柱中間白熱的芯 */
@@ -960,8 +1000,11 @@ type FieldVis = {
   meshes: Mesh[]
   faller: Group | null
   ribbon: Trail | null
+  twister: Twister | null
   /** 還在名單上沒有（不在了就淡掉） */
   alive: boolean
+  /** 收尾的那一下演過了沒有 */
+  ended: boolean
   fade: number
   tick: number
   tick2: number
@@ -971,6 +1014,7 @@ type FieldVis = {
 const FIELD_COLOR: Record<FieldKind, number> = {
   meteor: 0xff8a30,
   fire: 0xff6a20,
+  tornado: 0xff5a14,
   dome: 0x40c4ff,
   blizzard: 0x58c8ff,
   tempest: 0x9460ff,
@@ -978,7 +1022,7 @@ const FIELD_COLOR: Record<FieldKind, number> = {
   dew: 0x9ff0ff,
 }
 
-/** 玩家放在場上的東西（隕火、火海、結界、暴風雪、雷暴、癒光陣）和星露 */
+/** 玩家放在場上的東西（天隕、火海、炎龍捲、結界、暴風雪、雷暴、癒光陣）和星露 */
 export class Fields {
   private readonly scene: Scene
   private readonly tele: Tele
@@ -1004,7 +1048,7 @@ export class Fields {
     for (const field of fields) {
       let v = this.live.get(field.id)
       if (v && v.kind !== field.k) {
-        // 隕火砸下來了：換成火海
+        // 隕石砸下來了：換成火海
         if (field.k === 'fire' && clock < field.t0 + 600) this.impact(field)
         this.remove(v)
         v = undefined
@@ -1026,7 +1070,7 @@ export class Fields {
     shape.mesh.scale.setScalar(field.k === 'dew' ? 1.6 : field.r)
     if (field.k === 'meteor') shape.u.uA.value.set(0.2 / field.r, field.r * 2.4, 0, 0)
     else shape.u.uA.value.x = Math.round(field.r * 2.2)
-    const v: FieldVis = { field, kind: field.k, shape, meshes: [], faller: null, ribbon: null, alive: true, fade: 0, tick: 0, tick2: 0, tick3: 0 }
+    const v: FieldVis = { field, kind: field.k, shape, meshes: [], faller: null, ribbon: null, twister: null, alive: true, ended: false, fade: 0, tick: 0, tick2: 0, tick3: 0 }
     const add = (mesh: Mesh) => {
       this.scene.add(mesh)
       v.meshes.push(mesh)
@@ -1037,21 +1081,28 @@ export class Fields {
     const fresh = clock < field.t0 + 700 && left > 1
     const { x, z, r } = field
     if (field.k === 'meteor') {
-      v.faller = this.kit.meteor(FIRE, 2.5, HERO_METEOR)
+      v.faller = this.kit.meteor(FIRE, 3.6, HERO_METEOR)
       this.scene.add(v.faller)
+    } else if (field.k === 'tornado') {
+      // 炎龍捲：整根火漏斗在 vfx.ts，這裡只管它什麼時候開始、什麼時候收
+      if (left > 0.4) v.twister = vfx.twister(x, z, r, TORNADO_HEIGHT, left, FIRE)
     } else if (field.k === 'dome') {
       const dome = add(this.kit.domeMesh(color, 1.7))
       dome.position.set(x, 0, z)
       dome.scale.setScalar(r)
       if (fresh) {
-        // 霜壁結界：一圈冰晶從地裡竄出來圍住，結界收掉時碎光
-        vfx.spikeRing(ICE, x, z, r * 0.98, 20, 3.4, 0.78, { wave: 0.4, hold: left - 0.45, lean: 0.24 })
-        vfx.spikeRing(ICE, x, z, r * 1.08, 12, 1.7, 0.5, { wave: 0.5, delay: 0.15, hold: left - 0.7, lean: 0.5 })
-        vfx.decal('frost', x, z, r * 1.3, left + 1, FROST.hot, FROST.mid)
+        // 霜壁結界：六根冰柱和一圈冰牆從地裡竄出來圍住，一道寒氣的牆往外推；結界收掉時整圈碎掉
+        vfx.spikeRing(ICE, x, z, r * 0.98, 6, 9, 1.7, { wave: 0.3, hold: left - 0.4, lean: 0.1, jitter: 0 })
+        vfx.spikeRing(ICE, x, z, r * 0.98, 16, 3.8, 0.95, { wave: 0.4, hold: left - 0.45, lean: 0.24 })
+        vfx.spikeRing(ICE, x, z, r * 1.12, 14, 2.4, 0.62, { wave: 0.5, delay: 0.15, hold: left - 0.7, lean: 0.55 })
+        vfx.wave(tmpA.set(x, 0.2, z), r * 0.6, r * 2.6, 0.7, FROST, { height: 4.5 })
+        vfx.shock(tmpA, { r0: r * 0.4, r1: r * 1.05, life: 0.6, pal: FROST, rim: 1.6, dome: true, tile: 6, hold: true, alpha: 0.6 })
+        vfx.decal('frost', x, z, r * 1.6, left + 1, FROST.hot, FROST.mid)
         vfx.decal('sigil', x, z, r * 0.94, left, FROST.hot, FROST.mid, { sides: 6, spin: 0.35, reveal: 0.5, alpha: 0.7 })
+        this.fx.debris(tmpA, 14, 10, { color: 0xcfeeff, size: 1 })
       }
     } else if (field.k === 'dew') {
-      const orb = add(new Mesh(this.kit.orb, new MeshBasicMaterial({ color: new Color(color).multiplyScalar(2.6) })))
+      const orb = add(new Mesh(this.kit.orb, jewel(new Color(color).multiplyScalar(2.3), 0.42, 1.5, 5.5)))
       orb.position.set(x, 1.1, z)
       orb.scale.setScalar(0.34)
     } else if (field.k === 'heal') {
@@ -1064,8 +1115,10 @@ export class Fields {
       // 永冬：一圈巨大的冰晶把巨像圍起來，地上結一大片霜、一個雪花形的法陣
       vfx.decal('frost', x, z, r * 1.3, left + 1.5, FROST.hot, FROST.mid)
       vfx.decal('sigil', x, z, r * 1.06, left, FROST.hot, FROST.mid, { sides: 6, spin: 0.25, reveal: 0.7 })
-      vfx.spikeRing(ICE, x, z, 10.6, 12, 6.6, 1.55, { wave: 0.5, hold: left - 0.6, lean: 0.5 })
-      vfx.spikeRing(ICE, x, z, r, 18, 3, 0.85, { wave: 0.6, delay: 0.2, hold: left - 0.9, lean: 0.36 })
+      vfx.spikeRing(ICE, x, z, 10.6, 10, 12, 2.3, { wave: 0.5, hold: left - 0.6, lean: 0.42 })
+      vfx.spikeRing(ICE, x, z, 12.4, 14, 6, 1.4, { wave: 0.55, delay: 0.1, hold: left - 0.7, lean: 0.6 })
+      vfx.spikeRing(ICE, x, z, r, 20, 3.4, 0.9, { wave: 0.6, delay: 0.2, hold: left - 0.9, lean: 0.36 })
+      vfx.wave(tmpA.set(x, 0.2, z), 6, r * 1.9, 0.9, FROST, { height: 6 })
     } else if (field.k === 'tempest' && fresh) {
       // 萬雷：天上兩圈巨大的法陣，地上也烙一個
       vfx.sigil(tmpA.set(x, 43, z), DOWN, 27, left + 0.5, STORM, { sides: 6, spin: 0.8, reveal: 0.5 })
@@ -1075,33 +1128,21 @@ export class Fields {
     return v
   }
 
-  /** 隕火砸下來的那一下：沖天的火柱、貼著地面翻出去的火、碎石、焦黑裂開的地面 */
+  /** 天隕砸下來的那一下：一朵蕈狀雲（vfx.ts 的 `nuke`），整個場地跟著震 */
   private impact(field: Field) {
     const fx = this.fx
-    const vfx = this.vfx
     const post = this.post
     const { x, z, r } = field
     const at = tmpA.set(x, 1.2, z)
-    const ground = tmpB.set(x, 0.2, z)
-    const near = nearness(fx, at, 24)
-    vfx.blast(at, 6.4, FIRE, { ground: true, pillar: false, shake: 0.9, ripple: 5 })
-    vfx.pillar(tmpC.set(x, 0, z), { r0: 2.4, r1: 4.8, h0: 12, h1: 36, life: 1.15, pal: FIRE, pow: 1, rag: 1, cut: 0.4, tile: [3, 1.2], scroll: [0.5, 3], top: 0.5, ends: [0, 0.5], occlude: 0.92, crisp: 1 })
-    vfx.pillar(tmpC, { r0: 0.9, r1: 1.8, h0: 16, h1: 44, life: 0.8, pal: WHITE_FIRE, pow: 2.2, rag: 0.3, scroll: [0, 5], ends: [0, 0.45], alpha: 0.7 })
-    vfx.shock(ground, { r0: 3, r1: r * 1.7, life: 0.7, pal: FIRE, fill: 1, d0: 0.15, d1: 1.25, bump: 0.5, dome: true, squash: 0.6, tile: 3 })
-    vfx.flames(at, 26, 2.7, FIRE, r * 0.5, 12, 0.7)
-    vfx.smoke(at, 10, 3, SMOKE, r * 0.5, 4.5, 0.15)
-    vfx.sparks(at, 36, 22, FIRE, 0.3, 0.6)
-    vfx.dust(ground, r * 0.7, 14)
-    vfx.decal('scorch', x, z, r * 1.45, 14, FIRE.mid, FIRE.dark, { heat: 1.6 })
-    vfx.decal('crack', x, z, r * 1.2, 12, FIRE.mid, FIRE.dark, { sides: 9, heat: 1.6 })
-    fx.debris(at, 28, 14, { size: 1.5 })
-    fx.ring(ground, 1, r * 2.5, 0.6, 0xff9a40, { width: 0.3, glow: 3 })
-    fx.ring(ground, 1, r * 1.5, 0.45, 0xffffff, { width: 0.2, glow: 3.4 })
-    post.jolt(0.6 * near, 0.45 * near, at)
-    if (!(near > 0.45 && post.impact(0xffb060))) post.glare(0xff8a30, 0.3 * near)
-    if (near > 0.4) fx.freeze(0.08)
-    fx.quake(0.55, 0.9, at)
-    this.audio.boom(at.distanceTo(fx.listener), 2)
+    const near = nearness(fx, at, 28)
+    this.vfx.nuke(at, r * 1.15, FIRE)
+    this.vfx.pillar(tmpC.set(x, 0, z), { r0: 1, r1: 2, h0: 18, h1: 50, life: 0.8, pal: WHITE_FIRE, pow: 2.2, rag: 0.3, scroll: [0, 5], ends: [0, 0.45], alpha: 0.7 })
+    fx.shake(1, at)
+    post.jolt(0.75 * near, 0.55 * near, at)
+    if (!(near > 0.4 && post.impact(0xffb060))) post.glare(0xff8a30, 0.34 * near)
+    if (near > 0.3) fx.freeze(0.1)
+    fx.quake(0.7, 1.3, at)
+    this.audio.boom(at.distanceTo(fx.listener), 2.6)
   }
 
   private remove(v: FieldVis) {
@@ -1113,11 +1154,46 @@ export class Fields {
     }
     v.faller?.removeFromParent()
     v.ribbon?.end()
+    v.twister?.end()
     this.live.delete(v.field.id)
   }
 
   clear() {
     for (const v of [...this.live.values()]) this.remove(v)
+  }
+
+  /** 時間到了、收掉的那一下 */
+  private finale(v: FieldVis, boss: Boss | null) {
+    const fx = this.fx
+    const vfx = this.vfx
+    const f = v.field
+    if (v.kind === 'tornado') {
+      // 炎龍捲散掉：最後一圈火往外炸
+      v.twister?.end()
+      v.twister = null
+      const at = tmpA.set(f.x, 1.5, f.z)
+      vfx.blast(at, f.r * 0.7, FIRE, { ground: true, pillar: false, scorch: false, shake: 0.3 })
+      vfx.flames(at, 20, 2.2, FIRE, f.r * 0.5, 9, 1)
+      vfx.smoke(tmpB.set(f.x, 8, f.z), 8, 3, SMOKE, f.r * 0.6, 3)
+      this.audio.boom(at.distanceTo(fx.listener), 1.4)
+    } else if (v.kind === 'blizzard') {
+      // 永冬結束：圍著巨像的冰晶一起碎掉，一圈寒氣往外推
+      const at = tmpA.copy(boss ? boss.core : tmpB.set(f.x, 9, f.z))
+      const near = nearness(fx, at, 34)
+      vfx.frost(at, 6.5, { ground: false, spikes: 26, hold: 0.5, shake: 0.6 })
+      vfx.wave(tmpB.set(f.x, 0.2, f.z), 5, f.r * 2.2, 0.8, FROST, { height: 6 })
+      vfx.shock(tmpB, { r0: f.r * 0.5, r1: f.r * 1.5, life: 0.6, pal: FROST, rim: 1.5, dome: true, tile: 6, hold: true, alpha: 0.5 })
+      fx.debris(tmpB, 24, 14, { color: 0xcfeeff, size: 1.2 })
+      this.post.ripple(at, 44, 0.7, 0.8)
+      this.post.jolt(0.4 * near, 0.3 * near, at)
+      this.post.glare(0x9fe6ff, 0.22 * near)
+      fx.quake(0.4, 0.7, at)
+      boss?.flash(0.9)
+      this.audio.boom(at.distanceTo(fx.listener), 2)
+    } else if (v.kind === 'dome') {
+      vfx.wave(tmpA.set(f.x, 0.2, f.z), f.r * 0.8, f.r * 1.8, 0.5, FROST, { height: 2.5, alpha: 0.4 })
+      vfx.glints(tmpA.setY(2), 10, f.r, FROST, 0.9)
+    }
   }
 
   update(clock: number, dt: number, time: number, boss: Boss | null) {
@@ -1126,6 +1202,15 @@ export class Fields {
     for (const v of [...this.live.values()]) {
       const f = v.field
       const gone = !v.alive || clock > f.t1 + 200
+      if (gone && !v.ended) {
+        v.ended = true
+        // 換一局、重新整理時整批不見的不演（那時候 t1 還沒到）
+        if (clock > f.t1 - 400) this.finale(v, boss)
+        else {
+          v.twister?.end()
+          v.twister = null
+        }
+      }
       v.fade += ((gone ? 0 : 1) - v.fade) * (1 - Math.exp(-dt * (gone ? 9 : 6)))
       if (gone && v.fade < 0.03) {
         this.remove(v)
@@ -1145,15 +1230,15 @@ export class Fields {
           if (v.faller) {
             // 一顆拖著長長火尾的隕石：越近越快，整個畫面跟著抖
             const e = p * p
-            const q = v.faller.position.set(f.x - (1 - e) * 14, 1 + (1 - e) * 60, f.z + (1 - e) * 10)
+            const q = v.faller.position.set(f.x - (1 - e) * 14, 1.6 + (1 - e) * 60, f.z + (1 - e) * 10)
             v.faller.children[0].rotation.set(time * 4, time * 2.5, 0)
             v.faller.visible = v.alive
             if (v.alive) {
-              if (!v.ribbon) v.ribbon = fx.trail(3.8, 0xff5a10, 1.6, 0.46, 0.35)
+              if (!v.ribbon) v.ribbon = fx.trail(5.4, 0xff5a10, 1.6, 0.5, 0.35)
               v.ribbon.move(q)
               while (v.tick > 0.014) {
                 v.tick -= 0.014
-                vfx.sprite(LOOK.flame, q.x + rand(-1.4, 1.4), q.y + rand(-1.4, 0.6), q.z + rand(-1.4, 1.4), rand(-3, 3), rand(0, 5), rand(-3, 3), rand(2.6, 3.8), 1.4, rand(0.35, 0.6), FIRE.hot, FIRE.mid)
+                vfx.sprite(LOOK.flame, q.x + rand(-2, 2), q.y + rand(-2, 0.8), q.z + rand(-2, 2), rand(-3, 3), rand(0, 5), rand(-3, 3), rand(3.6, 5), 1.8, rand(0.35, 0.6), FIRE.hot, FIRE.mid)
                 vfx.sprite(LOOK.streak, q.x, q.y, q.z, rand(-9, 9), rand(-2, 10), rand(-9, 9), 0.3, 0.1, rand(0.4, 0.8), FIRE.spark, FIRE.mid)
                 fx.spark(q.x + rand(-1, 1), q.y + rand(-1, 1), q.z + rand(-1, 1), rand(-2, 2), rand(0, 3), rand(-2, 2), 0xff7a2a, rand(0.8, 1.6), rand(0.4, 0.8), 0, 1, 2.2)
               }
@@ -1192,6 +1277,26 @@ export class Fields {
             }
             vfx.decal('glow', f.x, f.z, f.r * 1.4, 0.5, FIRE.mid, FIRE.mid, { alpha: 0.45 * v.fade, pop: false })
             fx.light(tmpA.set(f.x, 2, f.z), 0xff6a20, 130 * v.fade, 0.4, 26)
+          }
+          break
+        }
+        case 'tornado': {
+          // 火漏斗本身在 vfx.ts；這裡是風聲、地面的震動、捲到巨像時身上竄出來的火
+          const at = tmpA.set(f.x, 2, f.z)
+          const near = nearness(fx, at, 22)
+          fx.rumble = Math.max(fx.rumble, 0.16 * near * v.fade)
+          this.post.dim = Math.max(this.post.dim, 0.22 * v.fade)
+          // 整個畫面被火光染成暖色
+          this.post.tone(1.14, 0.93, 0.74, 0.7 * nearness(fx, at, 46) * v.fade)
+          if (v.tick2 > 0.5 && v.alive) {
+            v.tick2 = 0
+            this.audio.gust(at.distanceTo(fx.listener))
+            if (boss && Math.hypot(f.x - boss.core.x, f.z - boss.core.z) < f.r + 7) {
+              const p = boss.randomPoint(tmpB)
+              vfx.flames(p, 7, 1.7, FIRE, 1.2, 6, 0.6)
+              vfx.sparks(p, 6, 10, FIRE, 0.22, 0.5)
+              boss.flash(0.3)
+            }
           }
           break
         }
@@ -1243,6 +1348,17 @@ export class Fields {
             const a = Math.random() * Math.PI * 2
             const r = rand(5.5, f.r - 1)
             vfx.frost(tmpB.set(f.x + Math.cos(a) * r, 0.1, f.z + Math.sin(a) * r), rand(1.9, 2.7), { ground: true, spikes: 7, hold: 1.3 })
+            // 天上掉下來的冰錐：插進地裡、碎掉
+            const b2 = Math.random() * Math.PI * 2
+            const r2 = rand(9, f.r + 3)
+            const ix = f.x + Math.cos(b2) * r2
+            const iz = f.z + Math.sin(b2) * r2
+            vfx.spike(ICE, tmpC.set(ix, 17, iz), DOWN, 17, 1.5, 0, 0.16, 0.3)
+            vfx.later(0.15, () => {
+              const hit = new Vector3(ix, 0.1, iz)
+              vfx.frost(hit, 3, { ground: true, spikes: 10, hold: 0.9 })
+              fx.debris(hit, 5, 8, { color: 0xcfeeff, size: 0.9 })
+            })
           }
           this.post.dim = Math.max(this.post.dim, 0.42 * v.fade)
           this.post.tone(0.78, 0.92, 1.12, v.fade)
@@ -1268,8 +1384,12 @@ export class Fields {
             v.tick3 = 0
             const final = clock > f.t1 - 330
             const to = boss.randomPoint(tmpA)
-            const size = final ? 3.8 : rand(1.9, 2.6)
-            vfx.thunder(to, size, { from: tmpB.set(to.x + rand(-9, 9), 46, to.z + rand(-9, 9)), shake: final ? 0.7 : 0.26, scar: false })
+            const size = final ? 4.6 : rand(2.1, 3)
+            tmpB.set(to.x + rand(-9, 9), 50, to.z + rand(-9, 9))
+            if (final) {
+              vfx.megabolt(to, size, { from: tmpB })
+              fx.shake(0.9, to)
+            } else vfx.thunder(to, size, { from: tmpB, shake: 0.28, scar: false })
             // 一道岔出去打在地上
             const a = Math.random() * Math.PI * 2
             const r = rand(9.5, f.r)
@@ -1279,14 +1399,14 @@ export class Fields {
             this.audio.thunder(to.distanceTo(fx.listener))
             if (final) {
               const near = nearness(fx, to, 40)
-              vfx.wave(tmpC.set(to.x, 0.2, to.z), 2, 24, 0.65, STORM, { height: 5.5 })
-              vfx.pop(to, 11, STORM, 0.4)
-              this.post.ripple(to, 40, 0.7, 0.9)
-              this.post.jolt(0.6 * near, 0.5 * near, to)
+              vfx.wave(tmpC.set(to.x, 0.2, to.z), 2, 30, 0.7, STORM, { height: 6.5 })
+              vfx.megabolt(tmpC.set(to.x + rand(-4, 4), 0.1, to.z + rand(-4, 4)), 3)
+              vfx.pop(to, 13, STORM, 0.4)
+              this.post.jolt(0.7 * near, 0.55 * near, to)
               if (!(near > 0.4 && this.post.impact(0xc8a8ff))) this.post.glare(0xc8a8ff, 0.3)
-              fx.freeze(0.07)
-              fx.quake(0.5, 0.9)
-              this.audio.boom(to.distanceTo(fx.listener), 2)
+              fx.freeze(0.09)
+              fx.quake(0.6, 1.1)
+              this.audio.boom(to.distanceTo(fx.listener), 2.4)
             }
           }
           break
@@ -1306,7 +1426,11 @@ export class Fields {
           if (v.tick3 > 1 && v.alive) {
             // 每秒一圈光從中心盪出去，外圍一道往上飄的光牆
             v.tick3 = 0
-            vfx.pillar(tmpA.set(f.x, 0, f.z), { r0: f.r * 0.97, r1: f.r, h0: 3, h1: 4.4, life: 1.5, pal: HEAL, pow: 0.6, rag: 1, cut: 0.5, tile: [5, 1], scroll: [0.08, 0.7], ends: [0, 0.9], alpha: 0.3 * v.fade, fadeIn: 0.3, fadePow: 1 })
+            vfx.pillar(tmpA.set(f.x, 0, f.z), { r0: f.r * 0.97, r1: f.r, h0: 5, h1: 8, life: 1.5, pal: HEAL, pow: 0.6, rag: 1, cut: 0.5, tile: [5, 1], scroll: [0.08, 0.7], ends: [0, 0.9], alpha: 0.34 * v.fade, fadeIn: 0.3, fadePow: 1 })
+            // 陣裡每秒降下一道細細的聖光
+            const ha = Math.random() * Math.PI * 2
+            const hr = Math.sqrt(Math.random()) * f.r * 0.8
+            vfx.pillar(tmpB.set(f.x + Math.cos(ha) * hr, 0, f.z + Math.sin(ha) * hr), { r0: 0.5, r1: 1, h0: 40, h1: 40, life: 0.9, pal: HEAL, pow: 1.6, rag: 0.6, cut: 0.36, tile: [2, 1.4], scroll: [0.1, 3], ends: [0, 0.5], alpha: 0.42 * v.fade, fadeIn: 0.15, fadePow: 1.4 })
             fx.ring(tmpA.set(f.x, 0.2, f.z), 0.5, f.r, 0.8, 0x20e060, { width: 0.3, glow: 1.5 })
             vfx.glints(tmpA.setY(1.4), 5, f.r * 0.8, HEAL, 0.8)
           }
@@ -1337,7 +1461,9 @@ type AddVis = {
   add: Add
   group: Group
   crystal: Mesh
-  material: MeshBasicMaterial
+  material: ShaderMaterial
+  /** 水晶現在的顏色（`material` 用的就是這一個） */
+  glow: Color
   bar: Mesh
   shape: Shape
   tether: Beam
@@ -1393,7 +1519,8 @@ export class Adds {
   private make(add: Add): AddVis {
     const group = new Group()
     group.position.set(add.x, 0, add.z)
-    const material = new MeshBasicMaterial({ color: 0xffffff })
+    const glow = new Color(this.color)
+    const material = jewel(glow, 0.5, 2.5, 7.5)
     const crystal = new Mesh(this.kit.gem, material)
     crystal.scale.set(1.05, 1.9, 1.05)
     crystal.position.y = 1.9
@@ -1427,7 +1554,7 @@ export class Adds {
     this.vfx.decal('crack', add.x, add.z, 3.4, 8, SHARD.mid, SHARD.dark, { sides: 6, heat: 1.4 })
     this.vfx.pop(tmpA.setY(0.3), 4.5, SHARD, 0.36)
     this.fx.debris(tmpA, 8, 7, { size: 0.9 })
-    return { add, group, crystal, material, bar, shape, tether, hp: add.hp, hurt: 0 }
+    return { add, group, crystal, material, glow, bar, shape, tether, hp: add.hp, hurt: 0 }
   }
 
   private remove(v: AddVis) {
@@ -1520,7 +1647,7 @@ export class Adds {
       v.hp += (a.hp - v.hp) * Math.min(1, dt * 12)
       v.crystal.position.y = -1.5 + 3.4 * born * (2 - born) + Math.sin(time * 1.7 + a.id) * 0.15
       v.crystal.rotation.y = time * (0.8 + (1 - left) * 3) + a.id
-      v.material.color.setHex(this.color).multiplyScalar(1.3 + pulse * (0.6 + (1 - left) * 2.2) + v.hurt * 3)
+      v.glow.setHex(this.color).multiplyScalar(1.3 + pulse * (0.6 + (1 - left) * 2.2) + v.hurt * 3)
       v.bar.quaternion.copy(camera.quaternion)
       ;(v.bar.material as ShaderMaterial).uniforms.uFill.value = clamp(v.hp / a.maxHp, 0, 1)
       v.shape.u.uTime.value = time

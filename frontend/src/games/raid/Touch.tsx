@@ -5,7 +5,7 @@ import { CLASSES, type ClassId } from './spec'
 
 /**
  * 手機觸控：左下是移動的搖桿（從按下去的地方算），右半邊拖曳瞄準；
- * 右下的按鈕：施法（按住連發，按著也能拖曳瞄準）、兩招技能、大招、衝刺、跳；旁邊有倒下的隊友時多一顆「救人」（按住）。
+ * 右下的按鈕：施法（按住連發，按著也能拖曳瞄準）、另外三招、衝刺、跳；旁邊有倒下的隊友時多一顆「救人」（按住）。
  */
 export function TouchControls({ game, cls, canRevive }: { game: RaidGame | null; cls: ClassId; canRevive: boolean }) {
   const spells = CLASSES[cls].spells

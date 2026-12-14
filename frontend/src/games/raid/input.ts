@@ -1,5 +1,5 @@
 // 把鍵盤滑鼠、觸控、遊戲手把合成一組操作。
-// 電腦：WASD 移動、滑鼠瞄準（鎖定游標）、左鍵施法（按住連發、蓄力）、Q／E 技能、R 大招、
+// 電腦：WASD 移動、滑鼠瞄準（鎖定游標）、左鍵施法（按住連發）、Q／E／R 另外三招、
 // Shift 或右鍵衝刺、空白鍵跳（空中再按一次二段跳）、按住 F 救人。沒有滑鼠也能用方向鍵轉頭。
 
 export type Controls = {
@@ -46,7 +46,7 @@ const CAPTURE = new Set(['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDo
 /** 方向鍵、手把右搖桿轉頭的速度（弧度／秒） */
 const KEY_TURN = 2.2
 const PAD_TURN = 2.8
-/** 手把按鈕：A 跳、B 衝刺、X／Y 技能、RB 大招、Start 選單 */
+/** 手把按鈕：A 跳、B 衝刺、X／Y 第二、三招、RB 第四招、Start 選單 */
 const PAD_PRESS: [number, PadAction][] = [
   [0, 'jump'],
   [1, 'dash'],

@@ -139,11 +139,11 @@ export class RaidAudio {
     osc.stop(t + dur + 0.03)
   }
 
-  /** 放法術：`slot` 0 是普通攻擊（`big` 是蓄滿的那一發）、1 和 2 是技能、3 是大招 */
-  cast(cls: ClassId, slot: number, d: number, big = false) {
+  /** 放法術：`slot` 0 是按住連發的那一招、1 和 2 是技能、3 是冷卻最長的大招 */
+  cast(cls: ClassId, slot: number, d: number) {
     const v = this.vol(d)
     if (slot === 0 && !this.gate(`cast-${cls}-${d < 1 ? 'me' : 'x'}`, d < 1 ? 0 : 70)) return
-    const k = slot === 0 ? (big ? 1.5 : 1) : slot === 3 ? 2.2 : 1.6
+    const k = slot === 0 ? 1.5 : slot === 3 ? 2.2 : 1.7
     switch (cls) {
       case 'pyro':
         this.burst(0.3 * k, 900, 0.7, 'bandpass', 0.5 * v, 0.22 * k, 0, 200)
@@ -167,9 +167,19 @@ export class RaidAudio {
       this.tone('sine', 84, 30, 0.6, 0.45 * v)
       this.tone('sine', 110, 440, 0.9, 0.22 * v)
       this.burst(1.1, 400, 0.6, 'lowpass', 0.4 * v, 1, 0, 3000)
-    } else if (slot > 0) {
-      this.tone('sine', 120, 44, 0.28, 0.28 * v)
+    } else {
+      // 每一招出手都有一聲往下沉的低音
+      this.tone('sine', slot > 0 ? 120 : 140, 44, slot > 0 ? 0.3 : 0.2, (slot > 0 ? 0.3 : 0.2) * v)
     }
+  }
+
+  /** 龍捲的風聲：一陣一陣由低往高捲上去 */
+  gust(d: number) {
+    if (!this.gate('gust', 300)) return
+    const v = this.vol(d)
+    this.burst(0.8, 260, 0.8, 'bandpass', 0.5 * v, 0.7, 0, 1100)
+    this.burst(0.6, 120, 0.5, 'lowpass', 0.4 * v, 0.55)
+    this.tone('sine', 70, 48, 0.6, 0.22 * v)
   }
 
   /** 自己的法術打中了：`crit` 是爆擊、打到弱點 */

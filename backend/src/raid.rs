@@ -11,11 +11,12 @@
 //!   每一塊有出現的時間 `t0`、打下去的時間 `t1`（持續型的到 `t2`），整份放在 view 裡，用戶端照時間畫預告和特效。
 //!   打下去的那一刻用每個人最後回報的位置判定（範圍縮一點點，網路慢的人不吃虧）；衝刺有短暫的無敵
 //!   （衝刺次數伺服器自己數，`DASHES` 次、慢慢補），環要跳過去，新星要躲進結界。
-//! - 玩家的法術（`Class::spell`，四種流派各四招）：
+//! - 玩家的法術（`Class::spell`，四種流派各四招）：每一招都很重、各有各的冷卻，第四招（大招）冷卻最久；
+//!   開打時四招都可以放。
 //!   - 飛出去的（炎彈、冰稜、電弧、光矢、冰槍、焚天）由施法的人的瀏覽器判斷打中哪裡（頭、核心、手、星屑），
-//!     打中了送 `Action::Hit`。伺服器檢查這一發有沒有放過（冷卻照 `Spell::cd` 數）、有沒有過期、打了幾下，傷害照表算。
+//!     打中了送 `Action::Hit`。伺服器檢查這一發有沒有放過（冷卻照 `Spell::cd` 數，過了九成就收）、有沒有過期、打了幾下，傷害照表算。
 //!     核心只有露出來的時候（癱瘓、蓄光束）才算弱點。
-//!   - 放在地上或掛在身上的（隕火、霜壁、永冬、雷印、萬雷、癒光陣、聖盾、復甦聖歌…）伺服器自己算（`Field`）。
+//!   - 放在地上或掛在身上的（隕火、炎龍捲、霜壁、永冬、雷印、萬雷、癒光陣、聖盾、復甦聖歌…）伺服器自己算（`Field`）。
 //!   - 元素反應：火、霜、雷打中會在 boss 身上留幾秒的印記，另一種元素打上去就觸發（融解、蒸發、超載、碎冰、超導），
 //!     混著打傷害比較高；光打在有印記的 boss 上會替全隊回一點血。
 //! - 韌性：打滿（`Boss::stagger`）boss 會癱瘓幾秒，核心露出來、受到的傷害變多。
@@ -49,11 +50,26 @@ const COUNTDOWN: Duration = Duration::from_secs(6);
 const LIMIT: f64 = 12.0 * 60_000.0;
 const MAX_SEATS: usize = 4;
 /// 場地半徑（玩家走得到的範圍，用戶端 `spec.ts` 的 `ARENA`）
-const ARENA: f64 = 40.0;
+const ARENA: f64 = 48.0;
 /// boss 身體的半徑：地上的法術圈碰到這個範圍就算打到
 const BOSS_R: f64 = 6.0;
+/// boss 的招式打得到多遠（跟著場地的大小走；每一塊危險區自己的大小寫在 `begin`、`steps` 裡，和場地大小無關）：
+/// 掌擊的手伸得到離中心多近到多遠、橫掃的半徑、光束和光柱的長度、環震擴到多遠、
+/// 流星雨、星屑、蝕的結界、星露離中心多近到多遠
+const SLAM_REACH: (f64, f64) = (9.0, 41.0);
+const SWEEP_R: f64 = 30.0;
+const BEAM_LEN: f64 = 50.0;
+const RINGS_MAX: f64 = 53.0;
+const METEORS_REACH: (f64, f64) = (8.0, 46.0);
+const ADDS_REACH: (f64, f64) = (22.0, 36.0);
+const NOVA_REACH: (f64, f64) = (17.0, 30.0);
+const DEW_REACH: (f64, f64) = (13.0, 41.0);
+/// 蝕的預告多久（簡單難度再照 `Difficulty::pace` 放慢）。要讓最遠的人也來得及躲進結界：人在場地邊緣
+/// （離中心 47.4 公尺）、唯一的結界在正對面最遠的地方時，繞過 boss 走進結界大約要走 72.5 公尺；
+/// 用戶端每秒跑 7.6 公尺、三次衝刺各多衝 4.8 公尺，8 秒走得到 75 公尺
+const NOVA_WARN: f64 = 8000.0;
 /// boss 的血量（單人、普通）；多人照 `PARTY_HP` 放大
-const BOSS_HP: f64 = 48_000.0;
+const BOSS_HP: f64 = 51_000.0;
 const PARTY_HP: [f64; MAX_SEATS] = [1.0, 2.1, 3.3, 4.6];
 /// 韌性打滿要多少（單人）；多人照 `PARTY_STAGGER` 放大
 const STAGGER: f64 = 300.0;
@@ -70,11 +86,11 @@ const REVIVE_REACH: f64 = 3.2;
 const REVIVE_TIME: f64 = 3000.0;
 /// 魂火：倒下後多久自己爬起來
 const SOUL_TIME: f64 = 5000.0;
-/// 大招要存多少、打多少傷害存 1 點、補多少血存 1 點、每秒自己漲多少
-const ULT: f64 = 100.0;
-const ULT_PER_DAMAGE: f64 = 80.0;
-const ULT_PER_HEAL: f64 = 6.0;
-const ULT_PER_SEC: f64 = 0.8;
+/// 跳：重力、起跳和二段跳的速度（用戶端 `spec.ts` 的 `MOVE`，電腦隊友照這個跳）；離地多高震波才掃不到
+const GRAVITY: f64 = 27.0;
+const JUMP: f64 = 12.4;
+const JUMP2: f64 = 11.0;
+const RING_CLEAR: f64 = 0.9;
 /// 星露（地上的補血）：補多少、場上最多幾顆
 const DEW_HEAL: f64 = 30.0;
 const DEW_MAX: usize = 3;
@@ -150,8 +166,8 @@ fn finite3(v: &[f64; 3]) -> bool {
 
 /// 開局站的位置：在 boss 正面排成一小段弧（用戶端 `spec.ts` 的 `spawnOf` 一樣）
 fn spawn(seat: usize, n: usize) -> (f64, f64) {
-    let a = (seat as f64 - (n as f64 - 1.0) / 2.0) * 0.26;
-    (27.0 * a.sin(), 27.0 * a.cos())
+    let a = (seat as f64 - (n as f64 - 1.0) / 2.0) * 0.22;
+    (32.0 * a.sin(), 32.0 * a.cos())
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -236,7 +252,7 @@ pub enum Class {
 
 /// 一招的數值（`frontend/src/games/raid/spec.ts` 的 `CLASSES.*.spells` 要一樣）
 struct Spell {
-    /// 冷卻（毫秒）：用戶端的九成，網路忽快忽慢時不會誤判
+    /// 冷卻（毫秒），和用戶端一樣；伺服器收施法的時候放寬到九成（`LENIENCY`）
     cd: f64,
     /// 打中一下的傷害、累積的韌性；伺服器自己算的招式是 0
     dmg: f64,
@@ -248,8 +264,11 @@ struct Spell {
 }
 
 const fn spell(cd: f64, dmg: f64, stagger: f64, hits: u32, life: f64) -> Spell {
-    Spell { cd: cd * 0.9, dmg, stagger, hits, life }
+    Spell { cd, dmg, stagger, hits, life }
 }
+
+/// 冷卻過了幾成伺服器就收這次施法（用戶端自己照十成數；放寬一點，網路忽快忽慢時不會誤判）
+const LENIENCY: f64 = 0.9;
 
 impl Class {
     const ALL: [Self; 4] = [Self::Pyro, Self::Cryo, Self::Storm, Self::Lumen];
@@ -267,49 +286,45 @@ impl Class {
         }
     }
 
-    /// 四招：0 是普通攻擊、1 和 2 是技能、3 是大招
+    /// 四招：0 是普通攻擊（每一發都很重，不是連發）、1 和 2 是技能、3 是大招（冷卻最久）
     fn spell(self, slot: usize) -> Spell {
         match (self, slot) {
-            // 炎彈（按住蓄成爆炎彈：160 傷害、14 韌性）
-            (Self::Pyro, 0) => spell(420.0, 42.0, 2.0, 1, 2500.0),
+            // 炎彈：一發很重的火球
+            (Self::Pyro, 0) => spell(1000.0, 115.0, 9.0, 1, 2500.0),
             // 隕火：1.1 秒後砸下來，留一片火海
             (Self::Pyro, 1) => spell(9000.0, 0.0, 0.0, 0, 0.0),
-            // 烈焰突進：衝一段、之後幾秒傷害變高
-            (Self::Pyro, 2) => spell(11_000.0, 0.0, 0.0, 0, 0.0),
+            // 炎龍捲：在瞄準的地方捲幾秒，自己接下來幾秒傷害變高
+            (Self::Pyro, 2) => spell(12_000.0, 0.0, 0.0, 0, 0.0),
             // 焚天：持續 3.2 秒的光束，每 0.2 秒一下
-            (Self::Pyro, _) => spell(0.0, 95.0, 4.0, 17, 4400.0),
-            // 冰稜：連發
-            (Self::Cryo, 0) => spell(200.0, 28.0, 1.0, 1, 2000.0),
+            (Self::Pyro, _) => spell(30_000.0, 95.0, 4.0, 17, 4400.0),
+            // 冰稜
+            (Self::Cryo, 0) => spell(900.0, 126.0, 4.5, 1, 2000.0),
             // 冰槍
             (Self::Cryo, 1) => spell(7000.0, 360.0, 34.0, 1, 2500.0),
             // 霜壁結界
             (Self::Cryo, 2) => spell(16_000.0, 0.0, 0.0, 0, 0.0),
             // 永冬
-            (Self::Cryo, _) => spell(0.0, 0.0, 0.0, 0, 0.0),
-            // 電弧：瞬間命中
-            (Self::Storm, 0) => spell(340.0, 44.0, 2.5, 1, 900.0),
+            (Self::Cryo, _) => spell(32_000.0, 0.0, 0.0, 0, 0.0),
+            // 電弧：瞬間命中，每兩下一次落雷（爆擊）
+            (Self::Storm, 0) => spell(800.0, 88.0, 6.0, 1, 900.0),
             // 雷躍
             (Self::Storm, 1) => spell(6000.0, 0.0, 0.0, 0, 0.0),
             // 雷印
             (Self::Storm, 2) => spell(12_000.0, 0.0, 0.0, 0, 0.0),
             // 萬雷
-            (Self::Storm, _) => spell(0.0, 0.0, 0.0, 0, 0.0),
-            // 光矢：打中替血最少的隊友補血，每三發一次聖光（爆擊）
-            (Self::Lumen, 0) => spell(400.0, 50.0, 3.0, 1, 2500.0),
+            (Self::Storm, _) => spell(30_000.0, 0.0, 0.0, 0, 0.0),
+            // 光矢：打中替血最少的隊友補血，每兩發一次聖光（爆擊）
+            (Self::Lumen, 0) => spell(900.0, 100.0, 6.75, 1, 2500.0),
             // 癒光陣
             (Self::Lumen, 1) => spell(10_000.0, 0.0, 0.0, 0, 0.0),
             // 聖盾
             (Self::Lumen, 2) => spell(14_000.0, 0.0, 0.0, 0, 0.0),
             // 復甦聖歌
-            (Self::Lumen, _) => spell(0.0, 0.0, 0.0, 0, 0.0),
+            (Self::Lumen, _) => spell(40_000.0, 0.0, 0.0, 0, 0.0),
         }
     }
 }
 
-/// 爆炎彈（蓄滿的炎彈）：要按住多久（用戶端 0.8 秒）、傷害、韌性
-const CHARGE_TIME: f64 = 650.0;
-const CHARGED_DMG: f64 = 160.0;
-const CHARGED_STAGGER: f64 = 14.0;
 /// 隕火：多久後砸下來、半徑、傷害、韌性；火海燒多久、每半秒的傷害
 const METEOR_DELAY: f64 = 1100.0;
 const METEOR_R: f64 = 7.0;
@@ -317,7 +332,12 @@ const METEOR_DMG: f64 = 340.0;
 const METEOR_STAGGER: f64 = 22.0;
 const FIRE_TIME: f64 = 4000.0;
 const FIRE_DMG: f64 = 30.0;
-/// 熾熱（烈焰突進之後）：多久、傷害倍率
+/// 炎龍捲：半徑、捲多久、每半秒的傷害和韌性（和火海不一樣，每一下都算一次火屬性的攻擊，會觸發元素反應）
+const TORNADO_R: f64 = 5.5;
+const TORNADO_TIME: f64 = 6000.0;
+const TORNADO_DMG: f64 = 36.0;
+const TORNADO_STAGGER: f64 = 1.0;
+/// 熾熱（放炎龍捲之後）：多久、傷害倍率
 const HEAT_TIME: f64 = 6000.0;
 const HEAT: f64 = 1.25;
 /// 霜壁結界：半徑、多久、裡面的人受到的傷害剩多少
@@ -329,9 +349,9 @@ const BLIZZARD_TIME: f64 = 8000.0;
 const BLIZZARD_DMG: f64 = 100.0;
 const SLOW: f64 = 1.3;
 /// 雷躍之後幾下電弧必定爆擊、多久內；電弧每幾下一次落雷；爆擊倍率
-const SURGE_HITS: u32 = 4;
+const SURGE_HITS: u32 = 2;
 const SURGE_TIME: f64 = 5000.0;
-const ARC_EVERY: u32 = 4;
+const ARC_EVERY: u32 = 2;
 const CRIT: f64 = 2.5;
 /// 雷印：多久、期間全隊傷害加成、結束時引爆這段時間傷害的幾成（有上限）、韌性
 const MARK_TIME: f64 = 6000.0;
@@ -344,7 +364,7 @@ const TEMPEST_TIME: f64 = 3000.0;
 const TEMPEST_DMG: f64 = 150.0;
 const TEMPEST_STAGGER: f64 = 5.0;
 /// 光矢打中補多少；癒光陣：半徑、多久、每半秒補多少
-const ARROW_HEAL: f64 = 9.0;
+const ARROW_HEAL: f64 = 20.0;
 const HEAL_R: f64 = 7.0;
 const HEAL_TIME: f64 = 7000.0;
 const HEAL_TICK: f64 = 14.0;
@@ -358,7 +378,7 @@ const HYMN_HEAL: f64 = 70.0;
 const HYMN_IFRAME: f64 = 2500.0;
 /// 復甦聖歌順便打 boss 一下；光矢每幾發一次聖光
 const HYMN_SMITE: f64 = 1000.0;
-const HOLY_EVERY: u32 = 3;
+const HOLY_EVERY: u32 = 2;
 /// 元素印記留多久；兩次反應最少隔多久
 const AURA_TIME: f64 = 4500.0;
 const REACT_EVERY: f64 = 1200.0;
@@ -377,7 +397,7 @@ pub enum Action {
         d: Option<[f64; STATE_LEN]>,
     },
     /// 施法：`slot` 是第幾招、`id` 是施法的人自己編的號碼（打中時用來對）、`o` 是法杖的位置、`dir` 是方向、
-    /// `p` 是瞄準的那一點（放在地上的法術用）、`charged` 是蓄滿的炎彈
+    /// `p` 是瞄準的那一點（放在地上的法術用：隕火、炎龍捲）
     Cast {
         slot: usize,
         id: u32,
@@ -385,8 +405,6 @@ pub enum Action {
         dir: [f64; 3],
         #[serde(default)]
         p: Option<[f64; 3]>,
-        #[serde(default)]
-        charged: bool,
     },
     /// 打中了（同一段時間的合成一則）
     Hit { hits: Vec<HitReport> },
@@ -416,7 +434,6 @@ struct CastRec {
     slot: usize,
     at: f64,
     hits: u32,
-    charged: bool,
 }
 
 /// 電腦隊友（說明見檔頭）
@@ -436,16 +453,16 @@ struct Bot {
     /// 下一次普通攻擊、下一次考慮放技能的時間
     next_primary: f64,
     next_skill: f64,
-    /// 大招存滿的時間（等太久就直接放）
+    /// 大招冷卻好的時間（等太久就直接放）
     ult_since: Option<f64>,
     dash_until: f64,
     reviving: bool,
     /// 已經決定過要不要跳的環
     rings: Vec<u32>,
+    /// 這次離地後還能不能二段跳
+    air_jump: bool,
     /// 走位、瞄準有多準（0～1）
     skill: f64,
-    /// 下一發炎彈要蓄滿
-    charging: bool,
     next_cast: u32,
 }
 
@@ -467,9 +484,8 @@ struct Hero {
     dash_flag: bool,
     state: [f64; STATE_LEN],
     fresh: bool,
-    ready_at: [f64; 4],
-    last_primary: f64,
-    ult: f64,
+    /// 四招各自上次是什麼時候放的（比賽時間；還沒放過是負無限大，所以一開始都可以放）
+    cast_at: [f64; 4],
     casts: VecDeque<CastRec>,
     heat_until: f64,
     surge: u32,
@@ -509,9 +525,7 @@ impl Hero {
             dash_flag: false,
             state,
             fresh: true,
-            ready_at: [0.0; 4],
-            last_primary: -1.0e9,
-            ult: 0.0,
+            cast_at: [f64::NEG_INFINITY; 4],
             casts: VecDeque::new(),
             heat_until: 0.0,
             surge: 0,
@@ -536,6 +550,24 @@ impl Hero {
         self.class = class;
         self.max_hp = class.max_hp();
         self.hp = self.max_hp;
+    }
+
+    /// 這一招伺服器收不收：冷卻過了九成就收
+    fn castable(&self, slot: usize, clock: f64) -> bool {
+        clock - self.cast_at[slot] >= self.class.spell(slot).cd * LENIENCY
+    }
+
+    /// 這一招照用戶端的冷卻還要等幾毫秒（0 就是好了）
+    fn cooling(&self, slot: usize, clock: f64) -> f64 {
+        let cd = self.class.spell(slot).cd;
+        (self.cast_at[slot] + cd - clock).clamp(0.0, cd)
+    }
+
+    /// 大招準備好幾成：用戶端的冷卻過了百分之幾（0～100 的整數，無條件捨去），100 就是用戶端也可以放了
+    /// （伺服器從九成就收，見 `LENIENCY`）
+    fn ult(&self, clock: f64) -> f64 {
+        let cd = self.class.spell(3).cd;
+        (100.0 * (1.0 - self.cooling(3, clock) / cd)).floor()
     }
 }
 
@@ -807,6 +839,8 @@ enum FieldKind {
     /// 隕火還在天上
     Meteor,
     Fire,
+    /// 炎龍捲
+    Tornado,
     Dome,
     Blizzard,
     Tempest,
@@ -846,8 +880,6 @@ struct Blow {
     /// 持續傷害：不觸發反應、不留印記以外的效果，數字畫小一點
     dot: bool,
     crit: bool,
-    /// 會不會存大招（大招自己的傷害不存）
-    gain: bool,
 }
 
 pub struct Raid {
@@ -875,7 +907,8 @@ pub struct Raid {
     /// 這一局打癱 boss 幾次
     staggers: u32,
     last_tick: f64,
-    hp_dirty: bool,
+    /// 上次放進 `tick` 事件的每個人的 [血, 護盾, 大招準備好幾成]：有變才再送
+    hp_sent: Vec<[f64; 3]>,
     /// 這個 tick 打在 boss、星屑上的傷害：[座位, 目標（0 是 boss，其他是星屑的 id）, 傷害, 元素, 記號, 部位]
     dealt: Vec<[f64; 6]>,
     /// 這個 tick 玩家受到的傷害 [座位, 傷害]、補的血 [座位, 血量]
@@ -1000,7 +1033,7 @@ impl Raid {
         if !self.vulnerable(clock) {
             return 0.0;
         }
-        let Blow { seat, amount, element, dot, crit, gain, .. } = blow;
+        let Blow { seat, amount, element, dot, crit, .. } = blow;
         let mut part = blow.part;
         let mut stagger = blow.stagger;
         let mut mult = 1.0;
@@ -1111,11 +1144,7 @@ impl Raid {
         let h = &mut self.heroes[seat];
         h.damage += amount;
         h.threat += amount;
-        if gain {
-            h.ult = (h.ult + amount / ULT_PER_DAMAGE).min(ULT);
-        }
         self.dealt.push([seat as f64, 0.0, amount, f64::from(element as u8), f64::from(mark), f64::from(part)]);
-        self.hp_dirty = true;
         if resonate {
             for s in 0..self.heroes.len() {
                 self.heal(s, 6.0, Some(seat));
@@ -1171,9 +1200,7 @@ impl Raid {
         let mult = if self.last_tick < self.heroes[seat].heat_until { HEAT } else { 1.0 };
         let amount = (amount * mult).round().min(self.adds[i].hp);
         self.adds[i].hp -= amount;
-        let h = &mut self.heroes[seat];
-        h.damage += amount;
-        h.ult = (h.ult + amount / ULT_PER_DAMAGE).min(ULT);
+        self.heroes[seat].damage += amount;
         self.dealt.push([seat as f64, f64::from(id), amount, f64::from(element as u8), 0.0, 0.0]);
         if self.adds[i].hp <= 0.0 {
             self.adds.remove(i);
@@ -1195,11 +1222,10 @@ impl Raid {
             return;
         }
         rec.hits -= 1;
-        let (slot, charged) = (rec.slot, rec.charged);
-        let (mut amount, mut stagger) = (spec.dmg, spec.stagger);
+        let slot = rec.slot;
+        let (amount, stagger) = (spec.dmg, spec.stagger);
         let mut crit = false;
         match (class, slot) {
-            (Class::Pyro, 0) if charged => (amount, stagger) = (CHARGED_DMG, CHARGED_STAGGER),
             (Class::Storm, 0) => {
                 h.arcs += 1;
                 if h.surge > 0 && clock < h.surge_until {
@@ -1221,8 +1247,7 @@ impl Raid {
             return;
         }
         let part = if hit.part <= PART_HAND_R { hit.part } else { PART_BODY };
-        let done =
-            self.strike(Blow { seat, amount, stagger, element, part, dot: false, crit, gain: slot != 3 }, clock, ctx);
+        let done = self.strike(Blow { seat, amount, stagger, element, part, dot: false, crit }, clock, ctx);
         // 光矢：打中就替血最少的人補血
         if done > 0.0 && class == Class::Lumen && slot == 0 {
             let lowest = (0..self.heroes.len())
@@ -1250,11 +1275,8 @@ impl Raid {
         }
         h.hp += amount;
         self.heals.push([seat as f64, amount.round()]);
-        self.hp_dirty = true;
         if let Some(by) = by {
-            let b = &mut self.heroes[by];
-            b.healing += amount;
-            b.ult = (b.ult + amount / ULT_PER_HEAL).min(ULT);
+            self.heroes[by].healing += amount;
         }
     }
 
@@ -1279,7 +1301,6 @@ impl Raid {
         h.hp -= amount;
         h.taken += amount;
         self.hurts.push([seat as f64, (amount + blocked).round()]);
-        self.hp_dirty = true;
         if h.hp <= 0.0 {
             h.hp = 0.0;
             h.down = true;
@@ -1309,11 +1330,8 @@ impl Raid {
             h.souls = h.souls.saturating_sub(1);
         }
         if let Some(by) = by {
-            let b = &mut self.heroes[by];
-            b.revives += 1;
-            b.ult = (b.ult + 15.0).min(ULT);
+            self.heroes[by].revives += 1;
         }
-        self.hp_dirty = true;
         ctx.emit(To::All, json!({ "type": "rise", "seat": seat, "by": by, "soul": soul }));
         ctx.changed();
     }
@@ -1348,7 +1366,6 @@ impl Raid {
         o: [f64; 3],
         dir: [f64; 3],
         p: Option<[f64; 3]>,
-        charged: bool,
         clock: f64,
         ctx: &mut Ctx,
     ) -> bool {
@@ -1357,23 +1374,14 @@ impl Raid {
         }
         let bot = self.heroes[seat].bot.is_some();
         let h = &mut self.heroes[seat];
-        if h.down || clock < h.ready_at[slot] || (slot == 3 && h.ult < ULT) {
+        if h.down || !h.castable(slot, clock) {
             return false;
         }
         let class = h.class;
         let spec = class.spell(slot);
-        // 蓄滿的炎彈：離上一發夠久才算
-        let charged = charged && class == Class::Pyro && slot == 0 && clock - h.last_primary >= CHARGE_TIME;
-        h.ready_at[slot] = clock + spec.cd;
-        if slot == 0 {
-            h.last_primary = clock;
-        }
-        if slot == 3 {
-            h.ult = 0.0;
-            self.hp_dirty = true;
-        }
+        h.cast_at[slot] = clock;
         if spec.hits > 0 {
-            h.casts.push_back(CastRec { id, slot, at: clock, hits: spec.hits, charged });
+            h.casts.push_back(CastRec { id, slot, at: clock, hits: spec.hits });
             while h.casts.len() > 40 {
                 h.casts.pop_front();
             }
@@ -1387,9 +1395,8 @@ impl Raid {
         match (class, slot) {
             (Class::Pyro, 1) => self.place(FieldKind::Meteor, seat, (aim.0, aim.1), METEOR_R, clock, METEOR_DELAY, ctx),
             (Class::Pyro, 2) => {
-                let h = &mut self.heroes[seat];
-                h.heat_until = clock + HEAT_TIME;
-                h.iframe_until = h.iframe_until.max(clock + 450.0);
+                self.heroes[seat].heat_until = clock + HEAT_TIME;
+                self.place(FieldKind::Tornado, seat, (aim.0, aim.1), TORNADO_R, clock, TORNADO_TIME, ctx);
             }
             (Class::Cryo, 2) => self.place(FieldKind::Dome, seat, (x, z), DOME_R, clock, DOME_TIME, ctx),
             (Class::Cryo, 3) => {
@@ -1424,7 +1431,6 @@ impl Raid {
                         a.shield_until = clock + SHIELD_TIME;
                     }
                 }
-                self.hp_dirty = true;
             }
             (Class::Lumen, 3) => {
                 for s in 0..self.heroes.len() {
@@ -1445,19 +1451,16 @@ impl Raid {
                         part: PART_BODY,
                         dot: false,
                         crit: false,
-                        gain: false,
                     },
                     clock,
                     ctx,
                 );
-                // 大招自己補的血不拿來存下一次大招
-                self.heroes[seat].ult = 0.0;
             }
             _ => {}
         }
         let event = json!({
             "type": "cast", "seat": seat, "slot": slot, "id": id,
-            "o": o.map(r2), "dir": dir.map(r3), "p": p.map(|p| p.map(r2)), "charged": charged,
+            "o": o.map(r2), "dir": dir.map(r3), "p": p.map(|p| p.map(r2)),
         });
         ctx.emit(if bot { To::All } else { To::Except(seat) }, event);
         true
@@ -1567,9 +1570,9 @@ impl Raid {
         };
         match kind {
             Kind::Slam => {
-                // 手伸得到的範圍：離中心 9～34 公尺
+                // 手伸得到的範圍：離中心 9～41 公尺
                 let d = tx.hypot(tz).max(0.001);
-                let k = d.clamp(9.0, 34.0) / d;
+                let k = d.clamp(SLAM_REACH.0, SLAM_REACH.1) / d;
                 (atk.x, atk.z) = (tx * k, tz * k);
                 let t1 = clock + 1300.0 * w;
                 self.zone(id, Shape::Circle { x: atk.x, z: atk.z, r: 6.5 }, clock, t1, t1, 34.0);
@@ -1587,7 +1590,7 @@ impl Raid {
                 let t1 = clock + 1500.0 * w;
                 self.zone(
                     id,
-                    Shape::Sector { x: 0.0, z: 0.0, yaw, half: 1.22, r0: 0.0, r1: 25.0 },
+                    Shape::Sector { x: 0.0, z: 0.0, yaw, half: 1.22, r0: 0.0, r1: SWEEP_R },
                     clock,
                     t1,
                     t1,
@@ -1598,7 +1601,7 @@ impl Raid {
                     let t1 = clock + 2800.0 * w;
                     self.zone(
                         id,
-                        Shape::Sector { x: 0.0, z: 0.0, yaw: wrap(yaw + PI), half: 1.75, r0: 0.0, r1: 25.0 },
+                        Shape::Sector { x: 0.0, z: 0.0, yaw: wrap(yaw + PI), half: 1.75, r0: 0.0, r1: SWEEP_R },
                         clock + 1500.0 * w,
                         t1,
                         t1,
@@ -1618,7 +1621,14 @@ impl Raid {
                 let t2 = t1 + (if phase >= 3 { 3300.0 } else { 2600.0 }) * w;
                 self.zone(
                     id,
-                    Shape::Beam { x: 0.0, z: 0.0, yaw0: yaw - dir * half, yaw1: yaw + dir * half, len: 42.0, w: 1.7 },
+                    Shape::Beam {
+                        x: 0.0,
+                        z: 0.0,
+                        yaw0: yaw - dir * half,
+                        yaw1: yaw + dir * half,
+                        len: BEAM_LEN,
+                        w: 1.7,
+                    },
                     clock,
                     t1,
                     t2,
@@ -1633,10 +1643,10 @@ impl Raid {
                     let t1 = clock + (1200.0 + 900.0 * f64::from(i)) * w;
                     self.zone(
                         id,
-                        Shape::Ring { x: 0.0, z: 0.0, v: 12.0, w: 1.8, max: 44.0 },
+                        Shape::Ring { x: 0.0, z: 0.0, v: 12.0, w: 1.8, max: RINGS_MAX },
                         t1 - 1200.0 * w,
                         t1,
-                        t1 + 44.0 / 12.0 * 1000.0,
+                        t1 + RINGS_MAX / 12.0 * 1000.0,
                         22.0,
                     );
                 }
@@ -1655,7 +1665,7 @@ impl Raid {
                 let t2 = t1 + 7000.0;
                 self.zone(
                     id,
-                    Shape::Spokes { x: 0.0, z: 0.0, n, yaw0: ctx.rng.range(0.0, TAU), av, len: 42.0, w: 1.3 },
+                    Shape::Spokes { x: 0.0, z: 0.0, n, yaw0: ctx.rng.range(0.0, TAU), av, len: BEAM_LEN, w: 1.3 },
                     clock,
                     t1,
                     t2,
@@ -1671,7 +1681,7 @@ impl Raid {
                 let boom = clock + (if hard { 12_000.0 } else { 14_000.0 });
                 for i in 0..count {
                     let a = base + TAU * i as f64 / count as f64 + ctx.rng.range(-0.25, 0.25);
-                    let d = ctx.rng.range(19.0, 30.0);
+                    let d = ctx.rng.range(ADDS_REACH.0, ADDS_REACH.1);
                     let aid = self.id();
                     self.adds.push(Add { id: aid, x: d * a.sin(), z: d * a.cos(), hp, max_hp: hp, t0: clock, boom });
                 }
@@ -1686,11 +1696,11 @@ impl Raid {
                 let safe: Vec<[f64; 3]> = (0..domes)
                     .map(|i| {
                         let a = base + PI * f64::from(i) + ctx.rng.range(-0.4, 0.4);
-                        let d = ctx.rng.range(15.0, 26.0);
+                        let d = ctx.rng.range(NOVA_REACH.0, NOVA_REACH.1);
                         [d * a.sin(), d * a.cos(), 6.5]
                     })
                     .collect();
-                let t1 = clock + 6500.0 * w;
+                let t1 = clock + NOVA_WARN * w;
                 self.zone(id, Shape::Nova { safe }, clock, t1, t1, 75.0);
                 self.boss.immune_until = t1 + 1500.0;
                 atk.t1 = t1 + 1500.0;
@@ -1724,7 +1734,7 @@ impl Raid {
                     if let Some(s) = self.pick_target(ctx) {
                         let (tx, tz) = self.heroes[s].pos();
                         let d = tx.hypot(tz).max(0.001);
-                        let k = d.clamp(9.0, 34.0) / d;
+                        let k = d.clamp(SLAM_REACH.0, SLAM_REACH.1) / d;
                         let t1 = t0 + 2100.0 * w;
                         self.zone(id, Shape::Circle { x: tx * k, z: tz * k, r: 6.5 }, clock, t1, t1, 34.0);
                         self.zone(
@@ -1757,7 +1767,8 @@ impl Raid {
                         let (x, z, ..) = alive[ctx.rng.below(alive.len())];
                         (x + ctx.rng.range(-5.0, 5.0), z + ctx.rng.range(-5.0, 5.0))
                     } else {
-                        let (a, d) = (ctx.rng.range(0.0, TAU), ctx.rng.range(0.0, 1.0f64).sqrt() * 30.0 + 8.0);
+                        let (near, far) = METEORS_REACH;
+                        let (a, d) = (ctx.rng.range(0.0, TAU), near + ctx.rng.range(0.0, 1.0f64).sqrt() * (far - near));
                         (d * a.sin(), d * a.cos())
                     };
                     let t1 = clock + 1500.0 * w;
@@ -1900,7 +1911,7 @@ impl Raid {
                         let d = (px - x).hypot(pz - cz);
                         // 這個 tick 環掃過他的位置：站在地上（沒跳起來）、沒在衝刺就被打
                         if d >= last - w / 2.0 && d <= r + w / 2.0 && d <= *max {
-                            if h.state[Y] < 0.9 && clock >= h.iframe_until {
+                            if h.state[Y] < RING_CLEAR && clock >= h.iframe_until {
                                 z.hit |= 1 << s;
                                 hits.push((s, z.dmg));
                             } else if d < r - w / 2.0 {
@@ -1933,7 +1944,7 @@ impl Raid {
         self.zones.retain(|z| clock < z.t2 + 600.0);
     }
 
-    /// 場上的東西：隕火砸下來、火海、暴風雪、雷暴、癒光陣、星露
+    /// 場上的東西：隕火砸下來、火海、炎龍捲、暴風雪、雷暴、癒光陣、星露
     fn run_fields(&mut self, clock: f64, ctx: &mut Ctx) {
         let mut i = 0;
         while i < self.fields.len() {
@@ -1957,7 +1968,6 @@ impl Raid {
                                 part: PART_BODY,
                                 dot: false,
                                 crit: false,
-                                gain: true,
                             },
                             clock,
                             ctx,
@@ -2002,17 +2012,20 @@ impl Raid {
                     part: PART_BODY,
                     dot,
                     crit: false,
-                    gain: false,
                 };
                 match kind {
-                    FieldKind::Fire => {
+                    FieldKind::Fire | FieldKind::Tornado => {
+                        // 火海是持續傷害；炎龍捲每一下都是一次火屬性的攻擊（會觸發元素反應、累積韌性）
+                        let (amount, stagger, dot) = if kind == FieldKind::Fire {
+                            (FIRE_DMG, 0.0, true)
+                        } else {
+                            (TORNADO_DMG, TORNADO_STAGGER, false)
+                        };
                         if on_boss {
-                            let mut b = blow(FIRE_DMG, 0.0, Element::Fire, true);
-                            b.gain = true;
-                            self.strike(b, clock, ctx);
+                            self.strike(blow(amount, stagger, Element::Fire, dot), clock, ctx);
                         }
                         for id in self.adds_within(x, z, r) {
-                            self.strike_add(seat, id, FIRE_DMG, Element::Fire, ctx);
+                            self.strike_add(seat, id, amount, Element::Fire, ctx);
                         }
                     }
                     FieldKind::Blizzard => {
@@ -2042,7 +2055,7 @@ impl Raid {
             let n = self.heroes.len() as f64;
             self.next_dew = clock + 22_000.0 / n.sqrt();
             if self.fields.iter().filter(|f| f.kind == FieldKind::Dew).count() < DEW_MAX {
-                let (a, d) = (ctx.rng.range(0.0, TAU), ctx.rng.range(12.0, 34.0));
+                let (a, d) = (ctx.rng.range(0.0, TAU), ctx.rng.range(DEW_REACH.0, DEW_REACH.1));
                 let id = self.id();
                 self.fields.push(Field {
                     id,
@@ -2073,7 +2086,6 @@ impl Raid {
         self.adds.retain(|a| clock < a.boom);
         let count = due.len() as f64;
         self.boss.hp = (self.boss.hp + self.boss.max_hp * 0.012 * count).min(self.boss.max_hp);
-        self.hp_dirty = true;
         for s in 0..self.heroes.len() {
             self.hurt(s, 20.0 * count, clock, ctx);
         }
@@ -2081,7 +2093,7 @@ impl Raid {
         ctx.changed();
     }
 
-    /// 灼燒、雷印引爆、救人、魂火、衝刺和大招慢慢補
+    /// 灼燒、雷印引爆、救人、魂火、衝刺慢慢補
     fn upkeep(&mut self, clock: f64, dt: f64, ctx: &mut Ctx) {
         if clock < self.boss.burn_until && clock >= self.boss.burn_next {
             self.boss.burn_next += 500.0;
@@ -2095,7 +2107,6 @@ impl Raid {
                     part: PART_BODY,
                     dot: true,
                     crit: false,
-                    gain: true,
                 },
                 clock,
                 ctx,
@@ -2114,7 +2125,6 @@ impl Raid {
                     part: PART_BODY,
                     dot: false,
                     crit: false,
-                    gain: true,
                 },
                 clock,
                 ctx,
@@ -2130,7 +2140,6 @@ impl Raid {
             h.dashes = (h.dashes + dt / DASH_RECHARGE).min(DASHES);
             h.threat *= 0.995;
             if !h.down {
-                h.ult = (h.ult + ULT_PER_SEC * dt / 1000.0).min(ULT);
                 continue;
             }
             if h.rise_at.is_some_and(|at| clock >= at) {
@@ -2187,39 +2196,106 @@ impl Raid {
         })
     }
 
-    /// 電腦走位、出手；回傳想放的招式
-    fn steer(&self, seat: usize, bot: &mut Bot, clock: f64, dt: f64, rng: &mut Rng) -> Vec<(usize, bool)> {
+    /// 電腦跳過震波。和玩家一樣的重力和起跳速度：落地後才能再跳，空中可以再跳一次。
+    /// 站在地上的等波快到了才跳；人還在空中、下一圈又快到了，來得及就落地再跳，來不及就二段跳
+    fn hop(&self, bot: &mut Bot, hurt: bool, clock: f64, secs: f64, rng: &mut Rng) {
+        /// 波的前緣還有幾秒到的時候起跳；要比震波高出多少才算過得去
+        const LEAD: f64 = 0.2;
+        const MARGIN: f64 = 0.1;
+        /// 跳得過的機會打幾折：從身邊擴出來的波（掌擊的震波）來得急；兩道波差不多同時到、自己血少的時候會手忙腳亂。
+        /// 這三個數字是照改版前電腦被震波打中的比例調的（以前是起跳的時機算不準才被打中，現在算得準、跳得又比較高，
+        /// 不打折的話電腦幾乎不會被震波打到，困難的單人會變得太簡單）
+        const NEAR: f64 = 0.85;
+        const CROWD: f64 = 0.35;
+        const HURT: f64 = 0.8;
+        /// 兩道波的前緣相隔不到幾秒算差不多同時到
+        const SQUEEZE: f64 = 0.5;
+        bot.y = (bot.y + bot.vy * secs - 0.5 * GRAVITY * secs * secs).max(0.0);
+        bot.vy -= GRAVITY * secs;
+        if bot.y <= 0.0 {
+            bot.vy = 0.0;
+            bot.air_jump = true;
+        }
+        // 還沒處理的波：(id, 前緣還有幾秒掃到腳下, 後緣還有幾秒（多留一點）, 是不是從身邊擴出來的：
+        // 圓心離自己不到 16.5 公尺，掌擊的震波最遠擴到 16 公尺)
+        let mut waves: Vec<(u32, f64, f64, bool)> = Vec::new();
+        for zone in &self.zones {
+            let Shape::Ring { x, z, v, w, max } = &zone.shape else { continue };
+            if clock < zone.t1 || bot.rings.contains(&zone.id) {
+                continue;
+            }
+            let (ox, oz) = (bot.x - x, bot.z - z);
+            let d = ox.hypot(oz);
+            let r = v * (clock - zone.t1) / 1000.0;
+            if d < r - w / 2.0 - 1.0 {
+                // 已經掃過去了
+                bot.rings.push(zone.id);
+                continue;
+            }
+            // 波靠近的速度（自己也在動）；擴不到這裡、追不上的先不管
+            let closing = v - (ox * bot.vx + oz * bot.vz) / d.max(0.001);
+            if d > *max || closing < 1.0 {
+                continue;
+            }
+            let front = ((d - r - w / 2.0) / closing).max(0.0);
+            let back = (d - r + w / 2.0) / closing + 0.1;
+            waves.push((zone.id, front, back, d < 16.5));
+        }
+        for &(id, front, back, near) in &waves {
+            // 從現在的高度用 vy 的速度往上，整圈掃過去的這段時間都夠高嗎
+            let y = bot.y;
+            let clears = |vy: f64| {
+                let height = |t: f64| y + vy * t - 0.5 * GRAVITY * t * t;
+                height(front) >= RING_CLEAR + MARGIN && height(back) >= RING_CLEAR + MARGIN
+            };
+            let vy = if y <= 0.0 {
+                if front > LEAD {
+                    continue;
+                }
+                JUMP
+            } else if clears(bot.vy) {
+                // 照現在的弧線就過得去
+                bot.rings.push(id);
+                continue;
+            } else {
+                // 來得及落地再跳，或是現在二段跳還過不去：晚一點再看
+                let land = (bot.vy + (bot.vy * bot.vy + 2.0 * GRAVITY * y).sqrt()) / GRAVITY;
+                if front >= land + LEAD || !bot.air_jump || !clears(JUMP2) {
+                    continue;
+                }
+                JUMP2
+            };
+            bot.rings.push(id);
+            // 偶爾會漏掉；來得急的、半秒內還有另一道波要到的、自己血少的時候更常漏
+            let crowd = waves.iter().any(|o| !bot.rings.contains(&o.0) && (o.1 - front).abs() < SQUEEZE);
+            let chance = (0.55 + 0.4 * bot.skill)
+                * if near { NEAR } else { 1.0 }
+                * if crowd { CROWD } else { 1.0 }
+                * if hurt { HURT } else { 1.0 };
+            if rng.chance(chance) {
+                if y <= 0.0 {
+                    bot.y = 0.01;
+                } else {
+                    bot.air_jump = false;
+                }
+                bot.vy = vy;
+            }
+        }
+    }
+
+    /// 電腦走位、出手；回傳想放的招式（第幾招）
+    fn steer(&self, seat: usize, bot: &mut Bot, clock: f64, dt: f64, rng: &mut Rng) -> Vec<usize> {
         let me = &self.heroes[seat];
         let secs = dt / 1000.0;
         let dist = bot.x.hypot(bot.z).max(0.001);
-        let mut casts: Vec<(usize, bool)> = Vec::new();
-        // 跳過震波
-        bot.vy -= 26.0 * secs;
-        bot.y = (bot.y + bot.vy * secs).max(0.0);
-        if bot.y <= 0.0 {
-            bot.vy = 0.0;
-        }
-        for zone in &self.zones {
-            let Shape::Ring { x, z, v, max, .. } = &zone.shape else { continue };
-            if bot.rings.contains(&zone.id) || clock < zone.t1 - 400.0 {
-                continue;
-            }
-            let d = (bot.x - x).hypot(bot.z - z);
-            let r = v * (clock - zone.t1).max(0.0) / 1000.0;
-            if d <= *max && d - r < v * 0.24 && d - r > -1.0 && clock >= zone.t1 {
-                bot.rings.push(zone.id);
-                if rng.chance(0.55 + 0.4 * bot.skill) {
-                    bot.vy = 9.5;
-                    bot.y = 0.01;
-                }
-            }
-        }
+        let mut casts: Vec<usize> = Vec::new();
+        self.hop(bot, me.hp < me.max_hp * 0.6, clock, secs, rng);
         // 要去哪裡
         let orbit_r = match me.class {
-            Class::Pyro => 21.0,
-            Class::Cryo => 17.0,
-            Class::Storm => 15.0,
-            Class::Lumen => 24.0,
+            Class::Pyro => 25.0,
+            Class::Cryo => 20.5,
+            Class::Storm => 18.0,
+            Class::Lumen => 29.0,
         };
         let mut goal: Option<(f64, f64)> = None;
         let mut hurry = false;
@@ -2254,7 +2330,7 @@ impl Raid {
                         consider(bot.x + step * a.sin(), bot.z + step * a.cos(), &mut best);
                     }
                 }
-                goal = Some(best.map_or((bot.x / dist * 30.0, bot.z / dist * 30.0), |b| (b.0, b.1)));
+                goal = Some(best.map_or((bot.x / dist * 36.0, bot.z / dist * 36.0), |b| (b.0, b.1)));
             }
         } else {
             bot.noticed = None;
@@ -2315,7 +2391,7 @@ impl Raid {
         let speed = if dashing {
             24.0
         } else if hurry {
-            7.0
+            7.4
         } else {
             3.6
         };
@@ -2348,22 +2424,21 @@ impl Raid {
             return casts;
         }
         if clock >= bot.next_primary && !dashing {
-            let cd = me.class.spell(0).cd / 0.9;
-            // 炎術士有時候蓄一發大的：先決定下一發要不要蓄，要的話多等一下
-            let charged = bot.charging;
-            bot.charging = me.class == Class::Pyro && rng.chance(0.35);
-            bot.next_primary = clock + cd * rng.range(1.15, 1.6) + if bot.charging { 800.0 } else { 0.0 };
-            casts.push((0, charged));
+            let cd = me.class.spell(0).cd;
+            bot.next_primary = clock + cd * rng.range(1.15, 1.6);
+            casts.push(0);
         }
         if clock >= bot.next_skill {
             bot.next_skill = clock + rng.range(500.0, 1100.0);
-            let ready = |slot: usize| clock >= me.ready_at[slot];
+            // 技能：伺服器肯收就放（冷卻過了九成）；大招等冷卻整個過完（隊伍列表上那一條滿了）才放
+            let ready = |slot: usize| if slot == 3 { me.cooling(3, clock) <= 0.0 } else { me.castable(slot, clock) };
             let hurt = self.heroes.iter().filter(|h| !h.down && h.hp < h.max_hp * 0.65).count();
             let fallen =
                 self.heroes.iter().filter(|h| h.down && h.rise_at.is_none_or(|at| at - clock > 2000.0)).count();
             let threatened =
                 self.zones.iter().any(|z| !z.done && matches!(z.shape, Shape::Nova { .. } | Shape::Sector { .. }));
             let pick = match me.class {
+                // 隕火、炎龍捲好了就丟在 boss 身上
                 Class::Pyro => [1, 2].into_iter().find(|&s| ready(s)),
                 Class::Cryo => {
                     if ready(2) && (me.hp < me.max_hp * 0.6 || threatened) {
@@ -2384,10 +2459,10 @@ impl Raid {
                 }
             };
             if let Some(slot) = pick {
-                casts.push((slot, false));
+                casts.push(slot);
             }
-            // 大招：補師等有人倒下或大家血少，其他人等 boss 癱瘓（等太久就直接放）
-            if me.ult >= ULT {
+            // 大招冷卻好了：補師等有人倒下或大家血少，其他人等 boss 癱瘓（等太久就直接放）
+            if ready(3) {
                 let since = *bot.ult_since.get_or_insert(clock);
                 let now = match me.class {
                     Class::Lumen => fallen > 0 || hurt >= self.heroes.len().div_ceil(2),
@@ -2395,7 +2470,7 @@ impl Raid {
                 };
                 if now {
                     bot.ult_since = None;
-                    casts.push((3, false));
+                    casts.push(3);
                 }
             }
         }
@@ -2425,7 +2500,7 @@ impl Raid {
             if !self.heroes[seat].down {
                 self.store(seat, state.map(r3), clock);
             }
-            for (slot, charged) in casts {
+            for slot in casts {
                 next_cast += 1;
                 let id = next_cast;
                 // 瞄 boss：露出核心時瞄核心，不然大多打身體，偶爾打頭、打手
@@ -2439,7 +2514,7 @@ impl Raid {
                 } else {
                     PART_BODY
                 };
-                // 有星屑先打最近的（放在地上的招式照樣對著 boss）
+                // 有星屑的話普通攻擊、隕火、冰槍先打最近的那顆，其他的（炎龍捲、大招…）照樣對著 boss
                 let add = self
                     .adds
                     .iter()
@@ -2455,7 +2530,7 @@ impl Raid {
                 let len = (tx - x).hypot(tz - z).hypot(ty - 1.7).max(0.001);
                 let dir = [(tx - x) / len, (ty - 1.7) / len, (tz - z) / len];
                 let p = Some([tx, 0.0, tz]);
-                if !self.cast(seat, slot, id, o, dir, p, charged, clock, ctx) {
+                if !self.cast(seat, slot, id, o, dir, p, clock, ctx) {
                     continue;
                 }
                 let spec = self.heroes[seat].class.spell(slot);
@@ -2485,7 +2560,7 @@ impl PartyGame for Raid {
     const MAX_BOTS: usize = MAX_SEATS - 1;
     /// boss 推進、合併轉送狀態的間隔
     const TICK: Duration = Duration::from_millis(50);
-    /// 狀態每秒 20 則，加上施法（冰稜每秒 5 發）、打中、對時、聊天
+    /// 狀態每秒 20 則，加上施法（最快的普通攻擊一秒一發多）、打中、對時、聊天
     const MSGS_PER_SEC: u32 = 60;
     const MAX_FRAME_BYTES: usize = 4 * 1024;
 
@@ -2527,8 +2602,8 @@ impl PartyGame for Raid {
                         dash_until: 0.0,
                         reviving: false,
                         rings: Vec::new(),
+                        air_jump: true,
                         skill: ctx.rng.range(0.55, 0.9),
-                        charging: false,
                         next_cast: 0,
                     });
                 }
@@ -2587,7 +2662,7 @@ impl PartyGame for Raid {
             best: previous.and_then(|p| p.best),
             staggers: 0,
             last_tick: 0.0,
-            hp_dirty: false,
+            hp_sent: Vec::new(),
             dealt: Vec::new(),
             hurts: Vec::new(),
             heals: Vec::new(),
@@ -2635,10 +2710,10 @@ impl PartyGame for Raid {
                 }
                 Ok(())
             }
-            Action::Cast { slot, id, o, dir, p, charged } => {
+            Action::Cast { slot, id, o, dir, p } => {
                 ctx.quiet();
                 if self.running(ctx.now) {
-                    self.cast(seat, slot, id, o, dir, p, charged, clock, ctx);
+                    self.cast(seat, slot, id, o, dir, p, clock, ctx);
                 }
                 Ok(())
             }
@@ -2720,14 +2795,15 @@ impl PartyGame for Raid {
             "m": rows,
             "b": [self.boss.hp.round(), r1(self.boss.stagger), r3(self.boss.yaw)],
         });
-        if self.hp_dirty {
-            self.hp_dirty = false;
-            event["hp"] = json!(
-                self.heroes
-                    .iter()
-                    .map(|h| [h.hp.round(), if clock < h.shield_until { h.shield.round() } else { 0.0 }, h.ult.floor()])
-                    .collect::<Vec<_>>()
-            );
+        // 每個人的 [血, 護盾, 大招準備好幾成]：和上次送的有不一樣才放進去
+        let hp: Vec<[f64; 3]> = self
+            .heroes
+            .iter()
+            .map(|h| [h.hp.round(), if clock < h.shield_until { h.shield.round() } else { 0.0 }, h.ult(clock)])
+            .collect();
+        if hp != self.hp_sent {
+            event["hp"] = json!(hp);
+            self.hp_sent = hp;
         }
         if !self.dealt.is_empty() {
             event["d"] = json!(std::mem::take(&mut self.dealt));
@@ -2765,7 +2841,7 @@ impl PartyGame for Raid {
             .iter()
             .enumerate()
             .map(|(s, h)| {
-                json!({
+                let mut row = json!({
                     "cls": h.class,
                     "hp": h.hp.round(),
                     "maxHp": h.max_hp,
@@ -2774,7 +2850,8 @@ impl PartyGame for Raid {
                     "souls": h.souls,
                     // 還有幾毫秒用魂火爬起來（沒有魂火是 null）
                     "riseIn": h.rise_at.map(|at| (at - clock).max(0.0).round()),
-                    "ult": h.ult.floor(),
+                    // 大招準備好幾成（0～100）：照用戶端的冷卻算，100 是用戶端也可以放了
+                    "ult": h.ult(clock),
                     "bot": h.bot.is_some(),
                     "damage": h.damage.round(),
                     "healing": h.healing.round(),
@@ -2783,7 +2860,12 @@ impl PartyGame for Raid {
                     "revives": h.revives,
                     "reactions": h.reactions,
                     "clears": self.clears.get(&self.pids[s]).copied().unwrap_or(0),
-                })
+                });
+                // 只給自己：四招照用戶端的冷卻各還要等幾毫秒（0 是好了），重新整理頁面後從這裡接回冷卻
+                if seat == Some(s) {
+                    row["cd"] = json!([0, 1, 2, 3].map(|slot| h.cooling(slot, clock).round()));
+                }
+                row
             })
             .collect();
         let b = &self.boss;
@@ -2909,7 +2991,7 @@ mod tests {
     }
 
     fn cast(slot: usize, id: u32) -> Action {
-        Action::Cast { slot, id, o: [0.0, 1.7, 27.0], dir: [0.0, 0.3, -1.0], p: Some([0.0, 0.0, 0.0]), charged: false }
+        Action::Cast { slot, id, o: [0.0, 1.7, 27.0], dir: [0.0, 0.3, -1.0], p: Some([0.0, 0.0, 0.0]) }
     }
 
     fn hit(id: u32, part: u8) -> Action {
@@ -2920,89 +3002,180 @@ mod tests {
         g.zone(0, Shape::Circle { x, z, r }, 0.0, t1, t1, dmg);
     }
 
+    /// 這個流派的普通攻擊打在身體上、沒有任何加成時的傷害
+    fn primary(class: Class) -> f64 {
+        class.spell(0).dmg
+    }
+
+    /// 這次送出去的東西裡有沒有施法事件（放成功了才有）
+    fn was_cast(out: &Outbox) -> bool {
+        out.events().iter().any(|(_, e)| e["type"] == "cast")
+    }
+
+    /// 這個 tick 的事件
+    fn tick_event(out: &Outbox) -> &Value {
+        &out.events().iter().rfind(|(_, e)| e["type"] == "tick").unwrap().1
+    }
+
+    #[test]
+    fn the_spell_table_matches_the_client() {
+        // 用戶端 `spec.ts` 的冷卻（毫秒）；四招開打時都可以放
+        let cooldowns = [
+            (Class::Pyro, [1000.0, 9000.0, 12_000.0, 30_000.0]),
+            (Class::Cryo, [900.0, 7000.0, 16_000.0, 32_000.0]),
+            (Class::Storm, [800.0, 6000.0, 12_000.0, 30_000.0]),
+            (Class::Lumen, [900.0, 10_000.0, 14_000.0, 40_000.0]),
+        ];
+        for (class, cds) in cooldowns {
+            for (slot, cd) in cds.into_iter().enumerate() {
+                assert_eq!(class.spell(slot).cd, cd, "{class:?} {slot}");
+            }
+            // 普通攻擊是一發一發很重的，不是連發
+            let shot = class.spell(0);
+            assert!(shot.hits == 1 && shot.dmg >= 80.0 && shot.cd >= 700.0, "{class:?}");
+        }
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        for slot in 0..4 {
+            assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 0.0, cast(slot, slot as u32 + 1))), "第 {slot} 招");
+        }
+        // 飛得最慢的炎彈（每秒 55 公尺）也來得及從場地這一頭飛到另一頭
+        assert!(Class::Pyro.spell(0).life / 1000.0 * 55.0 > 2.0 * ARENA);
+        assert!(Class::Cryo.spell(0).life / 1000.0 * 75.0 > 2.0 * ARENA);
+        assert!(Class::Cryo.spell(1).life / 1000.0 * 62.0 > 2.0 * ARENA);
+        assert!(Class::Lumen.spell(0).life / 1000.0 * 60.0 > 2.0 * ARENA);
+    }
+
     #[test]
     fn bolts_need_a_cast_and_respect_the_cooldown() {
         let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
-        let full = g.boss.hp;
+        let (full, bolt) = (g.boss.hp, primary(Class::Pyro));
         // 沒放過的招式打中不算
         act(&mut g, &seats, &mut rng, 0, 100.0, hit(9, PART_BODY));
         assert_eq!(g.boss.hp, full);
-        act(&mut g, &seats, &mut rng, 0, 100.0, cast(0, 1));
-        // 冷卻還沒好的那一發不算
-        act(&mut g, &seats, &mut rng, 0, 200.0, cast(0, 2));
-        act(&mut g, &seats, &mut rng, 0, 400.0, hit(1, PART_BODY));
-        act(&mut g, &seats, &mut rng, 0, 400.0, hit(2, PART_BODY));
-        assert_eq!(g.boss.hp, full - 42.0);
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 100.0, cast(0, 1))));
+        // 冷卻還沒好的那一發不算（炎彈一秒一發）
+        assert!(!was_cast(&act(&mut g, &seats, &mut rng, 0, 900.0, cast(0, 2))));
+        act(&mut g, &seats, &mut rng, 0, 950.0, hit(1, PART_BODY));
+        act(&mut g, &seats, &mut rng, 0, 950.0, hit(2, PART_BODY));
+        assert_eq!(g.boss.hp, full - bolt);
         // 同一發只能打中一次
-        act(&mut g, &seats, &mut rng, 0, 450.0, hit(1, PART_BODY));
-        assert_eq!(g.boss.hp, full - 42.0);
-        // 太久以前放的也不算
-        act(&mut g, &seats, &mut rng, 0, 1000.0, cast(0, 3));
+        act(&mut g, &seats, &mut rng, 0, 990.0, hit(1, PART_BODY));
+        assert_eq!(g.boss.hp, full - bolt);
+        // 冷卻過了九成伺服器就收（用戶端自己數滿一秒才放得出來），可是太久以前放的打中也不算
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 1050.0, cast(0, 3))));
         act(&mut g, &seats, &mut rng, 0, 9000.0, hit(3, PART_BODY));
-        assert_eq!(g.boss.hp, full - 42.0);
-        assert_eq!(g.heroes[0].damage, 42.0);
+        assert_eq!(g.boss.hp, full - bolt);
+        assert_eq!(g.heroes[0].damage, bolt);
     }
 
     #[test]
     fn head_and_core_take_more() {
         let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
         g.heroes[0].set_class(Class::Cryo);
-        let full = g.boss.hp;
+        let (full, shard) = (g.boss.hp, primary(Class::Cryo));
         act(&mut g, &seats, &mut rng, 0, 0.0, cast(0, 1));
         act(&mut g, &seats, &mut rng, 0, 100.0, hit(1, PART_HEAD));
-        assert_eq!(g.boss.hp, full - (28.0f64 * 1.3).round());
+        assert_eq!(g.boss.hp, full - (shard * 1.3).round());
         // 核心沒露出來時當作身體
         let before = g.boss.hp;
         act(&mut g, &seats, &mut rng, 0, 1000.0, cast(0, 2));
         act(&mut g, &seats, &mut rng, 0, 1100.0, hit(2, PART_CORE));
-        assert_eq!(g.boss.hp, before - 28.0);
+        assert_eq!(g.boss.hp, before - shard);
         // 露出來了是兩倍
         g.boss.exposed = true;
         let before = g.boss.hp;
         act(&mut g, &seats, &mut rng, 0, 2000.0, cast(0, 3));
         let out = act(&mut g, &seats, &mut rng, 0, 2100.0, hit(3, PART_CORE));
-        assert_eq!(g.boss.hp, before - 56.0);
+        assert_eq!(g.boss.hp, before - shard * 2.0);
         drop(out);
         assert_eq!(g.dealt.last().unwrap()[4], f64::from(MARK_WEAK));
     }
 
     #[test]
-    fn charged_bolt_needs_time() {
-        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
-        let full = g.boss.hp;
-        let charged =
-            |id: u32| Action::Cast { slot: 0, id, o: [0.0, 1.7, 27.0], dir: [0.0, 0.3, -1.0], p: None, charged: true };
-        act(&mut g, &seats, &mut rng, 0, 1000.0, cast(0, 1));
-        // 上一發才過 0.4 秒：不算蓄滿
-        act(&mut g, &seats, &mut rng, 0, 1400.0, charged(2));
-        act(&mut g, &seats, &mut rng, 0, 1500.0, hit(2, PART_BODY));
-        assert_eq!(g.boss.hp, full - 42.0);
-        act(&mut g, &seats, &mut rng, 0, 2300.0, charged(3));
-        act(&mut g, &seats, &mut rng, 0, 2400.0, hit(3, PART_BODY));
-        assert_eq!(g.boss.hp, full - 42.0 - CHARGED_DMG);
+    fn primaries_are_not_charged_any_more() {
+        let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Normal);
+        let (full, bolt) = (g.boss.hp, primary(Class::Pyro));
+        // 舊的用戶端多送一個 charged：多的欄位不理它，打中還是同一個傷害
+        let old: Action = serde_json::from_value(json!({
+            "type": "cast", "slot": 0, "id": 1, "o": [0, 1.7, 27], "dir": [0, 0.3, -1], "charged": true,
+        }))
+        .unwrap();
+        let out = act(&mut g, &seats, &mut rng, 0, 1000.0, old);
+        // 轉給隊友的施法事件也沒有 charged 了
+        let (to, event) = &out.events()[0];
+        assert!(matches!(to, To::Except(0)));
+        assert_eq!(event["type"], "cast");
+        assert_eq!((event["seat"].as_u64(), event["slot"].as_u64(), event["id"].as_u64()), (Some(0), Some(0), Some(1)));
+        assert!(event.get("charged").is_none());
+        act(&mut g, &seats, &mut rng, 0, 1100.0, hit(1, PART_BODY));
+        assert_eq!(g.boss.hp, full - bolt);
+        // 按著不放也只是照冷卻一發一發打：隔得再久傷害都一樣
+        act(&mut g, &seats, &mut rng, 0, 5000.0, cast(0, 2));
+        act(&mut g, &seats, &mut rng, 0, 5100.0, hit(2, PART_BODY));
+        assert_eq!(g.boss.hp, full - bolt * 2.0);
+    }
+
+    #[test]
+    fn every_second_arrow_and_arc_is_a_crit() {
+        let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Normal);
+        g.heroes[0].set_class(Class::Lumen);
+        g.heroes[1].set_class(Class::Storm);
+        g.heroes[1].hp = 40.0;
+        let (arrow, arc) = (primary(Class::Lumen), primary(Class::Storm));
+        // 放一發、打中身體，回傳扣了 boss 多少血
+        let shoot = |g: &mut Raid, rng: &mut Rng, seat: usize, ms: f64, id: u32| {
+            let before = g.boss.hp;
+            act(g, &seats, rng, seat, ms, cast(0, id));
+            act(g, &seats, rng, seat, ms + 50.0, hit(id, PART_BODY));
+            before - g.boss.hp
+        };
+        // 光矢：每兩發一次聖光，打中都替血最少的隊友補血
+        assert_eq!(shoot(&mut g, &mut rng, 0, 0.0, 1), arrow);
+        assert_eq!(g.heroes[1].hp, 40.0 + ARROW_HEAL);
+        assert_eq!(shoot(&mut g, &mut rng, 0, 1000.0, 2), (arrow * CRIT).round());
+        assert_eq!(g.dealt.last().unwrap()[4], f64::from(MARK_CRIT));
+        assert_eq!(g.heroes[1].hp, 40.0 + ARROW_HEAL * 2.0);
+        assert_eq!(g.heroes[0].healing, ARROW_HEAL * 2.0);
+        assert_eq!(shoot(&mut g, &mut rng, 0, 2000.0, 3), arrow);
+        // 電弧：每兩下一次落雷
+        assert_eq!(shoot(&mut g, &mut rng, 1, 0.0, 1), arc);
+        assert_eq!(shoot(&mut g, &mut rng, 1, 1000.0, 2), (arc * CRIT).round());
+        // 雷躍之後的兩下必定爆擊，之後照原來的節奏
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 1, 1500.0, cast(1, 3))));
+        assert_eq!(shoot(&mut g, &mut rng, 1, 2000.0, 4), (arc * CRIT).round());
+        assert_eq!(shoot(&mut g, &mut rng, 1, 3000.0, 5), (arc * CRIT).round());
+        assert_eq!(shoot(&mut g, &mut rng, 1, 4000.0, 6), arc);
+        assert_eq!(shoot(&mut g, &mut rng, 1, 5000.0, 7), (arc * CRIT).round());
     }
 
     #[test]
     fn elements_react() {
         let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Normal);
         g.heroes[1].set_class(Class::Cryo);
-        let full = g.boss.hp;
+        let (full, bolt, shard) = (g.boss.hp, primary(Class::Pyro), primary(Class::Cryo));
         act(&mut g, &seats, &mut rng, 0, 0.0, cast(0, 1));
         act(&mut g, &seats, &mut rng, 0, 100.0, hit(1, PART_BODY));
         assert!(g.boss.burn_until > 100.0);
         // 霜打在灼燒的 boss 上：蒸發（1.4 倍），灼燒被消掉、留下霜的印記
         act(&mut g, &seats, &mut rng, 1, 200.0, cast(0, 1));
         act(&mut g, &seats, &mut rng, 1, 300.0, hit(1, PART_BODY));
-        assert_eq!(g.boss.hp, full - 42.0 - (28.0f64 * 1.4).round());
+        assert_eq!(g.boss.hp, full - bolt - (shard * 1.4).round());
         assert_eq!(g.dealt.last().unwrap()[4], f64::from(MARK_VAPOR));
         assert_eq!(g.boss.burn_until, 0.0);
         assert!(g.boss.chill_until > 300.0);
         assert_eq!(g.heroes[1].reactions, 1);
-        // 反應有間隔：馬上再打一下火不會融解
+        // 反應有間隔：緊接著的下一發炎彈不會融解
         let before = g.boss.hp;
-        act(&mut g, &seats, &mut rng, 0, 600.0, cast(0, 2));
-        act(&mut g, &seats, &mut rng, 0, 700.0, hit(2, PART_BODY));
-        assert_eq!(g.boss.hp, before - 42.0);
+        act(&mut g, &seats, &mut rng, 0, 1000.0, cast(0, 2));
+        act(&mut g, &seats, &mut rng, 0, 1100.0, hit(2, PART_BODY));
+        assert_eq!(g.boss.hp, before - bolt);
+        // 再下一發就過了間隔：火打在結霜的 boss 上是融解（1.5 倍）
+        act(&mut g, &seats, &mut rng, 0, 2000.0, cast(0, 3));
+        act(&mut g, &seats, &mut rng, 0, 2100.0, hit(3, PART_BODY));
+        assert_eq!(g.boss.hp, before - bolt - (bolt * 1.5).round());
+        assert_eq!(g.dealt.last().unwrap()[4], f64::from(MARK_MELT));
+        assert_eq!(g.boss.chill_until, 0.0);
+        assert_eq!(g.heroes[0].reactions, 1);
     }
 
     #[test]
@@ -3158,7 +3331,7 @@ mod tests {
         // 冰槍一發 34 韌性：三發就滿了（這裡把上限調成 100）
         while !g.staggered() && id < 5 {
             id += 1;
-            g.heroes[0].ready_at[1] = 0.0;
+            g.heroes[0].cast_at[1] = f64::NEG_INFINITY;
             act(&mut g, &seats, &mut rng, 0, t, cast(1, id));
             act(&mut g, &seats, &mut rng, 0, t + 100.0, hit(id, PART_BODY));
             t += 200.0;
@@ -3171,7 +3344,7 @@ mod tests {
         let before = g.boss.hp;
         act(&mut g, &seats, &mut rng, 0, t, cast(0, 99));
         act(&mut g, &seats, &mut rng, 0, t + 50.0, hit(99, PART_CORE));
-        assert_eq!(g.boss.hp, before - 84.0);
+        assert_eq!(g.boss.hp, before - primary(Class::Cryo) * 3.0);
         // 時間到就恢復，之後一陣子不會再累積
         tick(&mut g, &seats, &mut rng, t + STAGGER_TIME + 100.0);
         assert!(!g.staggered());
@@ -3235,17 +3408,91 @@ mod tests {
         tick(&mut g, &seats, &mut rng, 950.0);
         assert_eq!(g.heroes[2].hp, before + HEAL_TICK);
         assert!(g.heroes[0].healing >= HEAL_TICK);
-        // 復甦聖歌把倒下的人拉起來
+        // 復甦聖歌把倒下的人拉起來、站著的人補血（大招不用存，冷卻好了就能放）
         g.hurt_for_test(1, 999.0, 1000.0, &seats, &mut rng);
         assert!(g.heroes[1].down);
-        g.heroes[0].ult = ULT;
+        let before = g.heroes[2].hp;
         act(&mut g, &seats, &mut rng, 0, 1100.0, cast(3, 3));
         assert!(!g.heroes[1].down);
         assert_eq!(g.heroes[1].hp, 60.0);
-        assert_eq!(g.heroes[0].ult, 0.0);
-        // 大招沒存滿放不出來
+        assert_eq!(g.heroes[2].hp, (before + HYMN_HEAL).min(g.heroes[2].max_hp));
+        assert_eq!(g.heroes[0].ult(1100.0), 0.0);
+        // 冷卻中放不出來
         let out = act(&mut g, &seats, &mut rng, 0, 1200.0, cast(3, 4));
         assert!(out.events().is_empty());
+    }
+
+    #[test]
+    fn the_ultimate_is_on_a_cooldown() {
+        let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Normal);
+        g.heroes[0].set_class(Class::Lumen);
+        // 復甦聖歌的冷卻 40 秒，和用戶端一樣
+        let cd = Class::Lumen.spell(3).cd;
+        assert_eq!(cd, 40_000.0);
+        let shown = |g: &Raid, now: Instant| g.view(Some(0), now)["players"][0]["ult"].as_f64().unwrap();
+        // 開打前、一開打都是準備好的（100）
+        assert_eq!(shown(&g, g.go - Duration::from_secs(5)), 100.0);
+        assert_eq!(shown(&g, at(&g, 0.0)), 100.0);
+        // 第一個 tick 帶著每個人的 [血, 護盾, 大招準備好幾成]，之後沒變就不再送
+        let out = tick(&mut g, &seats, &mut rng, 0.0);
+        assert_eq!(tick_event(&out)["hp"], json!([[100.0, 0.0, 100.0], [100.0, 0.0, 100.0]]));
+        let out = tick(&mut g, &seats, &mut rng, 50.0);
+        assert!(tick_event(&out).get("hp").is_none());
+        // 不用存能量，直接放；放了歸零，冷卻中放不出來
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 1000.0, cast(3, 1))));
+        assert_eq!(shown(&g, at(&g, 1000.0)), 0.0);
+        let out = tick(&mut g, &seats, &mut rng, 1000.0);
+        assert_eq!(tick_event(&out)["hp"], json!([[100.0, 0.0, 0.0], [100.0, 0.0, 100.0]]));
+        assert!(!was_cast(&act(&mut g, &seats, &mut rng, 0, 2000.0, cast(3, 2))));
+        // 冷卻每過百分之一（400 毫秒）數字才變、才再送一次
+        let out = tick(&mut g, &seats, &mut rng, 1350.0);
+        assert!(tick_event(&out).get("hp").is_none());
+        let out = tick(&mut g, &seats, &mut rng, 1450.0);
+        assert_eq!(tick_event(&out)["hp"][0][2], 1.0);
+        let out = tick(&mut g, &seats, &mut rng, 1500.0);
+        assert!(tick_event(&out).get("hp").is_none());
+        // 照用戶端的冷卻算：過一半是 50，還差一點是 99，整個過完才是 100
+        assert_eq!(shown(&g, at(&g, 1000.0 + cd / 2.0 + 10.0)), 50.0);
+        assert_eq!(shown(&g, at(&g, 1000.0 + cd - 100.0)), 99.0);
+        assert_eq!(shown(&g, at(&g, 1000.0 + cd + 100.0)), 100.0);
+        // 伺服器放寬一成：不到九成不收，過了九成（這時候顯示 90）就收
+        let nearly = 1000.0 + cd * LENIENCY;
+        assert!(!was_cast(&act(&mut g, &seats, &mut rng, 0, nearly - 100.0, cast(3, 3))));
+        assert_eq!(g.heroes[0].ult(nearly + 100.0), 90.0);
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, nearly + 100.0, cast(3, 4))));
+        assert_eq!(g.heroes[0].ult(nearly + 100.0), 0.0);
+        // 每個流派的大招冷卻不一樣，百分比照自己的算（炎術士 30 秒）
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 1, 1000.0, cast(3, 1))));
+        assert_eq!(g.heroes[1].ult(1000.0 + 15_000.0 + 10.0), 50.0);
+    }
+
+    #[test]
+    fn the_view_gives_back_my_own_cooldowns() {
+        let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Normal);
+        // 還沒放過：四招都是 0
+        let view = g.view(Some(0), at(&g, 0.0));
+        assert_eq!(view["players"][0]["cd"], json!([0.0, 0.0, 0.0, 0.0]));
+        assert!(view["players"][1].get("cd").is_none());
+        // 炎術士：炎彈 1 秒、隕火 9 秒、炎龍捲 12 秒、焚天 30 秒
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 1000.0, cast(1, 1))));
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 2000.0, cast(3, 2))));
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 3000.0, cast(0, 3))));
+        // 四招照用戶端的冷卻各還要等幾毫秒（伺服器九成就收，這裡給的是用戶端自己數的十成）
+        let view = g.view(Some(0), at(&g, 3650.0));
+        assert_eq!(view["players"][0]["cd"], json!([350.0, 6350.0, 0.0, 28_350.0]));
+        assert_eq!(view["players"][0]["ult"], 5.0);
+        // 只給自己的：隊友的那一格沒有，觀戰的人整份都沒有
+        let view = g.view(Some(1), at(&g, 3650.0));
+        assert!(view["players"][0].get("cd").is_none());
+        assert_eq!(view["players"][1]["cd"], json!([0.0, 0.0, 0.0, 0.0]));
+        let view = g.view(None, at(&g, 3650.0));
+        assert!(view["players"].as_array().unwrap().iter().all(|p| p.get("cd").is_none()));
+        // 冷卻過完就是 0
+        let view = g.view(Some(0), at(&g, 40_000.0));
+        assert_eq!(view["players"][0]["cd"], json!([0.0, 0.0, 0.0, 0.0]));
+        // tick 事件裡沒有這個（只有 view 有）
+        let out = tick(&mut g, &seats, &mut rng, 3650.0);
+        assert!(tick_event(&out).get("cd").is_none());
     }
 
     #[test]
@@ -3263,6 +3510,149 @@ mod tests {
         assert!(g.boss.hp <= full - METEOR_DMG - FIRE_DMG);
         tick(&mut g, &seats, &mut rng, 1100.0 + FIRE_TIME + 50.0);
         assert!(g.fields.is_empty());
+    }
+
+    /// 炎龍捲放在 `p`
+    fn tornado(id: u32, p: [f64; 3]) -> Action {
+        Action::Cast { slot: 2, id, o: [0.0, 1.7, 27.0], dir: [0.0, 0.0, -1.0], p: Some(p) }
+    }
+
+    fn add(id: u32, x: f64, z: f64) -> Add {
+        Add { id, x, z, hp: 5000.0, max_hp: 5000.0, t0: 0.0, boom: f64::MAX }
+    }
+
+    #[test]
+    fn the_fire_tornado_burns_what_it_touches() {
+        let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Normal);
+        let full = g.boss.hp;
+        // 一顆星屑在龍捲裡、一顆在外面
+        g.adds.push(add(900, 12.0, 3.0));
+        g.adds.push(add(901, 30.0, 0.0));
+        // 放在 boss 腳邊：圈碰得到 boss 的身體就燒得到
+        let out = act(&mut g, &seats, &mut rng, 0, 1000.0, tornado(1, [9.0, 0.0, 0.0]));
+        assert!(was_cast(&out));
+        let f = &g.fields[0];
+        assert_eq!((f.kind, f.seat, f.x, f.z, f.r), (FieldKind::Tornado, 0, 9.0, 0.0, 5.5));
+        assert_eq!((f.t0, f.t1), (1000.0, 7000.0));
+        let view = g.view(Some(1), at(&g, 1000.0));
+        let shown =
+            json!({ "id": f.id, "k": "tornado", "seat": 0, "x": 9.0, "z": 0.0, "r": 5.5, "t0": 1000.0, "t1": 7000.0 });
+        assert_eq!(view["fields"], json!([shown]));
+        // 放的人進入熾熱，可是沒有以前突進的無敵
+        assert_eq!(g.heroes[0].heat_until, 1000.0 + HEAT_TIME);
+        assert_eq!(g.heroes[0].iframe_until, 0.0);
+        // 每半秒一下：火屬性的攻擊（不是持續傷害），帶著熾熱的加成，留下灼燒、累積韌性
+        let dealt = (TORNADO_DMG * HEAT).round();
+        tick(&mut g, &seats, &mut rng, 1450.0);
+        assert_eq!(g.boss.hp, full);
+        let out = tick(&mut g, &seats, &mut rng, 1500.0);
+        assert_eq!(g.boss.hp, full - dealt);
+        // 傷害數字：[誰, 打誰（0 是 boss，其他是星屑的 id）, 多少, 元素, 標記, 部位]
+        let rows = json!([[0.0, 0.0, dealt, 0.0, 0.0, 0.0], [0.0, 900.0, dealt, 0.0, 0.0, 0.0]]);
+        assert_eq!(tick_event(&out)["d"], rows);
+        assert!(g.boss.burn_until > 1500.0);
+        assert_eq!(g.boss.stagger, TORNADO_STAGGER);
+        assert_eq!((g.adds[0].hp, g.adds[1].hp), (5000.0 - dealt, 5000.0));
+        // 捲 6 秒，一共 11 下，然後消失
+        let (mut t, mut hits, mut total) = (1550.0, 1, dealt);
+        while t <= 7100.0 {
+            let out = tick(&mut g, &seats, &mut rng, t);
+            for row in tick_event(&out)["d"].as_array().into_iter().flatten() {
+                // 打在 boss 上、不是灼燒的那幾筆
+                if row[1] == 0.0 && row[4] != f64::from(MARK_DOT) {
+                    hits += 1;
+                    total += row[2].as_f64().unwrap();
+                }
+            }
+            t += 50.0;
+        }
+        assert_eq!((hits, total), (11, dealt * 11.0));
+        // 整道燒下來大約是四、五發炎彈
+        let shots = total / primary(Class::Pyro);
+        assert!((3.5..=5.5).contains(&shots), "{total}");
+        assert!(g.fields.is_empty());
+        assert_eq!(g.adds[0].hp, 5000.0 - dealt * 11.0);
+        assert_eq!(g.heroes[0].damage, full - g.boss.hp + dealt * 11.0);
+
+        // 會觸發元素反應：boss 身上有霜的時候第一下是融解
+        let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Normal);
+        let full = g.boss.hp;
+        g.boss.chill_until = 9000.0;
+        act(&mut g, &seats, &mut rng, 0, 1000.0, tornado(1, [0.0, 0.0, 0.0]));
+        tick(&mut g, &seats, &mut rng, 1500.0);
+        assert_eq!(g.boss.hp, full - (TORNADO_DMG * HEAT * 1.5).round());
+        assert_eq!(g.heroes[0].reactions, 1);
+        assert_eq!(g.boss.chill_until, 0.0);
+
+        // 離 boss 太遠就只燒得到裡面的星屑；瞄到場地外面會被拉回來
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        let full = g.boss.hp;
+        g.adds.push(add(900, 30.0, 0.0));
+        act(&mut g, &seats, &mut rng, 0, 1000.0, tornado(1, [30.0, 0.0, 4.0]));
+        tick(&mut g, &seats, &mut rng, 1500.0);
+        assert_eq!(g.boss.hp, full);
+        assert_eq!(g.adds[0].hp, 5000.0 - dealt);
+        // 冷卻 12 秒（過了九成伺服器就收）
+        assert!(!was_cast(&act(&mut g, &seats, &mut rng, 0, 11_000.0, tornado(2, [0.0, 0.0, 0.0]))));
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 12_000.0, tornado(3, [900.0, 0.0, 0.0]))));
+        let f = g.fields.last().unwrap();
+        assert_eq!((f.kind, f.x, f.z), (FieldKind::Tornado, ARENA + 4.0, 0.0));
+    }
+
+    #[test]
+    fn bots_use_the_tornado_and_their_ultimate() {
+        // 電腦炎術士：開打幾秒內隕火、炎龍捲都丟在 boss 身上，大招冷卻好了等不到癱瘓也會放
+        let (mut g, seats, mut rng) = game(mixed(0, 1), Difficulty::Normal);
+        g.heroes[0].set_class(Class::Pyro);
+        let (mut t, mut tornado, mut ult_at) = (0.0, None, None);
+        while t <= 100_000.0 {
+            // 30 秒後核心一直露著：電腦一覺得大招好了就會放，不會再等
+            if t >= 30_000.0 {
+                g.boss.exposed = true;
+            }
+            let before = g.heroes[0].ult(t);
+            tick(&mut g, &seats, &mut rng, t);
+            if let Some(f) = g.fields.iter().find(|f| f.kind == FieldKind::Tornado) {
+                tornado.get_or_insert((f.x, f.z, f.t0));
+            }
+            if g.heroes[0].ult(t) < before {
+                // 這一格放了大招：一定是冷卻整個過完（隊伍列表上那一條滿了）才放的，不會九成就放
+                assert_eq!(before, 100.0, "{t}");
+                ult_at.get_or_insert(t);
+            }
+            t += 50.0;
+        }
+        let (x, z, t0) = tornado.expect("電腦沒有放炎龍捲");
+        assert!(x.hypot(z) <= TORNADO_R + BOSS_R && t0 < 9000.0, "{x} {z} {t0}");
+        assert!(ult_at.is_some_and(|at| at < 20_000.0), "{ult_at:?}");
+        assert!(g.heroes[0].damage > 0.0);
+    }
+
+    #[test]
+    fn bots_jump_trains_of_rings_like_players() {
+        // 震波一圈接一圈：間隔比跳一次在空中的時間（0.92 秒）短的、差不多的、長的都要過得去
+        for gap in [700.0, 800.0, 900.0, 1100.0] {
+            let (mut g, seats, mut rng) = game(mixed(0, 1), Difficulty::Normal);
+            // 這個電腦一定會跳、不會漏
+            g.heroes[0].bot.as_mut().unwrap().skill = 2.0;
+            for i in 0..4 {
+                let t1 = 500.0 + gap * f64::from(i);
+                let shape = Shape::Ring { x: 0.0, z: 0.0, v: 12.0, w: 1.8, max: RINGS_MAX };
+                g.zone(0, shape, 0.0, t1, t1 + RINGS_MAX / 12.0 * 1000.0, 22.0);
+            }
+            let (mut t, mut last, mut top) = (0.0, 0.0f64, 0.0f64);
+            while t <= 9000.0 {
+                tick(&mut g, &seats, &mut rng, t);
+                let y = g.heroes[0].state[Y];
+                // 和玩家一樣的跳法：不會在半空中突然回到地上（一格 50 毫秒最多掉不到 1 公尺）
+                assert!(y >= last - 1.0, "間隔 {gap}：{t} 毫秒時從 {last} 掉到 {y}");
+                (last, top) = (y, top.max(y));
+                t += 50.0;
+            }
+            assert_eq!(g.heroes[0].hp, 100.0, "間隔 {gap}");
+            // 跳得和玩家一樣高（單跳 2.8 公尺，二段跳不超過 6 公尺）
+            assert!((2.6..6.0).contains(&top), "間隔 {gap}：最高 {top}");
+        }
     }
 
     #[test]

@@ -5,6 +5,10 @@
 // 重擊的時候畫面本身也要有反應：爆炸的地方往外推一圈扭曲的波（`ripple`）、整個畫面朝爆點拉出放射狀的殘影和色散（`jolt`）、
 // 帶顏色的閃光（`glare`）、最重的那幾下插一兩格黑白反差的畫面（`impact`）。這些都會自己退掉；
 // 系統設定了「減少動態效果」的話扭曲、殘影和黑白格都不做，閃光也淡很多。
+//
+// 自動收光（`meter`）：四個人的大招疊在一起時，光是加上去的，整個畫面會越疊越白、什麼都看不清楚。
+// 所以每一格量一次「照現在的曝光，整個畫面平均有多亮」，超過 `METER_KNEE` 之後多出來的只算 `METER_SLOPE` 成：
+// 曝光自動壓下來，最亮的芯還是亮的，周圍暗下去，對比留得住。壓下去很快（重擊的那一下還是會閃）、放回來慢一點。
 import { Color, HalfFloatType, PerspectiveCamera, RawShaderMaterial, Vector2, Vector3, Vector4, WebGLRenderTarget, type Camera, type Scene, type WebGLRenderer } from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
@@ -19,6 +23,102 @@ const RIPPLES = 4
 const IMPACT_GAP = 1.4
 /** 整個畫面的閃光：這麼短的時間內（秒）再來一次就減弱 */
 const FLASH_GAP = 0.4
+/**
+ * 自動收光：畫面的平均亮度（顯示出來的亮度，0～1）超過 `METER_KNEE` 之後多出來的只算 `METER_SLOPE` 成，最多到 `METER_MAX`；
+ * 曝光最低壓到 `METER_FLOOR`。平常的畫面大約 0.4，不會動到
+ */
+const METER_KNEE = 0.54
+const METER_SLOPE = 0.3
+const METER_MAX = 0.66
+const METER_FLOOR = 0.4
+/** 取樣的格子（每一格取一點，每一格的位置都抖一下）、試幾種曝光（每一種是前一種的 `METER_STEP` 倍） */
+const METER_GRID = [16, 9] as const
+const METER_TRIES = 8
+const METER_STEP = Math.pow(METER_FLOOR, 1 / (METER_TRIES - 1))
+/** 量的時候用的曲線吃多少曝光才和畫面上實際的色調映射一樣亮（拿截圖的平均亮度對出來的） */
+const METER_GAIN = 0.83
+/** 曝光壓下去、放回來各要多久（秒） */
+const METER_ATTACK = 0.1
+const METER_RELEASE = 0.22
+
+/**
+ * 量亮度：在整張畫面上取一格一格的點，算出「曝光乘上 e 之後，顯示出來平均有多亮」，
+ * e 從 1 一路試到 `METER_FLOOR`，找出剛好落在目標亮度的那個曝光；再和上一格的結果慢慢靠過去。
+ * 畫在一張 1×1 的貼圖上：r 是這一格要用的曝光、g 是不壓的話平均有多亮（除錯用）
+ */
+const meterFragment = /* glsl */ `
+  precision highp float;
+  #define METER_GAIN ${METER_GAIN.toFixed(3)}
+  uniform sampler2D tDiffuse;
+  uniform sampler2D tPrev;
+  uniform vec2 uJitter;
+  uniform vec2 uRate;
+  uniform float uReset;
+  uniform float uOn;
+  uniform float uExposure;
+  uniform float uDim;
+  uniform float uAdd;
+  uniform float uTint;
+  varying vec2 vUv;
+  // 顯示出來的亮度：和調色用的色調映射（ACES）差不多的曲線、加一點對比、乘上整個畫面的色調，再換成螢幕上的數值
+  float shown( float x ) {
+    x *= uExposure * METER_GAIN;
+    float y = clamp( ( x * ( 2.51 * x + 0.03 ) ) / ( x * ( 2.43 * x + 0.59 ) + 0.14 ), 0.0, 1.0 );
+    y = mix( y, y * y * ( 3.0 - 2.0 * y ), 0.18 ) * uTint;
+    return pow( y, 0.4545 );
+  }
+  void main() {
+    float sums[ ${METER_TRIES} ];
+    for ( int i = 0; i < ${METER_TRIES}; i++ ) sums[ i ] = 0.0;
+    for ( int y = 0; y < ${METER_GRID[1]}; y++ ) {
+      for ( int x = 0; x < ${METER_GRID[0]}; x++ ) {
+        vec2 uv = ( vec2( float( x ), float( y ) ) + uJitter ) / vec2( ${METER_GRID[0]}.0, ${METER_GRID[1]}.0 );
+        float lum = dot( texture2D( tDiffuse, uv ).rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+        // 壞掉的像素（無限大、不是數字）當成沒有，不然整張的平均會跟著壞掉
+        lum = lum >= 0.0 ? min( lum, 64.0 ) : 0.0;
+        // 和調色的時候一樣：周圍暗下來、四個角暗一點、整個畫面的閃光
+        lum *= mix( 1.0, 0.3 + 0.7 * smoothstep( 0.15, 1.5, lum ), uDim );
+        vec2 q = uv - 0.5;
+        lum = lum * ( 1.0 - dot( q, q ) * 0.62 ) + uAdd;
+        float e = 1.0;
+        for ( int i = 0; i < ${METER_TRIES}; i++ ) {
+          sums[ i ] += shown( lum * e );
+          e *= ${METER_STEP.toFixed(5)};
+        }
+      }
+    }
+    float count = ${METER_GRID[0] * METER_GRID[1]}.0;
+    float open = sums[ 0 ] / count;
+    float want = open <= ${METER_KNEE.toFixed(3)} ? open : min( ${METER_MAX.toFixed(3)}, ${METER_KNEE.toFixed(3)} + ( open - ${METER_KNEE.toFixed(3)} ) * ${METER_SLOPE.toFixed(3)} );
+    // 從 1 往下找：第一個不超過目標的曝光，和前一個之間內插
+    float found = 1.0;
+    float lastE = 1.0;
+    float lastM = open;
+    bool done = open <= want + 0.0001;
+    float e = 1.0;
+    for ( int i = 1; i < ${METER_TRIES}; i++ ) {
+      e *= ${METER_STEP.toFixed(5)};
+      float m = sums[ i ] / count;
+      if ( ! done ) {
+        if ( m <= want ) {
+          found = mix( lastE, e, clamp( ( lastM - want ) / max( lastM - m, 0.00001 ), 0.0, 1.0 ) );
+          done = true;
+        } else {
+          found = e;
+        }
+        lastE = e;
+        lastM = m;
+      }
+    }
+    float prev = mix( texture2D( tPrev, vec2( 0.5 ) ).r, 1.0, uReset );
+    // 上一格的結果萬一壞了（不在合理的範圍裡）就從頭來
+    prev = prev >= ${(METER_FLOOR * 0.9).toFixed(3)} ? min( prev, 1.0 ) : 1.0;
+    found = mix( 1.0, found, uOn );
+    found = found >= ${METER_FLOOR.toFixed(3)} ? min( found, 1.0 ) : ( found < ${METER_FLOOR.toFixed(3)} ? ${METER_FLOOR.toFixed(3)} : 1.0 );
+    float next = mix( prev, found, found < prev ? uRate.x : uRate.y );
+    gl_FragColor = vec4( next, open, found, 1.0 );
+  }
+`
 
 const gradeVertex = /* glsl */ `
   precision highp float;
@@ -51,6 +151,7 @@ const gradeFragment = /* glsl */ `
   uniform float uDim;
   uniform float uFrost;
   uniform vec4 uImpact;
+  uniform sampler2D tMeter;
   #include <tonemapping_pars_fragment>
   #include <colorspace_pars_fragment>
   varying vec2 vUv;
@@ -93,6 +194,9 @@ const gradeFragment = /* glsl */ `
     c *= mix( 1.0, 0.3 + 0.7 * smoothstep( 0.15, 1.5, lum ), uDim );
     c *= 1.0 - r2 * 0.62;
     c += uFlash * vec3( 0.9, 0.85, 0.8 ) + uGlare;
+    // 自動收光：整個畫面太亮的時候曝光壓下來（見檔頭）；讀到不合理的數字就當作沒有壓
+    float expo = texture2D( tMeter, vec2( 0.5 ) ).r;
+    c *= expo >= ${(METER_FLOOR * 0.9).toFixed(3)} ? min( expo, 1.0 ) : 1.0;
     c = ACESFilmicToneMapping( c );
     float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
     // 調色：陰影偏冷、亮的地方偏暖，彩度和對比加一點
@@ -130,6 +234,14 @@ export class Post {
   private readonly bloom: UnrealBloomPass
   private readonly grade: RawShaderMaterial
   private readonly quad: FullScreenQuad
+  /** 自動收光：兩張 1×1 的貼圖輪流寫（這一格的結果要參考上一格的）、量亮度的那一道 */
+  private readonly meters: [WebGLRenderTarget, WebGLRenderTarget]
+  private readonly meter: RawShaderMaterial
+  private readonly meterQuad: FullScreenQuad
+  private meterAt = 0
+  private meterFresh = true
+  private meterDt = 1 / 60
+  private meterFrame = 0
   private readonly size = new Vector2()
   private readonly ripples: Ripple[] = []
   private readonly rippleValue: Vector4[] = []
@@ -153,6 +265,8 @@ export class Post {
   glow = true
   /** 選單的背景：衝擊收斂一點（不插黑白格、閃光和殘影減半） */
   quiet = false
+  /** 自動收光開著沒 */
+  limit = true
   /** 被打到（0～1，自己慢慢退）、倒下時褪色（0～1）、整個畫面的白光（0～1） */
   hurt = 0
   grey = 0
@@ -171,6 +285,27 @@ export class Post {
     this.target = new WebGLRenderTarget(this.size.x, this.size.y, { type: HalfFloatType, samples: this.samples() })
     this.bloom = new UnrealBloomPass(this.size.clone(), BLOOM, 0.6, THRESHOLD)
     for (let i = 0; i < RIPPLES; i++) this.rippleValue.push(new Vector4())
+    const meter = () => new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false })
+    this.meters = [meter(), meter()]
+    this.meter = new RawShaderMaterial({
+      vertexShader: gradeVertex,
+      fragmentShader: meterFragment,
+      uniforms: {
+        tDiffuse: { value: this.target.texture },
+        tPrev: { value: this.meters[0].texture },
+        uJitter: { value: new Vector2(0.5, 0.5) },
+        uRate: { value: new Vector2(1, 1) },
+        uReset: { value: 1 },
+        uOn: { value: 1 },
+        uExposure: { value: 1 },
+        uDim: { value: 0 },
+        uAdd: { value: 0 },
+        uTint: { value: 1 },
+      },
+      depthTest: false,
+      depthWrite: false,
+    })
+    this.meterQuad = new FullScreenQuad(this.meter)
     this.grade = new RawShaderMaterial({
       vertexShader: gradeVertex,
       fragmentShader: gradeFragment,
@@ -193,6 +328,7 @@ export class Post {
         uDim: { value: 0 },
         uFrost: { value: 0 },
         uImpact: { value: new Vector4() },
+        tMeter: { value: this.meters[0].texture },
       },
       depthTest: false,
       depthWrite: false,
@@ -303,6 +439,7 @@ export class Post {
 
   /** 每一格呼叫一次（真實的時間，定格的時候也照走）：各種衝擊自己退掉 */
   tick(dt: number) {
+    this.meterDt = dt
     this.blur *= Math.exp(-dt * 7.5)
     this.split *= Math.exp(-dt * 6.5)
     this.boost *= Math.exp(-dt * 4.5)
@@ -329,6 +466,7 @@ export class Post {
       this.bloom.render(renderer, target, target, 0, false)
     }
     const u = this.grade.uniforms
+    this.measure()
     const aspect = this.size.x / Math.max(1, this.size.y)
     const tan = camera instanceof PerspectiveCamera ? Math.tan((camera.fov * Math.PI) / 360) : 1
     u.toneMappingExposure.value = renderer.toneMappingExposure
@@ -369,10 +507,40 @@ export class Post {
     this.quad.render(renderer)
   }
 
+  /** 自動收光：量這一格（泛光之後）平均有多亮，算出要用的曝光，寫到 1×1 的貼圖上給調色用 */
+  private measure() {
+    const { renderer, meters } = this
+    const from = meters[this.meterAt]
+    const to = meters[1 - this.meterAt]
+    this.meterAt = 1 - this.meterAt
+    const m = this.meter.uniforms
+    m.tPrev.value = from.texture
+    // 每一格取樣的位置都不一樣（在格子裡照固定的順序繞），幾格平均下來就很準
+    const n = this.meterFrame++
+    ;(m.uJitter.value as Vector2).set((n * 0.618034) % 1, (n * 0.754878) % 1)
+    const dt = Math.min(0.1, Math.max(0, this.meterDt))
+    ;(m.uRate.value as Vector2).set(1 - Math.exp(-dt / METER_ATTACK), 1 - Math.exp(-dt / METER_RELEASE))
+    m.uOn.value = this.limit ? 1 : 0
+    m.uReset.value = this.meterFresh ? 1 : 0
+    this.meterFresh = false
+    m.uExposure.value = renderer.toneMappingExposure
+    m.uDim.value = this.dim
+    const g = this.glareColor
+    m.uAdd.value = this.flash * 0.86 + g.r * 0.2126 + g.g * 0.7152 + g.b * 0.0722
+    m.uTint.value = this.mood.r * 0.2126 + this.mood.g * 0.7152 + this.mood.b * 0.0722
+    renderer.setRenderTarget(to)
+    this.meterQuad.render(renderer)
+    this.grade.uniforms.tMeter.value = to.texture
+  }
+
   dispose() {
     this.target.dispose()
     this.bloom.dispose()
     this.grade.dispose()
     this.quad.dispose()
+    this.meters[0].dispose()
+    this.meters[1].dispose()
+    this.meter.dispose()
+    this.meterQuad.dispose()
   }
 }
