@@ -43,7 +43,7 @@ const CLASS_OPTIONS = CLASS_IDS.map((cls) => ({ value: cls, label: `${CLASSES[cl
 /** 一個流派的介紹：定位、血量、四招 */
 export function ClassCard({ cls, touch }: { cls: ClassId; touch: boolean }) {
   const c = CLASSES[cls]
-  const keys = touch ? ['按住', '技能', '技能', '大招'] : ['左鍵', 'Q', 'E', 'R']
+  const keys = touch ? ['按住', '第二招', '第三招', '第四招'] : ['左鍵', 'Q', 'E', 'R']
   return (
     <div className={`raid-card ${cls}`}>
       <div className="raid-card-head">
@@ -63,7 +63,7 @@ export function ClassCard({ cls, touch }: { cls: ClassId; touch: boolean }) {
             <span>
               <strong>{s.name}</strong>
               <kbd>{keys[i]}</kbd>
-              {i > 0 && <small className="muted">{i === 3 ? '存滿能量' : `冷卻 ${s.cd} 秒`}</small>}
+              <small className="muted">冷卻 {s.cd} 秒</small>
               <br />
               <span className="muted">{s.blurb}</span>
             </span>
@@ -80,8 +80,8 @@ function ControlsHelp({ touch }: { touch: boolean }) {
     <div className="raid-help">
       <p>
         {touch
-          ? '左下拖曳移動，右半邊拖曳瞄準。按住右下最大的那顆施法（按著也能拖曳瞄準，準星會往巨像靠過去一點），旁邊是兩招技能和大招；「衝刺」可以穿過攻擊（最多存三次），「跳」在空中還能再跳一次。隊友倒下時靠過去按住「救人」。'
-          : 'WASD 移動、滑鼠瞄準、按住左鍵施法、Q／E 技能、R 大招（要先存滿能量）。Shift 或右鍵衝刺：衝的瞬間打不到你，最多存三次；空白鍵跳，空中再按一次二段跳。隊友倒下時靠過去按住 F 把他救起來。Tab 看戰況、Esc 叫出選單，也可以接遊戲手把。'}
+          ? '左下拖曳移動，右半邊拖曳瞄準。按住右下最大的那顆施法（按著也能拖曳瞄準，準星會往巨像靠過去一點），旁邊是另外三招（每一招都是大招，各有各的冷卻，開場就能放）；「衝刺」可以穿過攻擊（最多存三次），「跳」在空中還能再跳一次。隊友倒下時靠過去按住「救人」。'
+          : 'WASD 移動、滑鼠瞄準、按住左鍵施法、Q／E／R 放另外三招（每一招都是大招，各有各的冷卻，開場就能放）。Shift 或右鍵衝刺：衝的瞬間打不到你，最多存三次；空白鍵跳，空中再按一次二段跳。隊友倒下時靠過去按住 F 把他救起來。Tab 看戰況、Esc 叫出選單，也可以接遊戲手把。'}
       </p>
       <p>
         紅色的區域是巨像接下來要打的地方：圈圈填滿的那一刻打下去。往外擴的震波要跳過去，掃過來的光束和光柱用衝刺穿過去。

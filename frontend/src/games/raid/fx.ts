@@ -649,6 +649,8 @@ export class Fx {
   readonly calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
   /** 聽的人（鏡頭看著的地方）：離得遠的爆炸震得小 */
   readonly listener = new Vector3()
+  /** 鏡頭的位置（在自己的角色後面六公尺多）：貼著鏡頭的東西要淡掉時用這個量，不是 `listener` */
+  readonly eye = new Vector3()
   /** 特效的時間（秒；定格時走得很慢） */
   time = 0
   private readonly glowing: Particles
@@ -985,6 +987,7 @@ export class Fx {
 
   update(dt: number, camera: Camera, scale: number) {
     this.time += dt
+    this.eye.copy(camera.position)
     this.glowing.flush(this.time, scale)
     this.smoke.flush(this.time, scale)
 

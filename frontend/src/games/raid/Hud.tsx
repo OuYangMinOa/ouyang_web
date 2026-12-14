@@ -67,7 +67,6 @@ export function Hud({
     const dashes = all('.raid-dashes > i')
     const slots = all('.raid-slot')
     const cross = q('.raid-cross')
-    const chargeRing = q('.raid-charge')
     const alert = q('.raid-alert')
     const revive = q('.raid-revive')
     const reviveText = q('.raid-revive span')
@@ -154,25 +153,22 @@ export function Hud({
           const slot = slots[i]
           const ult = i === 3
           const left = f.cd[i]
-          const ready = ult ? mine.ult >= 100 && left <= 0 : left <= 0
-          cls(slot, `sc${i}`, `raid-slot${ready ? ' ready' : ''}${ult ? ' ult' : ''}${i === 0 && f.charge > 0 ? ' charging' : ''}${ult && f.channel > 0 ? ' active' : ''}`)
+          const ready = left <= 0
+          const active = ult && f.channel > 0
+          cls(slot, `sc${i}`, `raid-slot${ready ? ' ready' : ''}${ult ? ' ult' : ''}${active ? ' active' : ''}`)
           text(slot.querySelector('.raid-slot-icon'), `si${i}`, spells[i].icon)
           text(slot.querySelector('.raid-slot-name'), `sn${i}`, spells[i].name)
-          // 遮罩：冷卻還剩多少（大招是還差多少能量）
-          const k = ult ? (f.channel > 0 ? f.channel : 1 - mine.ult / 100) : i === 0 ? 0 : f.cdMax[i] > 0 ? left / f.cdMax[i] : 0
+          // 遮罩：冷卻還剩多少（焚天引導中是還剩多久）
+          const k = active ? f.channel : f.cdMax[i] > 0 ? left / f.cdMax[i] : 0
           put(`sk${i}`, Math.max(0, Math.min(1, k)).toFixed(2), (v) => slot.style.setProperty('--k', v))
-          text(slot.querySelector('.raid-slot-cd'), `scd${i}`, ult ? (ready || f.channel > 0 ? '' : `${Math.floor(mine.ult)}%`) : i > 0 && left > 0.05 ? (left >= 10 ? String(Math.ceil(left)) : left.toFixed(1)) : '')
+          // 左鍵那一招一秒左右就好，只轉遮罩、不跳數字
+          text(slot.querySelector('.raid-slot-cd'), `scd${i}`, i > 0 && !active && left > 0.05 ? (left >= 10 ? String(Math.ceil(left)) : left.toFixed(1)) : '')
         }
       }
 
       // 準星
       show(cross, 'cross', mine !== undefined && !f.down && f.phase === 'battle')
       cls(cross, 'crossCls', `raid-cross on${f.aimOn}${f.hit > 0.05 ? (f.crit ? ' hit crit' : ' hit') : ''}`)
-      if (chargeRing) {
-        show(chargeRing, 'charge', f.charge > 0.05)
-        put('chargeK', f.charge.toFixed(2), (v) => chargeRing.style.setProperty('--k', v))
-        cls(chargeRing, 'chargeCls', `raid-charge${f.charge >= 1 ? ' full' : ''}`)
-      }
 
       // 警告、救人、倒下
       show(alert, 'alert', f.alert !== null && !f.down)
@@ -270,7 +266,6 @@ export function Hud({
         <i />
         <b />
       </div>
-      <div className="raid-charge" hidden />
       <div className="raid-alert" hidden />
 
       <div className="raid-revive" hidden>
