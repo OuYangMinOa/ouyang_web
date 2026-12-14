@@ -41,9 +41,9 @@ import {
 import { ARENA, type Quality } from './spec'
 
 /** 浮島的半徑（走得到的是 `ARENA`，外面一圈是草和石柱） */
-export const ISLAND = 47
+export const ISLAND = 55
 /** 地面預告貼圖涵蓋的範圍（公尺，正方形，中心在原點） */
-export const TELE_SPAN = 100
+export const TELE_SPAN = 116
 
 const NOISE = /* glsl */ `
   float hash3( vec3 p ) {
@@ -410,7 +410,7 @@ const smooth = (lo: number, hi: number, v: number) => {
 }
 
 /** 草地從多遠開始：打鬥主要在裡面的石板地，草太靠裡面會擋住腳下的預告 */
-const MEADOW = 31.5
+const MEADOW = 38
 
 /** 這個位置長不長草（0～1）：外面一圈的草地，四個方向留石板路 */
 export function meadow(x: number, z: number): number {
@@ -511,16 +511,19 @@ function floorTextures(size: number): { map: CanvasTexture; glow: CanvasTexture 
   circle(14, 0.08, 0.6, [1.1, 0.7])
   circle(20, 0.14, 0.9)
   circle(20.7, 0.05, 0.6)
-  circle(26.2, 0.16, 0.9)
+  circle(25.6, 0.07, 0.55, [1.1, 0.7])
+  circle(31.4, 0.16, 0.9)
+  circle(36.4, 0.05, 0.55)
   circle(ARENA, 0.26, 1)
   circle(ARENA + 0.7, 0.07, 0.7)
   for (let k = 0; k < 72; k++) {
     const a = (k / 72) * Math.PI * 2
     const long = k % 6 === 0
-    line(26.2, long ? 27.6 : 26.8, a, long ? 0.12 : 0.06, long ? 1 : 0.6)
+    line(31.4, long ? 32.8 : 32, a, long ? 0.12 : 0.06, long ? 1 : 0.6)
     line(ARENA - (long ? 1.2 : 0.5), ARENA, a, long ? 0.12 : 0.06, long ? 0.9 : 0.5)
   }
   for (let k = 0; k < 12; k++) line(10.1, 20, (k / 12) * Math.PI * 2, 0.07, 0.55)
+  for (let k = 0; k < 12; k++) line(20.7, 31.4, ((k + 0.5) / 12) * Math.PI * 2, 0.06, 0.45)
   // 星座：幾顆星連成線
   let seed = 7
   const rnd = () => {
@@ -548,12 +551,13 @@ function floorTextures(size: number): { map: CanvasTexture; glow: CanvasTexture 
       e.fill()
     }
   }
-  // 符文：一圈小小的筆畫
-  for (let k = 0; k < 24; k++) {
-    const a = ((k + 0.5) / 24) * Math.PI * 2
+  // 符文：兩圈小小的筆畫（裡面 24 個、外面 36 個）
+  for (let k = 0; k < 60; k++) {
+    const outer = k >= 24
+    const a = outer ? ((k - 24 + 0.5) / 36) * Math.PI * 2 : ((k + 0.5) / 24) * Math.PI * 2
     e.save()
     e.rotate(-a)
-    e.translate(0, 23.4 * s)
+    e.translate(0, (outer ? 34.2 : 23.4) * s)
     e.globalAlpha = 0.75
     e.lineWidth = Math.max(1, 0.09 * s)
     e.beginPath()
@@ -610,7 +614,7 @@ function roughen(geometry: BufferGeometry, amount: number, seed: number) {
   geometry.computeVertexNormals()
 }
 
-const GRASS = { low: 16000, medium: 46000, high: 90000 } as const
+const GRASS = { low: 18000, medium: 54000, high: 108000 } as const
 
 export class World {
   readonly group = new Group()
@@ -716,8 +720,8 @@ export class World {
     this.sun.castShadow = quality !== 'low'
     const shadow = this.sun.shadow
     shadow.mapSize.set(quality === 'high' ? 2048 : 1024, quality === 'high' ? 2048 : 1024)
-    shadow.camera.left = shadow.camera.bottom = -52
-    shadow.camera.right = shadow.camera.top = 52
+    shadow.camera.left = shadow.camera.bottom = -61
+    shadow.camera.right = shadow.camera.top = 61
     shadow.camera.near = 20
     shadow.camera.far = 260
     shadow.bias = -0.0006
@@ -780,8 +784,8 @@ export class World {
     const shaft = this.own(new CylinderGeometry(0.85, 1.05, 1, 8))
     const cap = this.own(new BoxGeometry(2.5, 0.5, 2.5))
     const gem = this.own(new OctahedronGeometry(0.55, 0))
-    for (let i = 0; i < 12; i++) {
-      const a = ((i + 0.5) / 12) * Math.PI * 2
+    for (let i = 0; i < 16; i++) {
+      const a = ((i + 0.5) / 16) * Math.PI * 2
       const broken = i % 3 === 1
       const h = broken ? 3 + hash2(i, 2) * 3 : 9 + hash2(i, 5) * 2.5
       const x = Math.sin(a) * (ISLAND - 2.3)

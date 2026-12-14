@@ -94,7 +94,7 @@ async fn two_mages_fight_the_colossus_through_the_server() {
         .await["view"]
         .clone();
     // 兩個人：巨像的血量是單人的 2.1 倍
-    assert_eq!(view["boss"]["maxHp"], 100_800.0);
+    assert_eq!(view["boss"]["maxHp"], 107_100.0);
     a.act(json!({ "type": "ready" })).await;
     a.until(|m| m["type"] == "view" && m["view"]["select"]["ready"] == json!([true, false])).await;
     a.act(json!({ "type": "class", "class": "storm" })).await;
@@ -102,6 +102,9 @@ async fn two_mages_fight_the_colossus_through_the_server() {
     b.act(json!({ "type": "ready" })).await;
     let view = a.until(|m| m["type"] == "view" && m["view"]["select"].is_null()).await["view"].clone();
     assert_eq!(view["players"][0]["cls"], "pyro");
+    // 四招各還要等多久只給自己那一筆（重新整理後接回冷卻用），隊友的那一筆沒有
+    assert_eq!(view["players"][0]["cd"], json!([0.0, 0.0, 0.0, 0.0]));
+    assert!(view["players"][1].get("cd").is_none());
     let starts_in = view["startsIn"].as_u64().unwrap();
     assert!((4500..=6000).contains(&starts_in), "倒數 {starts_in}");
     // 還沒開打：放的招式不算
@@ -125,7 +128,7 @@ async fn two_mages_fight_the_colossus_through_the_server() {
     assert_eq!(bob[2], 5.5);
     assert_eq!(bob[4], 26.0);
 
-    // 開打前放的那一發（id 1）打中不算；開打後的炎彈：隊友看得到施法，打中巨像身體 42
+    // 開打前放的那一發（id 1）打中不算；開打後的爆炎彈：隊友看得到施法，打中巨像身體 115
     a.act(json!({ "type": "hit", "hits": [{ "id": 1, "part": 0 }] })).await;
     a.act(json!({ "type": "cast", "slot": 0, "id": 2, "o": [0, 1.7, 27], "dir": [0, 0.3, -1] })).await;
     let cast = b.until(|m| m["type"] == "event" && m["event"]["type"] == "cast").await["event"].clone();
@@ -135,8 +138,8 @@ async fn two_mages_fight_the_colossus_through_the_server() {
     a.act(json!({ "type": "hit", "hits": [{ "id": 2, "part": 0 }] })).await;
     let tick = b.until(|m| m["type"] == "event" && m["event"]["d"].is_array()).await["event"].clone();
     // [誰, 目標（0 是巨像）, 傷害, 元素（0 火）, 記號, 部位]
-    assert_eq!(tick["d"], json!([[0.0, 0.0, 42.0, 0.0, 0.0, 0.0]]));
-    assert_eq!(tick["b"][0], 100_758.0);
+    assert_eq!(tick["d"], json!([[0.0, 0.0, 115.0, 0.0, 0.0, 0.0]]));
+    assert_eq!(tick["b"][0], 106_985.0);
 
     // 開打後不能換流派
     b.act(json!({ "type": "class", "class": "cryo" })).await;

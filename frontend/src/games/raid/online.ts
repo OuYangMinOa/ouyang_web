@@ -18,7 +18,10 @@ export type RaidPlayer = {
   souls: number
   /** 還有幾毫秒用魂火爬起來；沒有魂火是 null */
   riseIn: number | null
+  /** 第四招的冷卻好了幾成（0～100） */
   ult: number
+  /** 四招各還要等幾毫秒（0 是好了）。只有自己那一筆有：重新整理後從這裡接回冷卻 */
+  cd?: number[]
   bot: boolean
   damage: number
   healing: number
@@ -51,7 +54,7 @@ export type SpokesZone = ZoneBase & { k: 'spokes'; x: number; z: number; n: numb
 export type NovaZone = ZoneBase & { k: 'nova'; safe: number[][] }
 export type Zone = CircleZone | SectorZone | RingZone | BeamZone | SpokesZone | NovaZone
 
-export type FieldKind = 'meteor' | 'fire' | 'dome' | 'blizzard' | 'tempest' | 'heal' | 'dew'
+export type FieldKind = 'meteor' | 'fire' | 'tornado' | 'dome' | 'blizzard' | 'tempest' | 'heal' | 'dew'
 export type Field = { id: number; k: FieldKind; seat: number; x: number; z: number; r: number; t0: number; t1: number }
 
 /** 星屑（水晶）：`boom` 時還沒打掉就爆炸 */
@@ -122,7 +125,7 @@ export type HitReport = { id: number; part?: number; add?: number }
 
 export type RaidAction =
   | { type: 'state'; d?: number[] }
-  | { type: 'cast'; slot: number; id: number; o: number[]; dir: number[]; p?: number[]; charged?: boolean }
+  | { type: 'cast'; slot: number; id: number; o: number[]; dir: number[]; p?: number[] }
   | { type: 'hit'; hits: HitReport[] }
   | { type: 'ping'; t: number }
   | { type: 'class'; class: ClassId }
@@ -136,7 +139,7 @@ export type TickEvent = {
   m: number[][]
   /** boss 的血、韌性、面向 */
   b: [number, number, number]
-  /** 每個座位的 [血, 護盾, 大招能量]（有變才有） */
+  /** 每個座位的 [血, 護盾, 大招好了幾成（0～100）]（有變才有） */
   hp?: number[][]
   /** 打到 boss、星屑的傷害：[誰, 目標（0 是 boss，其他是星屑的 id）, 傷害, 元素, 記號, 部位] */
   d?: number[][]
@@ -156,7 +159,6 @@ export type CastEvent = {
   o: number[]
   dir: number[]
   p: number[] | null
-  charged: boolean
 }
 
 export type RaidEvent =
@@ -196,8 +198,7 @@ export const F_GROUND = 1
 export const F_DASH = 2
 /** 按著救人鍵 */
 export const F_REVIVE = 4
-/** 下面是只給其他人畫動作用的：蓄力中、施法中（身體朝瞄準的方向） */
-export const F_CHARGE = 8
+/** 只給其他人畫動作用的：施法中（身體朝瞄準的方向）。8 以前是蓄力，現在沒有在用 */
 export const F_AIM = 16
 
 const STALE_MS = 3000
@@ -233,7 +234,6 @@ export type HeroBody = {
   grounded: boolean
   dashing: boolean
   reviving: boolean
-  charging: boolean
   /** 施法中：身體朝瞄準的方向 */
   aiming: boolean
 }
@@ -252,7 +252,6 @@ export function newBody(x = 0, z = 0, yaw = Math.PI): HeroBody {
     grounded: true,
     dashing: false,
     reviving: false,
-    charging: false,
     aiming: false,
   }
 }
@@ -262,7 +261,6 @@ export function encodeState(b: HeroBody, clockMs: number): number[] {
   if (b.grounded) flags |= F_GROUND
   if (b.dashing) flags |= F_DASH
   if (b.reviving) flags |= F_REVIVE
-  if (b.charging) flags |= F_CHARGE
   if (b.aiming) flags |= F_AIM
   return [
     Math.round(clockMs),
@@ -372,7 +370,6 @@ export class RemoteHero {
     b.grounded = (flags & F_GROUND) !== 0
     b.dashing = (flags & F_DASH) !== 0
     b.reviving = (flags & F_REVIVE) !== 0
-    b.charging = (flags & F_CHARGE) !== 0
     b.aiming = (flags & F_AIM) !== 0
   }
 }
