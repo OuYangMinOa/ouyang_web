@@ -4,7 +4,8 @@
 //! - 每人發 7 張，翻一張數字牌當起始牌（翻到功能牌就塞回牌堆底再翻）。
 //! - 輪到的人出一張「同顏色」或「同數字／同符號」的牌，萬用牌隨時能出、出的人指定顏色。
 //!   萬用+4 不檢查手上有沒有同色的牌（沒有質疑規則），休閒玩法比較單純。
-//! - 不出（或沒得出）就抽一張，抽到能出的可以馬上出，否則換下一位；房主可以改成「抽到能出為止」。
+//! - 不出（或沒得出）就抽一張，抽到能出的可以馬上出，否則換下一位；房主可以改成「抽到能出為止」，
+//!   一張一張抽（每張隔 `DRAW_STEP`），抽的時候不計時，抽完才開始算思考時間。
 //! - 跳過：下一位跳過。迴轉：換方向，兩個人玩時等於跳過。+2／+4：下一位抽牌而且跳過；
 //!   開了「疊加」的話下一位可以再出 +2（或 +4）把罰抽疊上去、丟給再下一位，+4 上面只能疊 +4。
 //! - UNO：出到剩一張時要喊 UNO（出牌時一起送，或出完馬上按）。沒喊的話，在下一個人出手之前，
@@ -48,6 +49,8 @@ const OFFLINE_WAIT: Duration = Duration::from_secs(5);
 const UNO_PENALTY: usize = 2;
 /// view 裡留最近幾筆動作
 const LOG_LEN: usize = 8;
+/// 「抽到能出為止」一張一張抽：每張隔多久，大家看得到張數一張一張加上去
+const DRAW_STEP: Duration = Duration::from_millis(700);
 
 pub const THINK_CHOICES: [u16; 5] = [0, 10, 20, 30, 60];
 pub const TARGET_CHOICES: [u16; 3] = [200, 300, 500];
@@ -217,6 +220,10 @@ pub struct Uno {
     pending_four: bool,
     /// 這手抽到、可以馬上出的牌（只能出這張或不出）
     drawn: Option<Card>,
+    /// 「抽到能出為止」還在抽：下一張什麼時候抽（抽的人是 `turn`）。抽的時候不計時、不能出牌
+    draw_at: Option<Instant>,
+    /// 時間到自動抽牌：抽到能出的也不出
+    pass_drawn: bool,
     /// 喊過 UNO、現在剩一張的人
     called: Vec<bool>,
     /// 剩一張沒喊 UNO、現在可以被抓的人
@@ -304,6 +311,8 @@ impl Uno {
     fn set_turn(&mut self, seat: usize, ctx: &mut Ctx) {
         self.turn = seat;
         self.drawn = None;
+        self.draw_at = None;
+        self.pass_drawn = false;
         self.restart_clock(ctx);
     }
 
@@ -386,7 +395,8 @@ impl Uno {
         self.push_log(Entry::Draw { seat, count: got.len() });
     }
 
-    /// 抽牌：有罰抽就接下來、換下一位；否則抽一張（或抽到能出為止），抽到能出的就留著讓他決定
+    /// 抽牌：有罰抽就接下來、換下一位；否則抽一張，抽到能出的就留著讓他決定。
+    /// 「抽到能出為止」沒抽到能出的，隔 `DRAW_STEP` 由 `tick` 抽下一張
     fn draw(&mut self, seat: usize, ctx: &mut Ctx) {
         self.close_window();
         if self.pending > 0 {
@@ -396,26 +406,38 @@ impl Uno {
             self.set_turn(self.next(seat, 1), ctx);
             return;
         }
-        let mut count = 0;
-        let mut playable = None;
-        loop {
-            let got = self.draw_cards(seat, 1, ctx.rng);
-            let Some(&card) = got.first() else { break };
-            count += 1;
-            if self.can_play(card) {
-                playable = Some(card);
-                break;
-            }
-            if !self.options.draw_until {
-                break;
-            }
+        self.push_log(Entry::Draw { seat, count: 0 });
+        self.draw_next(ctx);
+    }
+
+    /// 輪到的人抽下一張，算進最後一筆「抽了幾張」
+    fn draw_next(&mut self, ctx: &mut Ctx) {
+        let seat = self.turn;
+        self.draw_at = None;
+        let got = self.draw_cards(seat, 1, ctx.rng);
+        if let Some(Entry::Draw { seat: s, count }) = self.log.back_mut()
+            && *s == seat
+        {
+            *count += got.len();
         }
-        self.push_log(Entry::Draw { seat, count });
-        if playable.is_some() {
-            self.drawn = playable;
-            self.restart_clock(ctx);
-        } else {
-            self.set_turn(self.next(seat, 1), ctx);
+        match got.first() {
+            Some(&card) if self.can_play(card) => {
+                self.drawn = Some(card);
+                if self.pass_drawn {
+                    self.pass(seat, ctx);
+                } else {
+                    self.restart_clock(ctx);
+                }
+            }
+            Some(_) if self.options.draw_until => {
+                // 抽的時候不計時，電腦也等抽完再出
+                self.draw_at = Some(ctx.now + DRAW_STEP);
+                self.deadline = None;
+                self.bot_at = None;
+                ctx.changed();
+            }
+            // 沒抽到能出的（或牌都抽完了）就換下一位
+            _ => self.set_turn(self.next(seat, 1), ctx),
         }
     }
 
@@ -449,19 +471,20 @@ impl Uno {
         ctx.changed();
     }
 
-    /// 時間到：有罰抽就接下、抽到能出的就不出、否則抽一張不出
+    /// 時間到：有罰抽就接下、抽到能出的就不出、否則抽牌不出（「抽到能出為止」一樣一張一張抽，抽完才不出）
     fn auto(&mut self, ctx: &mut Ctx) {
         let seat = self.turn;
         ctx.system(To::All, format!("{} 沒有出手，自動抽牌", self.names[seat]));
-        if self.drawn.is_none() {
-            self.draw(seat, ctx);
-        }
-        if self.turn == seat && self.drawn.is_some() && self.outcome.is_none() {
+        if self.drawn.is_some() {
             self.pass(seat, ctx);
+        } else {
+            self.pass_drawn = true;
+            self.draw(seat, ctx);
         }
     }
 
-    /// 電腦（或斷線的人由電腦代打）出一手：能出就出，不然抽牌，抽到能出的就出
+    /// 電腦（或斷線的人由電腦代打）出一手：能出就出，不然抽牌，抽到能出的就出。
+    /// 「抽到能出為止」第一張沒抽到能出的，就等 `tick` 一張一張抽完，抽完再輪到這裡出那張
     fn bot_move(&mut self, ctx: &mut Ctx) {
         let seat = self.turn;
         // 真人斷線由電腦代打時一定會喊 UNO；電腦自己偶爾會忘記
@@ -575,6 +598,8 @@ impl PartyGame for Uno {
     const MIN_PLAYERS: usize = 2;
     const MAX_PLAYERS: usize = 10;
     const MAX_BOTS: usize = 9;
+    /// 一張一張抽的間隔（`DRAW_STEP`）要準一點，預設的 250ms 會讓每張隔 0.7～0.95 秒不等
+    const TICK: Duration = Duration::from_millis(100);
 
     type Options = Options;
     type Action = Action;
@@ -642,6 +667,8 @@ impl PartyGame for Uno {
             pending: 0,
             pending_four: false,
             drawn: None,
+            draw_at: None,
+            pass_drawn: false,
             called: vec![false; n],
             exposed: None,
             catch_at: None,
@@ -664,6 +691,10 @@ impl PartyGame for Uno {
     fn act(&mut self, seat: usize, action: Action, ctx: &mut Ctx) -> Result<(), String> {
         if self.outcome.is_some() {
             return Err("這局已經結束了".into());
+        }
+        // 「抽到能出為止」還在一張一張抽：抽完才能出牌或不出
+        if seat == self.turn && self.draw_at.is_some() && !matches!(action, Action::Uno | Action::Catch { .. }) {
+            return Err("還在抽牌，抽到能出的再決定".into());
         }
         match action {
             Action::Uno => {
@@ -737,6 +768,13 @@ impl PartyGame for Uno {
         if self.outcome.is_some() {
             return;
         }
+        // 一張一張抽的時候只等下一張：不計時、電腦和斷線代打都等抽完
+        if let Some(at) = self.draw_at {
+            if ctx.now >= at {
+                self.draw_next(ctx);
+            }
+            return;
+        }
         if self.catch_at.is_some_and(|t| ctx.now >= t) {
             self.catch_at = None;
             self.bot_catch(ctx);
@@ -764,7 +802,9 @@ impl PartyGame for Uno {
 
     fn view(&self, seat: Option<usize>, now: Instant) -> Value {
         let ended = self.outcome.is_some();
-        let mine = seat.filter(|&s| s == self.turn && !ended);
+        let drawing = self.draw_at.is_some() && !ended;
+        // 輪到自己、可以動作（還在一張一張抽的時候不提示能出哪張）
+        let mine = seat.filter(|&s| s == self.turn && !ended && !drawing);
         let seats: Vec<Value> = (0..self.players())
             .map(|s| {
                 json!({
@@ -800,6 +840,7 @@ impl PartyGame for Uno {
             "pendingFour": self.pending_four,
             "pile": self.pile.len(),
             "drawn": mine.and(self.drawn),
+            "drawing": drawing,
             "playable": mine.map(|s| self.playable(s)).unwrap_or_default(),
             "exposed": self.exposed,
             "log": self.log.iter().map(Entry::json).collect::<Vec<_>>(),
@@ -863,6 +904,18 @@ mod tests {
         let mut out = Outbox::default();
         let mut ctx = crate::party::test_ctx(Instant::now(), rng, seats, &mut out);
         g.act(seat, action, &mut ctx)
+    }
+
+    fn tick(g: &mut Uno, seats: &[SeatInfo], rng: &mut Rng, now: Instant) {
+        let mut out = Outbox::default();
+        g.tick(&mut crate::party::test_ctx(now, rng, seats, &mut out));
+    }
+
+    /// 「抽到能出為止」一張一張抽到抽完
+    fn finish_drawing(g: &mut Uno, seats: &[SeatInfo], rng: &mut Rng) {
+        while let Some(at) = g.draw_at {
+            tick(g, seats, rng, at);
+        }
     }
 
     fn play(card: &str) -> Action {
@@ -1067,20 +1120,79 @@ mod tests {
     }
 
     #[test]
-    fn draw_until_playable() {
+    fn draw_until_playable_one_card_at_a_time() {
         let seats = seats(2, 0);
         let mut rng = Rng::new();
         let o = Options { draw_until: true, ..Options::default() };
         let mut g = start(&o, None, &seats, &mut rng);
         rig(&mut g, &["g1 g2", "b5 b6"], "r7", "r1 b7 y2 g3", 0, &seats, &mut rng);
         act(&mut g, &seats, &mut rng, 0, Action::Draw).unwrap();
-        // 從最後面抽：g3、y2 不能出，b7 能出（同數字）
+        // 從最後面抽：先抽到 g3，不能出，等一下再抽下一張；抽的時候不計時
+        assert_eq!(g.hands[0].len(), 3);
+        assert_eq!(g.log.back(), Some(&Entry::Draw { seat: 0, count: 1 }));
+        assert!(g.deadline.is_none());
+        let view = g.view(Some(0), Instant::now());
+        assert_eq!(view["drawing"], true);
+        assert!(view["playable"].as_array().unwrap().is_empty(), "還在抽的時候不提示能出哪張");
+        assert_eq!(g.view(Some(1), Instant::now())["drawing"], true, "大家都看得到他在抽");
+        let still: Result<(), String> = Err("還在抽牌，抽到能出的再決定".into());
+        assert_eq!(act(&mut g, &seats, &mut rng, 0, play("g1")), still);
+        assert_eq!(act(&mut g, &seats, &mut rng, 0, Action::Draw), still);
+        assert_eq!(act(&mut g, &seats, &mut rng, 0, Action::Pass), still);
+
+        let at = g.draw_at.unwrap();
+        tick(&mut g, &seats, &mut rng, at - Duration::from_millis(1));
+        assert_eq!(g.hands[0].len(), 3, "時間還沒到");
+        // y2 也不能出，再等一張；b7 能出（同數字）就停
+        tick(&mut g, &seats, &mut rng, at);
+        assert_eq!(g.log.back(), Some(&Entry::Draw { seat: 0, count: 2 }));
+        let at = g.draw_at.unwrap();
+        tick(&mut g, &seats, &mut rng, at);
         assert_eq!(g.drawn, Some(c("b7")));
         assert_eq!(g.hands[0].len(), 5);
         assert_eq!(g.log.back(), Some(&Entry::Draw { seat: 0, count: 3 }));
+        assert!(g.draw_at.is_none());
+        assert_eq!(g.deadline, Some(at + Duration::from_secs(20)), "抽完才開始計時");
+        assert_eq!(g.view(Some(0), at)["drawing"], false);
+
         assert_eq!(act(&mut g, &seats, &mut rng, 0, play("g1")), Err("抽牌之後只能出剛抽到的那張".into()));
         act(&mut g, &seats, &mut rng, 0, play("b7")).unwrap();
         assert_eq!(g.turn, 1);
+    }
+
+    #[test]
+    fn timeouts_and_bots_wait_until_the_drawing_is_done() {
+        let o = Options { draw_until: true, ..Options::default() };
+        let mut rng = Rng::new();
+
+        // 時間到自動抽牌：一樣一張一張抽，抽到能出的也不出；抽的時候斷線也不會被電腦代打
+        let seats2 = seats(2, 0);
+        let mut g = start(&o, None, &seats2, &mut rng);
+        rig(&mut g, &["g1 g2", "b5 b6"], "r7", "r1 b7 y2 g3", 0, &seats2, &mut rng);
+        let deadline = g.deadline.unwrap();
+        tick(&mut g, &seats2, &mut rng, deadline);
+        assert_eq!(g.hands[0].len(), 3);
+        g.online[0] = false;
+        finish_drawing(&mut g, &seats2, &mut rng);
+        assert_eq!(g.hands[0].len(), 5, "抽到 b7 為止");
+        assert_eq!(g.log.back(), Some(&Entry::Pass { seat: 0 }));
+        assert_eq!(g.turn, 1);
+        assert_eq!(g.top(), c("r7"));
+
+        // 電腦：一張一張抽完，想一下再出剛抽到的那張
+        let seats1 = seats(2, 1);
+        let mut g = start(&o, None, &seats1, &mut rng);
+        rig(&mut g, &["g1 g2", "b5 b6"], "r7", "r1 b7 y2 g3", 1, &seats1, &mut rng);
+        let bot_at = g.bot_at.unwrap();
+        tick(&mut g, &seats1, &mut rng, bot_at);
+        assert_eq!(g.hands[1].len(), 3);
+        assert!(g.bot_at.is_none(), "抽完才出");
+        finish_drawing(&mut g, &seats1, &mut rng);
+        assert_eq!((g.turn, g.drawn), (1, Some(c("b7"))));
+        let bot_at = g.bot_at.expect("想一下再出");
+        tick(&mut g, &seats1, &mut rng, bot_at);
+        assert_eq!(g.top(), c("b7"));
+        assert_eq!(g.turn, 0);
     }
 
     #[test]
@@ -1244,11 +1356,16 @@ mod tests {
 
     /// 跑一局到結束；`smart` 的座位用電腦的策略，其他座位出第一張能出的（沒得出就抽）
     fn play_out(g: &mut Uno, seats: &[SeatInfo], rng: &mut Rng, smart: &[bool]) {
-        for _ in 0..5000 {
+        for _ in 0..20000 {
             if g.finished() {
                 break;
             }
             assert_conserved(g);
+            // 「抽到能出為止」還在一張一張抽：時間推到下一張
+            if let Some(at) = g.draw_at {
+                tick(g, seats, rng, at);
+                continue;
+            }
             let seat = g.turn;
             let choice = if smart[seat] { g.bot_choice(seat, rng) } else { g.playable(seat).first().copied() };
             let action = match choice {
@@ -1290,20 +1407,23 @@ mod tests {
     #[test]
     fn bots_also_run_through_the_tick() {
         let mut rng = Rng::new();
-        for n in [2, 6, 10] {
-            let seats = seats(n, n);
-            let mut g = start(&Options { stacking: true, ..Options::default() }, None, &seats, &mut rng);
-            let mut now = Instant::now();
-            for _ in 0..20000 {
-                if g.finished() {
-                    break;
+        let rule_sets =
+            [Options { stacking: true, ..Options::default() }, Options { draw_until: true, ..Options::default() }];
+        for o in &rule_sets {
+            for n in [2, 6, 10] {
+                let seats = seats(n, n);
+                let mut g = start(o, None, &seats, &mut rng);
+                let mut now = Instant::now();
+                for _ in 0..60000 {
+                    if g.finished() {
+                        break;
+                    }
+                    now += Uno::TICK;
+                    tick(&mut g, &seats, &mut rng, now);
+                    assert_conserved(&g);
                 }
-                now += Duration::from_millis(500);
-                let mut out = Outbox::default();
-                g.tick(&mut crate::party::test_ctx(now, &mut rng, &seats, &mut out));
-                assert_conserved(&g);
+                assert!(g.finished());
             }
-            assert!(g.finished());
         }
     }
 

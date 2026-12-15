@@ -63,6 +63,8 @@ export type UnoView = {
   pile: number
   /** 輪到自己、剛抽到能出的那張 */
   drawn: Card | null
+  /** 輪到的人還在「抽到能出為止」一張一張抽（不計時、不能出牌，抽到的張數記在 log 最後一筆） */
+  drawing: boolean
   /** 輪到自己時現在能出的牌 */
   playable: Card[]
   /** 剩一張沒喊 UNO、現在可以被抓的人 */
