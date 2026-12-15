@@ -22,7 +22,7 @@ import { normalizeCode, playerId } from './useRoom'
  *                    { type: 'options', options }    改選項（不在對局中時）
  *                    { type: 'addBot', count? }      加電腦玩家（遊戲允許的話；count 沒填是 1 台，加到滿就停）
  *                    { type: 'kick', pid }           移除電腦或請人離開（被請走的人不能再進來）
- *                    { type: 'abort' }               中止這局，回到大廳
+ *                    { type: 'abort' }               大家一起回到大廳：對局中是中止這局，結算時是「回到大廳」
  *   server → client  { type: 'welcome', you }        you 是自己的 pid
  *                    { type: 'room', ... }            名單、房主、階段、選項，見 PartyRoom
  *                    { type: 'chats', lines }         連上時的聊天紀錄（只有自己看得到的）

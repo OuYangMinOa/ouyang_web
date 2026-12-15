@@ -12,7 +12,7 @@
 //!
 //! # 房間怎麼運作
 //! - 名單（members）：人照進來的順序排，電腦排在最後。房主是最早進來、還連著的人，房主離開就自動輪到下一個。
-//! - 大廳（lobby）→ 對局（playing）→ 結算（results）→ 房主按「再來一局」又回到對局。
+//! - 大廳（lobby）→ 對局（playing）→ 結算（results）→ 房主按「再來一局」又回到對局，或按「回到大廳」大家一起回大廳。
 //!   結算時遊戲物件還留著（大家還看得到最後的畫面），下一局開局時交給新的一局（`previous`），可以累計分數。
 //! - 開局時連著線的人加上電腦依名單順序入座（座位 0、1、2…），超過人數上限的人觀戰。
 //!   對局中才進來的人也是觀戰，等下一局。
@@ -707,6 +707,7 @@ impl<G: PartyGame> Room<G> {
         Ok(())
     }
 
+    /// 大家一起回到大廳：對局中是房主中止這局，結算時是房主按「回到大廳」
     fn abort(&mut self) {
         self.previous = self.game.take();
         self.phase = Phase::Lobby;
@@ -871,7 +872,7 @@ impl<G: PartyGame> Room<G> {
                 result
             }
             ClientMessage::Kick { pid: target } if host && target != pid => self.kick(target, now),
-            ClientMessage::Abort if host && self.phase == Phase::Playing => {
+            ClientMessage::Abort if host && self.phase != Phase::Lobby => {
                 self.abort();
                 Ok(())
             }
@@ -990,6 +991,7 @@ enum ClientMessage {
     Kick {
         pid: u32,
     },
+    /// 回到大廳（對局中＝中止這局）
     Abort,
 }
 
@@ -1541,6 +1543,35 @@ mod tests {
         send(&mut room, &a, json!({ "type": "abort" }));
         assert_eq!(room.phase, Phase::Lobby);
         assert_eq!(a.last("view").unwrap()["view"], Value::Null);
+    }
+
+    #[test]
+    fn host_takes_everyone_back_to_the_lobby_after_results() {
+        let mut room = Room::<Secret>::new();
+        let mut a = join(&mut room, "guest:a", "A", 1);
+        let mut b = join(&mut room, "guest:b", "B", 2);
+        send(&mut room, &a, json!({ "type": "start" }));
+        send(&mut room, &a, json!({ "type": "action", "action": { "type": "win" } }));
+        assert_eq!(room.phase, Phase::Results);
+
+        // 只有房主能帶大家回大廳
+        send(&mut room, &b, json!({ "type": "abort" }));
+        assert_eq!(room.phase, Phase::Results);
+        send(&mut room, &a, json!({ "type": "abort" }));
+        assert_eq!(room.phase, Phase::Lobby);
+        for peer in [&mut a, &mut b] {
+            let got = peer.drain();
+            let last = |kind: &str| got.iter().rev().find(|m| m["type"] == kind).cloned().unwrap();
+            assert_eq!(last("room")["phase"], "lobby");
+            assert_eq!(last("view")["view"], Value::Null);
+        }
+
+        // 從大廳開下一局，一樣接著上一局累計
+        send(&mut room, &a, json!({ "type": "start" }));
+        assert_eq!(room.phase, Phase::Playing);
+        assert_eq!(a.last("room").unwrap()["round"], 2);
+        let view: Value = serde_json::from_str(&room.view_text(0, Instant::now())).unwrap();
+        assert_eq!(view["view"]["wins"], json!([1, 0]));
     }
 
     #[test]

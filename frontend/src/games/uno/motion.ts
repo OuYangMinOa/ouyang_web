@@ -84,6 +84,9 @@ export type Motion = {
   under: Card | null
 }
 
+/** 自己的這張新牌還在路上（還沒從牌堆出發，或正在飛過來） */
+export const isArriving = (motion: Motion, card: Card) => motion.hidden.includes(card) || motion.landing.includes(card)
+
 type Item = { seat: number; card?: Card }
 
 export function useMotion(view: UnoView): Motion {
