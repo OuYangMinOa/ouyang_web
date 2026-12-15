@@ -20,12 +20,14 @@ const ALERTS = { jump: '跳！', move: '離開紅圈！', shelter: '快躲進結
 const MARK_ICON = { ally: '', down: '🕯️', safe: '🛡️', add: '💠', dew: '💧' } as const
 const KEYS = ['左鍵', 'Q', 'E', 'R']
 const MARKS = 12
+const whole = (n: number) => Math.round(n).toLocaleString('en-US')
 
 export function Hud({
   register,
   names,
   touch,
   watching,
+  dummy,
 }: {
   /** 登記每一格要呼叫的函式 */
   register: (draw: ((f: HudFrame) => void) | null) => void
@@ -33,6 +35,8 @@ export function Hud({
   touch: boolean
   /** 觀戰中（沒有自己的角色） */
   watching: boolean
+  /** 木樁練習：右上多一塊自己打了多少的統計，巨像的階段那一格改寫「木樁」 */
+  dummy: boolean
 }) {
   const root = useRef<HTMLDivElement>(null)
   const namesRef = useRef(names)
@@ -75,6 +79,11 @@ export function Hud({
     const fallenText = q('.raid-fallen span')
     const fallenFill = q('.raid-fallen i')
     const marks = all('.raid-mark')
+    const tally = q('.raid-tally')
+    const tallyTotal = q('.raid-tally-total')
+    const tallyDps = q('.raid-tally-dps')
+    const tallyTop = q('.raid-tally-top')
+    const tallyNote = q('.raid-tally-note')
 
     // 只在值變了才動 DOM
     const last = new Map<string, string>()
@@ -106,7 +115,7 @@ export function Hud({
       scale(bossHp, 'bossHp', hp)
       scale(bossLag, 'bossLag', lag)
       text(bossText, 'bossText', `${Math.ceil(hp * 100)}%`)
-      text(bossPhase, 'bossPhase', PHASE_NAMES[b.phase - 1] ?? '')
+      text(bossPhase, 'bossPhase', dummy ? '木樁' : (PHASE_NAMES[b.phase - 1] ?? ''))
       cls(boss, 'boss', `raid-boss p${b.phase}${b.immune ? ' immune' : ''}${b.exposed ? ' exposed' : ''}${b.staggerLeft > 0 ? ' staggered' : ''}`)
       scale(staggerFill, 'stagger', b.staggerLeft > 0 ? b.staggerLeft / 6.5 : b.stagger / Math.max(1, b.staggerMax))
       text(staggerText, 'staggerText', b.staggerLeft > 0 ? `癱瘓中 ${b.staggerLeft.toFixed(1)}` : b.exposed ? '核心露出來了！' : b.immune ? '無法傷害' : '韌性')
@@ -166,6 +175,18 @@ export function Hud({
         }
       }
 
+      // 木樁練習的統計
+      const d = f.dummy
+      show(tally, 'tally', d.on)
+      if (d.on) {
+        cls(tally, 'tallyCls', `raid-tally ${f.cls}${d.live ? ' live' : ''}`)
+        text(tallyTotal, 'tallyTotal', whole(d.total))
+        text(tallyDps, 'tallyDps', whole(d.dps))
+        text(tallyTop, 'tallyTop', whole(d.top))
+        const secs = Math.round(d.secs)
+        text(tallyNote, 'tallyNote', d.secs <= 0 ? '打下去就開始算' : d.live ? `這一輪 ${secs} 秒` : `這一輪 ${secs} 秒・下一下從頭算`)
+      }
+
       // 準星
       show(cross, 'cross', mine !== undefined && !f.down && f.phase === 'battle')
       cls(cross, 'crossCls', `raid-cross on${f.aimOn}${f.hit > 0.05 ? (f.crit ? ' hit crit' : ' hit') : ''}`)
@@ -208,7 +229,7 @@ export function Hud({
     }
     register(draw)
     return () => register(null)
-  }, [register, touch])
+  }, [register, touch, dummy])
 
   return (
     <div className={`raid-hud${watching ? ' watching' : ''}`} ref={root} hidden aria-hidden="true">
@@ -261,6 +282,34 @@ export function Hud({
           </li>
         ))}
       </ul>
+
+      {dummy && !watching && (
+        <div className="raid-tally" hidden>
+          <strong>木樁練習</strong>
+          <dl>
+            <div>
+              <dt>
+                累計<span>傷害</span>
+              </dt>
+              <dd className="raid-tally-total">0</dd>
+            </div>
+            <div>
+              <dt>
+                每秒<span>傷害</span>
+              </dt>
+              <dd className="raid-tally-dps">0</dd>
+            </div>
+            <div>
+              <dt>
+                最重<span>一擊</span>
+              </dt>
+              <dd className="raid-tally-top">0</dd>
+            </div>
+          </dl>
+          <span className="raid-tally-note" />
+          {!touch && <small>T 冷卻歸零・1～4 換流派</small>}
+        </div>
+      )}
 
       <div className="raid-cross on0" hidden>
         <i />

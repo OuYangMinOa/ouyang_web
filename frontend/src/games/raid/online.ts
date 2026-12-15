@@ -6,7 +6,8 @@
 import type { Party } from '../shared/useParty'
 import { MOVE, type AttackKind, type ClassId, type Difficulty } from './spec'
 
-export type RaidOptions = { difficulty: Difficulty }
+/** `dummy` 是木樁模式：巨像不出招也打不死，拿來試招式 */
+export type RaidOptions = { difficulty: Difficulty; dummy: boolean }
 
 export type RaidPlayer = {
   cls: ClassId
@@ -54,7 +55,8 @@ export type SpokesZone = ZoneBase & { k: 'spokes'; x: number; z: number; n: numb
 export type NovaZone = ZoneBase & { k: 'nova'; safe: number[][] }
 export type Zone = CircleZone | SectorZone | RingZone | BeamZone | SpokesZone | NovaZone
 
-export type FieldKind = 'meteor' | 'fire' | 'tornado' | 'dome' | 'blizzard' | 'tempest' | 'heal' | 'dew'
+/** `verdict` 是聖裁那根還在天上的光槍：`t1` 貫穿巨像 */
+export type FieldKind = 'meteor' | 'fire' | 'tornado' | 'dome' | 'blizzard' | 'tempest' | 'heal' | 'verdict' | 'dew'
 export type Field = { id: number; k: FieldKind; seat: number; x: number; z: number; r: number; t0: number; t1: number }
 
 /** 星屑（水晶）：`boom` 時還沒打掉就爆炸 */
@@ -99,6 +101,8 @@ export type BossView = {
 export type RaidView = {
   game: number
   difficulty: Difficulty
+  /** 木樁模式：開打後還可以換流派（`class`）、把冷卻歸零（`reset`） */
+  dummy: boolean
   /** 還有幾毫秒開打（伺服器送出當下） */
   startsIn: number
   /** 伺服器送出當下的比賽時間（毫秒，開打前是負的）；結算後停在結算的時間 */
@@ -130,6 +134,8 @@ export type RaidAction =
   | { type: 'ping'; t: number }
   | { type: 'class'; class: ClassId }
   | { type: 'ready' }
+  /** 木樁模式：自己四招的冷卻歸零 */
+  | { type: 'reset' }
 
 export type TickEvent = {
   type: 'tick'
@@ -175,6 +181,8 @@ export type RaidEvent =
   | { type: 'boom'; ids: number[] }
   /** `seat` 撿到星露 */
   | { type: 'dew'; seat: number; id: number }
+  /** 木樁模式：巨像的血打完了，補滿 */
+  | { type: 'refill' }
 
 export type RaidParty = { view: RaidView; action: RaidAction; options: RaidOptions; event: RaidEvent }
 

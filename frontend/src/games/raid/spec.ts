@@ -121,12 +121,12 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     robe: 0xefe6d2,
     trim: 0xd9a441,
     css: '--raid-light',
-    blurb: '聖光槍打中就替血最少的隊友補血。癒光陣、聖盾保住大家，復甦聖歌把倒下的人全部拉起來。',
+    blurb: '聖光槍打中就替血最少的隊友補血，癒光陣、聖盾保住大家（補在自己身上的只有四分之一）。聖裁召來一根巨大的光槍貫穿巨像，順便把倒下的人全部拉起來。',
     spells: [
-      { name: '聖光槍', icon: '✨', cd: 0.9, kind: 'bolt', speed: 60, pose: 'thrust', blurb: '按住連發：打中降下一道聖光，替血最少的隊友補血；每兩發一次爆擊。' },
+      { name: '聖光槍', icon: '✨', cd: 0.9, kind: 'bolt', speed: 60, pose: 'thrust', blurb: '按住連發：打中降下一道聖光，替血最少的隊友補一點血；每兩發一次爆擊。' },
       { name: '癒光陣', icon: '💚', cd: 10, kind: 'self', pose: 'raise', blurb: '在腳下放 7 秒的光陣，站在裡面的人持續回血。' },
       { name: '聖盾', icon: '🔰', cd: 14, kind: 'self', pose: 'sweep', blurb: '附近的隊友得到擋 60 點傷害的護盾，持續 7 秒。' },
-      { name: '復甦聖歌', icon: '🎶', cd: 40, kind: 'self', pose: 'float', blurb: '倒下的人全部站起來、全隊大量回血並短暫無敵，一道聖光砸在巨像身上。' },
+      { name: '聖裁', icon: '🔱', cd: 40, kind: 'boss', pose: 'float', blurb: '天上的法陣門射出一根巨大的光槍，貫穿巨像：全隊最重的一擊，累積很多韌性；倒下的隊友全部站起來。' },
     ],
   },
 }

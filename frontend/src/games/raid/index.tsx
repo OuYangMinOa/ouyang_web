@@ -6,8 +6,8 @@ import { useParty } from '../shared/useParty'
 import { RaidGame, type GameEvent, type HudFrame, type Phase, type QualitySetting } from './game'
 import { Hud } from './Hud'
 import { seatName, type RaidParty } from './online'
-import { ClassSelect, OnlineMenu, PauseMenu, Results, Scoreboard } from './Panels'
-import { BOSS_NAME, CLASSES, classOf, type ClassId } from './spec'
+import { ClassSelect, DummyTools, OnlineMenu, PauseMenu, Results, Scoreboard } from './Panels'
+import { BOSS_NAME, CLASS_IDS, CLASSES, classOf, type ClassId } from './spec'
 import { TouchControls } from './Touch'
 import './raid.css'
 
@@ -42,8 +42,8 @@ export default function Raid() {
   const [quality, setQuality] = useState<QualitySetting>(() => load<QualitySetting>('raid:quality', 'auto'))
   const [fullscreen, setFullscreen] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  /** 自己按了「單人挑戰」「帶電腦隊友」：開房間、加電腦、開始（不影響畫面，用 ref 記） */
-  const practice = useRef<number | null>(null)
+  /** 自己按了「單人挑戰」「帶電腦隊友」「木樁練習」：開房間、改成木樁模式、加電腦、開始（不影響畫面，用 ref 記） */
+  const practice = useRef<{ bots: number; dummy: boolean } | null>(null)
   /** 沒有座位時自己選了要看的那一局 */
   const [watchGame, setWatchGame] = useState<number | null>(null)
 
@@ -67,6 +67,8 @@ export default function Raid() {
   const battle = playing && view !== null && view.select === null && (seated || wantsWatch || watchGame === view.game)
   const screen: 'menu' | 'select' | 'battle' = selecting ? 'select' : battle ? 'battle' : 'menu'
   const ended = battle && view?.ended === true
+  /** 木樁練習，而且自己在場上：可以換流派、把冷卻歸零 */
+  const dummyPlay = battle && !ended && view?.dummy === true && view.you !== null
   // 斷線的人角色還站在場上（會被打倒、可以救），名字後面註明一下
   const names = view ? view.players.map((_, s) => seatName(party, s) + (party.playerAt(s)?.online === false ? '（離線）' : '')) : []
   const namesKey = names.join('\n')
@@ -178,6 +180,7 @@ export default function Raid() {
         cast: (c) => party.act({ type: 'cast', ...c }),
         hits: (hits) => party.act({ type: 'hit', hits }),
         ping: (t) => party.act({ type: 'ping', t }),
+        reset: () => party.act({ type: 'reset' }),
       },
     )
     if (view.you !== null && !view.ended && !isCoarse()) game.lockPointer()
@@ -190,8 +193,8 @@ export default function Raid() {
     game.sync(view, party.viewAt, namesKey.split('\n'))
   }, [ready, screen, view, party.viewAt, namesKey])
 
-  // 單人挑戰、帶電腦隊友：開房間後自己加電腦、按開始
-  const asked = useRef(false)
+  // 單人挑戰、帶電腦隊友、木樁練習：開房間後自己改選項、加電腦、按開始（每一步等伺服器回了再做下一步）
+  const asked = useRef<'options' | 'bots' | null>(null)
   useEffect(() => {
     const want = practice.current
     if (want === null || !party.connected || !room || !party.isHost) return
@@ -199,15 +202,22 @@ export default function Raid() {
       practice.current = null
       return
     }
-    const bots = room.players.filter((p) => p.bot).length
-    if (bots < want) {
-      if (!asked.current) {
-        asked.current = true
-        party.addBot(want - bots)
+    if (!!room.options.dummy !== want.dummy) {
+      if (asked.current !== 'options') {
+        asked.current = 'options'
+        party.setOptions({ ...room.options, dummy: want.dummy })
       }
       return
     }
-    asked.current = false
+    const bots = room.players.filter((p) => p.bot).length
+    if (bots < want.bots) {
+      if (asked.current !== 'bots') {
+        asked.current = 'bots'
+        party.addBot(want.bots - bots)
+      }
+      return
+    }
+    asked.current = null
     practice.current = null
     party.start()
   }, [party, room])
@@ -268,6 +278,17 @@ export default function Raid() {
           break
         case 'KeyM':
           toggleSound()
+          break
+        case 'KeyT':
+          // 木樁練習：冷卻歸零
+          if (dummyPlay && !menu) gameRef.current?.resetCooldowns()
+          break
+        case 'Digit1':
+        case 'Digit2':
+        case 'Digit3':
+        case 'Digit4':
+          // 木樁練習：直接換流派
+          if (dummyPlay && !menu) swapClass(CLASS_IDS[Number(e.code.slice(5)) - 1])
           break
       }
     }
@@ -338,11 +359,16 @@ export default function Raid() {
     navigate(lobby.code ? lobbyPath(lobby.code) : '/games')
   }
 
-  function startPractice(bots: number) {
+  function startPractice(bots: number, dummy = false) {
     gameRef.current?.unlockAudio()
-    asked.current = false
-    practice.current = bots
+    asked.current = null
+    practice.current = { bots, dummy }
     void party.create()
+  }
+
+  /** 木樁練習：開打後換流派（伺服器換好了會送新的 view 過來） */
+  function swapClass(cls: ClassId) {
+    if (view && view.you !== null && view.players[view.you]?.cls !== cls) party.act({ type: 'class', class: cls })
   }
 
   const inBattle = screen === 'battle' && view !== null
@@ -363,7 +389,7 @@ export default function Raid() {
         }}
       />
 
-      {inBattle && <Hud register={register} names={names} touch={touch} watching={me === null} />}
+      {inBattle && <Hud register={register} names={names} touch={touch} watching={me === null} dummy={view.dummy === true} />}
 
       <div className="raid-top">
         <div className="raid-top-start">
@@ -443,7 +469,7 @@ export default function Raid() {
       {inBattle && !ended && phase === 'countdown' && countdown === null && (
         <div className="raid-intro" role="status">
           <strong>{BOSS_NAME}</strong>
-          <span>即將甦醒</span>
+          <span>{view.dummy ? '木樁練習：不會出招、打不死' : '即將甦醒'}</span>
         </div>
       )}
       {inBattle && !ended && banner && (
@@ -468,7 +494,9 @@ export default function Raid() {
         </button>
       )}
 
-      {live && touch && !menu && me !== null && !meDown && <TouchControls game={gameRef.current} cls={myClass} canRevive={canRevive} />}
+      {live && touch && !menu && me !== null && !meDown && (
+        <TouchControls game={gameRef.current} cls={myClass} canRevive={canRevive} onReset={dummyPlay ? () => gameRef.current?.resetCooldowns() : undefined} />
+      )}
 
       {inBattle && board && view && !ended && (
         <div className="raid-layer raid-center raid-board-layer" onClick={() => setBoard(false)}>
@@ -518,7 +546,17 @@ export default function Raid() {
           onQuality={changeQuality}
           onResume={resume}
           onLeave={leaveRoom}
-          extra={me !== null && <p className="raid-help">你的流派：{CLASSES[myClass].icon} {CLASSES[myClass].name}</p>}
+          extra={
+            dummyPlay ? (
+              <DummyTools cls={myClass} touch={touch} onClass={swapClass} onReset={() => gameRef.current?.resetCooldowns()} />
+            ) : (
+              me !== null && (
+                <p className="raid-help">
+                  你的流派：{CLASSES[myClass].icon} {CLASSES[myClass].name}
+                </p>
+              )
+            )
+          }
         />
       )}
 

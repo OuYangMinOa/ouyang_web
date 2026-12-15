@@ -11,13 +11,30 @@ import { BOSS_NAME, CLASS_IDS, CLASSES, DIFFICULTIES, formatTime, PHASE_NAMES, Q
 
 type RaidRoom = Party<RaidParty>
 
+/** 對局不在進行時送動作，伺服器回的那一句（backend/src/party.rs 的 `act`） */
+const NOT_PLAYING = '現在沒有在對局'
+
+/**
+ * 自己的動作被拒絕時的提示。位置是一直在送的，房主一中止（或結束練習），還在路上的那幾個封包會被伺服器退回來：
+ * 那不是玩家做錯了什麼，不用跳出來
+ */
+function Notice({ party }: { party: RaidRoom }) {
+  return <PartyNotice party={{ notice: party.notice?.message === NOT_PLAYING ? null : party.notice }} />
+}
+
 const DIFFICULTY_NOTE = {
   easy: '巨像的血比較少、出招慢、傷害低；倒下後魂火會讓你自己站起來 2 次（單人 3 次）。',
   normal: '標準的強度；魂火 1 次（單人 2 次）。',
   hard: '巨像的血更多、出招更快、傷害更高，還會多出幾招；多人時沒有魂火，倒下只能靠隊友救（單人 1 次）。',
 } as const
 
-/** 房主選難度；其他人看得到但不能改 */
+const MODES: { value: 'raid' | 'dummy'; label: string }[] = [
+  { value: 'raid', label: '討伐' },
+  { value: 'dummy', label: '木樁練習' },
+]
+const DUMMY_NOTE = '拿來試招式：巨像不會出招也打不死，血打完會補滿。開打後還能換流派、把冷卻歸零，畫面上會算你打了多少。這一局不會自己結束，房主從選單結束練習。'
+
+/** 房主選模式和難度；其他人看得到但不能改 */
 function Options({ party }: { party: RaidRoom }) {
   const room = party.room
   if (!room) return null
@@ -26,14 +43,27 @@ function Options({ party }: { party: RaidRoom }) {
   return (
     <>
       <Segmented
-        label="難度"
-        value={options.difficulty}
-        options={DIFFICULTIES}
-        onChange={(difficulty) => party.setOptions({ ...options, difficulty })}
+        label="模式"
+        value={options.dummy ? 'dummy' : 'raid'}
+        options={MODES}
+        onChange={(mode) => party.setOptions({ ...options, dummy: mode === 'dummy' })}
         disabled={locked}
       />
-      <p className="muted raid-help">{DIFFICULTY_NOTE[options.difficulty]}</p>
-      {!party.isHost && <p className="muted raid-help">難度由房主決定。</p>}
+      {options.dummy ? (
+        <p className="muted raid-help">{DUMMY_NOTE}</p>
+      ) : (
+        <>
+          <Segmented
+            label="難度"
+            value={options.difficulty}
+            options={DIFFICULTIES}
+            onChange={(difficulty) => party.setOptions({ ...options, difficulty })}
+            disabled={locked}
+          />
+          <p className="muted raid-help">{DIFFICULTY_NOTE[options.difficulty]}</p>
+        </>
+      )}
+      {!party.isHost && <p className="muted raid-help">模式和難度由房主決定。</p>}
     </>
   )
 }
@@ -129,7 +159,25 @@ function InProgress({ party, onWatch }: { party: RaidRoom; onWatch: () => void }
   )
 }
 
-/** 選單畫面：還沒進房間時建立／加入（也可以一鍵自己打、帶電腦隊友），進了房間是大廳和聊天 */
+/** 木樁模式的選單多出來的：換流派、把冷卻歸零 */
+export function DummyTools({ cls, touch, onClass, onReset }: { cls: ClassId; touch: boolean; onClass: (cls: ClassId) => void; onReset: () => void }) {
+  return (
+    <>
+      <div className="raid-swap">
+        <Segmented label="流派（木樁練習可以隨時換）" value={cls} options={CLASS_OPTIONS} onChange={onClass} />
+      </div>
+      <button type="button" className="secondary" onClick={onReset}>
+        冷卻歸零{!touch && '（T）'}
+      </button>
+      <p className="muted raid-help">
+        巨像不會出招也打不死；右上角算的是你這一輪打了多少，停手 5 秒後的下一下從頭算。
+        {!touch && '不開選單也可以按 1～4 換流派、T 把冷卻歸零。'}
+      </p>
+    </>
+  )
+}
+
+/** 選單畫面：還沒進房間時建立／加入（也可以一鍵自己打、帶電腦隊友、打木樁），進了房間是大廳和聊天 */
 export function OnlineMenu({
   party,
   touch,
@@ -139,8 +187,8 @@ export function OnlineMenu({
   party: RaidRoom
   touch: boolean
   onWatch: () => void
-  /** 馬上開打：帶幾個電腦隊友 */
-  onPractice: (bots: number) => void
+  /** 馬上開打：帶幾個電腦隊友、是不是木樁練習 */
+  onPractice: (bots: number, dummy?: boolean) => void
 }) {
   if (!party.code) {
     return (
@@ -155,6 +203,9 @@ export function OnlineMenu({
           <button type="button" className="secondary" onClick={() => onPractice(3)} disabled={party.busy}>
             帶 3 個電腦隊友
           </button>
+          <button type="button" className="secondary" onClick={() => onPractice(0, true)} disabled={party.busy}>
+            木樁練習（試招式）
+          </button>
         </PartyEntry>
         <ClassGuide touch={touch} />
       </>
@@ -163,7 +214,7 @@ export function OnlineMenu({
   return (
     <>
       <PartyHeader party={party} shareTitle="一起來打星穹討伐" />
-      <PartyNotice party={party} />
+      <Notice party={party} />
       {party.room?.phase === 'playing' ? (
         <>
           <InProgress party={party} onWatch={onWatch} />
@@ -245,7 +296,7 @@ export function ClassSelect({ party, view, touch, onLeave }: { party: RaidRoom; 
         </details>
         {me === null && <p className="raid-help">你在觀戰，大家選好就開打。</p>}
         {!party.connected && <p className="error">連線中斷，重新連線中…</p>}
-        <PartyNotice party={party} />
+        <Notice party={party} />
         <div className="raid-actions raid-sticky">
           <button type="button" className="secondary" onClick={() => window.confirm('離開這個房間？') && onLeave()}>
             離開
@@ -382,7 +433,7 @@ export function Results({ party, view, onLeave }: { party: RaidRoom; view: RaidV
         )}
         <Scoreboard party={party} view={view} />
         <PartyLobby party={party} options={<Options party={party} />} />
-        <PartyNotice party={party} />
+        <Notice party={party} />
         <details className="raid-details">
           <summary>聊天</summary>
           <ChatBox party={party} />
@@ -419,10 +470,11 @@ export function PauseMenu({
   onLeave: () => void
   extra?: ReactNode
 }) {
+  const dummy = party.view?.dummy === true
   return (
     <div className="raid-layer raid-center">
       <div className="raid-panel raid-pause">
-        <h2>選單</h2>
+        <h2>{dummy ? '選單・木樁練習' : '選單'}</h2>
         <p className="raid-help">線上對戰不會暫停，你的角色還站在原地！</p>
         <button type="button" onClick={onResume}>
           回到對戰
@@ -439,8 +491,12 @@ export function PauseMenu({
         </details>
         <ChatBox party={party} />
         {party.isHost && (
-          <button type="button" className="secondary" onClick={() => window.confirm('中止這一局，大家回到大廳？') && party.abort()}>
-            中止這局
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => window.confirm(dummy ? '結束練習，回到大廳？' : '中止這一局，大家回到大廳？') && party.abort()}
+          >
+            {dummy ? '結束練習' : '中止這局'}
           </button>
         )}
         <button type="button" className="secondary" onClick={() => window.confirm('離開這個房間？') && onLeave()}>
