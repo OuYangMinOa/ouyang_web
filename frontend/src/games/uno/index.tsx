@@ -18,7 +18,7 @@ import {
   type UnoParty,
   type UnoView,
 } from './types'
-import { useMotion, type Motion } from './motion'
+import { isArriving, useMotion, type Motion } from './motion'
 import './uno.css'
 
 type UParty = Party<UnoParty>
@@ -243,6 +243,11 @@ function Board({ party, view }: { party: UParty; view: UnoView }) {
   const myTurn = me !== null && view.turn === me
   const n = view.seats.length
   const motion = useMotion(view)
+  // 抽到能出的那張還在飛過來：等它落進手牌再說抽到了
+  const arriving = view.drawn !== null && isArriving(motion, view.drawn)
+  // 抽到能出為止：抽到第幾張（log 最後一筆就是這次抽牌）
+  const last = view.log.at(-1)
+  const drawCount = last?.type === 'draw' ? last.count : 0
 
   let status: ReactNode
   let tone: 'ok' | 'danger' | 'accent' | undefined
@@ -251,6 +256,10 @@ function Board({ party, view }: { party: UParty; view: UnoView }) {
     const whole = view.result.champion ? '，拿下整場！' : ''
     status = won ? `你出完了，這局你贏${whole || '！'}` : `${name(view.result.winner)} 出完了${whole}`
     tone = me === null || won ? 'ok' : 'danger'
+  } else if ((view.drawing || arriving) && view.turn !== null) {
+    const what = view.options.drawUntil ? `抽到能出為止：第 ${drawCount} 張…` : '抽牌中…'
+    status = myTurn ? what : `${name(view.turn)} ${what}`
+    tone = myTurn ? 'accent' : undefined
   } else if (myTurn) {
     if (view.drawn !== null) status = '抽到能出的牌：要出嗎？'
     else if (view.pending > 0) status = `輪到你：疊上去，或抽 ${view.pending} 張`
@@ -366,7 +375,7 @@ function CatchBar({ party, view, name }: { party: UParty; view: UnoView; name: N
 /** 桌子中間：抽牌堆、桌上的牌、現在的顏色和方向 */
 function Table({ party, view, name, motion }: { party: UParty; view: UnoView; name: NameOf; motion: Motion }) {
   const myTurn = view.you !== null && view.turn === view.you && view.stage === 'play'
-  const canDraw = myTurn && view.drawn === null
+  const canDraw = myTurn && view.drawn === null && !view.drawing
   const last = [...view.log].reverse().find((e) => e.type === 'play')
   // 牌堆的張數也等牌飛出去才減
   const { attach, under, lag, hidden, landing } = motion
@@ -476,6 +485,8 @@ function Hand({
   // 還沒發到的新牌先不畫；正在飛過來的先佔位置、看不見
   const { attach, hidden, landing } = motion
   const shown = hand.filter((c) => !hidden.includes(c))
+  // 抽到能出的那張落進手牌之前，先別讓人決定出不出
+  const arriving = view.drawn !== null && isArriving(motion, view.drawn)
   return (
     <section
       className={`uno-hand-area${myTurn ? ' my-turn' : ''}`}
@@ -488,13 +499,15 @@ function Hand({
         <span>{mySeat.total} 分</span>
         {mySeat.uno && hand.length === 1 && <span className="uno-said">UNO!</span>}
         <span className="muted uno-note">
-          {hand.length === 2
-            ? uno
-              ? '出牌時會一起喊 UNO'
-              : '剩兩張：出牌前先按「UNO!」'
-            : myTurn
-              ? '點亮起來的牌直接出；萬用牌出之前要選顏色'
-              : '等其他人出牌…'}
+          {myTurn && (view.drawing || arriving)
+            ? '一張一張抽，抽到能出的就停'
+            : hand.length === 2
+              ? uno
+                ? '出牌時會一起喊 UNO'
+                : '剩兩張：出牌前先按「UNO!」'
+              : myTurn
+                ? '點亮起來的牌直接出；萬用牌出之前要選顏色'
+                : '等其他人出牌…'}
         </span>
       </div>
       <div className="uno-hand" style={{ '--n': shown.length } as CSSProperties} ref={(el) => attach.hand(el)}>
@@ -505,7 +518,7 @@ function Hand({
               key={card}
               type="button"
               data-card={card}
-              className={`uno-card ${colorClass(card)}${ok ? ' ok' : myTurn ? ' dim' : ''}${card === view.drawn ? ' drawn' : ''}${card === choosing ? ' picked' : ''}${landing.includes(card) ? ' incoming' : ''}`}
+              className={`uno-card ${colorClass(card)}${ok ? ' ok' : myTurn ? ' dim' : ''}${card === view.drawn && !arriving ? ' drawn' : ''}${card === choosing ? ' picked' : ''}${landing.includes(card) ? ' incoming' : ''}`}
               onClick={(e) => tap(card, e.currentTarget)}
               aria-disabled={!ok}
               aria-label={`${cardLabel(card)}${ok ? '（可以出）' : ''}`}
@@ -530,11 +543,11 @@ function Hand({
       )}
       <div className="uno-controls">
         {view.drawn === null ? (
-          <button type="button" onClick={draw} disabled={!myTurn || waiting}>
-            {view.pending > 0 ? `抽 ${view.pending} 張` : '抽牌'}
+          <button type="button" onClick={draw} disabled={!myTurn || waiting || view.drawing}>
+            {view.drawing && myTurn ? '抽牌中…' : view.pending > 0 ? `抽 ${view.pending} 張` : '抽牌'}
           </button>
         ) : (
-          <button type="button" className="secondary" onClick={pass} disabled={!myTurn || waiting}>
+          <button type="button" className="secondary" onClick={pass} disabled={!myTurn || waiting || arriving}>
             不出
           </button>
         )}

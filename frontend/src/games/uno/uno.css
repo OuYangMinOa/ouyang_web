@@ -570,6 +570,18 @@ button.uno-pile:not(:disabled):hover .uno-pile-back {
 .uno-hand .uno-card.picked {
   box-shadow: 0 0 0 3px var(--accent), 0 6px 14px rgb(0 0 0 / 0.25);
 }
+/* 抽到能出的那張落進手牌時跳一下（它也是能出的牌，最後停在 .ok 抬高的位置） */
+.uno-hand .uno-card.drawn {
+  animation: uno-drawn-pop 0.45s ease-out;
+}
+@keyframes uno-drawn-pop {
+  40% {
+    transform: translateY(-18px) scale(1.12);
+  }
+  to {
+    transform: translateY(-8px);
+  }
+}
 .uno-hand .uno-card.incoming {
   visibility: hidden;
 }
@@ -581,6 +593,9 @@ button.uno-pile:not(:disabled):hover .uno-pile-back {
   .uno-hand .uno-card,
   button.uno-pile .uno-pile-back {
     transition: none;
+  }
+  .uno-hand .uno-card.drawn {
+    animation: none;
   }
 }
 
