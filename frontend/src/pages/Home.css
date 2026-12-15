@@ -199,9 +199,13 @@ a.home-item:focus-visible {
   text-align: center;
   color: var(--accent);
 }
+/* 是 h3（給 AI 和搜尋引擎分段用），字級和行高跟著項目，看起來跟一般文字一樣 */
 .home-item-name {
   grid-area: name;
+  margin: 0;
+  font-size: inherit;
   font-weight: 700;
+  line-height: inherit;
   color: var(--text-h);
 }
 .home-item-desc {
@@ -317,8 +321,26 @@ a.home-item:hover .home-item-go {
 .home-foot-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: 8px 24px;
+}
+/* 關於、GitHub：點擊區域至少 40px 高 */
+.home-foot-links {
+  display: flex;
+  gap: 16px;
+}
+.home-foot-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 4px;
+}
+.home-foot-links a:hover {
+  color: var(--accent);
 }
 .home-foot-status {
   display: inline-flex;

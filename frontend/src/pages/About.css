@@ -1,0 +1,52 @@
+/* 關於頁（pages/About.tsx）。打包時 scripts/site-catalog.mjs 寫的靜態版用同樣的 class */
+
+.about {
+  max-width: 44em;
+}
+.about h1 {
+  margin: 0 0 16px;
+  font: 900 clamp(30px, 5vw, 40px) / 1.3 var(--serif);
+  letter-spacing: 0.04em;
+  color: var(--text-h);
+}
+.about h2 {
+  margin: 40px 0 12px;
+  font: 600 22px / 1.4 var(--serif);
+  color: var(--text-h);
+}
+.about p,
+.about li {
+  line-height: 1.8;
+}
+.about-lead {
+  margin: 0;
+  font-size: 17px;
+}
+.about a {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+  text-underline-offset: 4px;
+}
+/* 經歷沿用首頁的樣式（home-profile），連結顏色跟首頁一樣 */
+.about .home-profile dd a {
+  color: inherit;
+}
+.about .home-profile dd a:hover {
+  color: var(--accent);
+}
+
+.about-sources {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.about-sources li + li {
+  margin-top: 8px;
+}
+.about-sources strong {
+  color: var(--text-h);
+}
+
+.about-updated {
+  margin-top: 40px;
+  font-size: 13px;
+}

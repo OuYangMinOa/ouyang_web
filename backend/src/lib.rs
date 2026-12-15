@@ -42,6 +42,7 @@ pub mod music;
 pub mod nav_pins;
 pub mod party;
 pub mod poker;
+pub mod prerender;
 pub mod puyo;
 pub mod puyo_scores;
 pub mod racing;
@@ -79,7 +80,7 @@ use std::{
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Request, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post, put},
@@ -87,10 +88,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::SqlitePool;
-use tower_http::{
-    services::{ServeDir, ServeFile},
-    trace::TraceLayer,
-};
+use tower_http::{services::ServeDir, trace::TraceLayer};
 
 const MAX_MESSAGE_LEN: usize = 500;
 
@@ -409,16 +407,17 @@ pub fn router(state: AppState, static_dir: &Path) -> Router {
         .route("/push/test", post(webpush::test))
         .fallback(api_not_found);
 
-    // 打包時已經把較大的檔案另存一份 .gz（Dockerfile），瀏覽器支援 gzip 就直接送那份
-    let files = ServeDir::new(static_dir)
-        .precompressed_gzip()
-        .fallback(ServeFile::new(static_dir.join("index.html")).precompressed_gzip());
+    // 打包時已經把較大的檔案另存一份 .gz（Dockerfile），瀏覽器支援 gzip 就直接送那份。
+    // 找不到檔案的是前端的路由：回打包時產生的頁面，補上這一頁的 canonical（見 prerender.rs）
+    let prerender = prerender::Prerender::new(static_dir, state.cookie_secure);
+    let files =
+        ServeDir::new(static_dir).precompressed_gzip().fallback(get(prerender::page).with_state(prerender.clone()));
     let spa = Router::new().fallback_service(files).layer(middleware::from_fn(hide_dot_paths));
 
     // 本站的 MCP 伺服器（給別人的 AI 用，見 mcp_server.rs）；瀏覽器打開 /mcp 是前端的 MCP 頁面
-    let index = ServeFile::new(static_dir.join("index.html")).precompressed_gzip();
+    let mcp_page = prerender.clone();
     let mcp = post(mcp_server::post)
-        .get(move |request: Request| mcp_server::get(index.clone(), request))
+        .get(move |request: Request| mcp_server::get(mcp_page.clone(), request))
         .delete(mcp_server::not_allowed)
         .options(mcp_server::preflight);
 
@@ -432,11 +431,17 @@ pub fn router(state: AppState, static_dir: &Path) -> Router {
         // 給搜尋引擎和網站分類的爬蟲（見 crawlers.rs）
         .route("/robots.txt", get(crawlers::robots))
         .route("/sitemap.xml", get(crawlers::sitemap))
+        // 打包時產生的關於頁和給 AI 看的文字檔（見 prerender.rs）
+        .route_service("/about", get(prerender::about).with_state(prerender.clone()))
+        .route_service("/about/", get(prerender::about).with_state(prerender.clone()))
+        .route_service("/llms.txt", get(prerender::llms_txt).with_state(prerender.clone()))
+        .route_service("/index.md", get(prerender::index_md).with_state(prerender))
         .fallback_service(spa)
         // 在 /api 和前端之前攔下 `.env`（含 `/api/.env`），IP 訪問紀錄在外層，所以也會記到
         .layer(middleware::from_fn_with_state(state.clone(), honeypot::intercept))
         .layer(middleware::from_fn_with_state(recorder, access_log::record))
         .layer(TraceLayer::new_for_http())
+        .layer(middleware::from_fn_with_state(state.cookie_secure, security_headers))
         .with_state(state)
 }
 
@@ -523,6 +528,27 @@ async fn hide_dot_paths(request: Request, next: Next) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     }
     next.run(request).await
+}
+
+/// 每個回應都帶的安全性標頭，已經有的（例如回報的圖片自己設的 nosniff）不蓋掉。
+/// - HSTS 只在 HTTPS 的環境（`COOKIE_SECURE=true`）送。`.app` 整個網域本來就在瀏覽器的 HSTS 預載清單裡，
+///   送這個是讓其他工具也看得到；子網域（test.ouyang.app）一樣只走 HTTPS，所以帶 includeSubDomains。
+/// - CSP 只擋用不到的 `<object>` 和 `<base>`：前端有 inline script、wasm、worker 和外部的字型、地圖、直播，
+///   要限制 script 和連線得一個個 APP 檢查過。
+async fn security_headers(State(secure): State<bool>, request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    if secure {
+        headers
+            .entry(header::STRICT_TRANSPORT_SECURITY)
+            .or_insert(HeaderValue::from_static("max-age=63072000; includeSubDomains"));
+    }
+    headers.entry(header::X_CONTENT_TYPE_OPTIONS).or_insert(HeaderValue::from_static("nosniff"));
+    headers.entry(header::REFERRER_POLICY).or_insert(HeaderValue::from_static("strict-origin-when-cross-origin"));
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static("object-src 'none'; base-uri 'self'"));
+    response
 }
 
 /// 本站的網址（https://ouyang.app），從請求的 Host 看；經過 Traefik 的會帶 X-Forwarded-Proto

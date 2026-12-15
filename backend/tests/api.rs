@@ -20,6 +20,33 @@ async fn health_reports_ok() {
     assert_eq!(reply.body["commit"], "test-sha");
 }
 
+/// 每個回應都帶安全性標頭；HSTS 只在 HTTPS 的環境（COOKIE_SECURE=true）送
+#[tokio::test]
+async fn responses_carry_security_headers() {
+    for secure in [true, false] {
+        let mut state = app().await.state;
+        state.cookie_secure = secure;
+        let router = router(state, std::path::Path::new("missing-static-dir"));
+        for path in ["/api/health", "/games"] {
+            let response = router.clone().oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap();
+            let headers = response.headers();
+            let value = |name: header::HeaderName| headers.get(name).map(|v| v.to_str().unwrap().to_owned());
+            assert_eq!(
+                value(header::STRICT_TRANSPORT_SECURITY),
+                secure.then(|| "max-age=63072000; includeSubDomains".to_owned()),
+                "{path} secure={secure}"
+            );
+            assert_eq!(value(header::X_CONTENT_TYPE_OPTIONS).as_deref(), Some("nosniff"), "{path}");
+            assert_eq!(value(header::REFERRER_POLICY).as_deref(), Some("strict-origin-when-cross-origin"), "{path}");
+            assert_eq!(
+                value(header::CONTENT_SECURITY_POLICY).as_deref(),
+                Some("object-src 'none'; base-uri 'self'"),
+                "{path}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn draining_fails_health_but_keeps_serving() {
     let app = app().await;

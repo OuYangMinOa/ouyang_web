@@ -70,7 +70,8 @@ fn plain_text(text: String) -> Response {
     ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response()
 }
 
-fn escape_xml(text: &str) -> String {
+/// XML 和 HTML 屬性都用這個（prerender.rs 補 canonical 也是）
+pub(crate) fn escape_xml(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
