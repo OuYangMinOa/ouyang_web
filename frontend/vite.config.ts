@@ -1,6 +1,10 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
+// 打包那天（台灣時間），程式裡是 import.meta.env.VITE_BUILD_DATE：首頁頁尾的「更新於」和結構化資料的 dateModified。
+// scripts/site-catalog.mjs 透過 Vite 載入 pages/homeContent.ts 時也會跑到這裡，同一次 build 拿到的是同一天
+process.env.VITE_BUILD_DATE ??= new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' })
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],

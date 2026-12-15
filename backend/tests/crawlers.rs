@@ -122,3 +122,62 @@ async fn sitemap_lists_public_pages() {
     let bare = TestApp { router: router(state.clone(), &dir), state };
     assert_eq!(get(&bare, "/sitemap.xml").await.0, StatusCode::NOT_FOUND);
 }
+
+/// 打包時產生的頁面（prerender.rs）：首頁照樣是靜態檔，關於頁有自己的 HTML，其他網址拿到共用的空殼，
+/// 補上自己的 canonical 和 og:url，帶參數和結尾斜線的都指向同一個正式網址
+#[tokio::test]
+async fn every_page_gets_its_own_canonical() {
+    let dir = static_dir("prerender");
+    let home = "<html><head><link rel=\"canonical\" href=\"https://ouyang.app/\" /></head><body>首頁</body></html>";
+    std::fs::write(dir.join("index.html"), home).unwrap();
+    std::fs::create_dir_all(dir.join(".prerender")).unwrap();
+    std::fs::write(
+        dir.join(".prerender/spa.html"),
+        "<html><head>\n    <title>歐陽天地</title>\n  </head><body></body></html>",
+    )
+    .unwrap();
+    std::fs::write(dir.join(".prerender/about.html"), "<title>關於歐陽天地</title>").unwrap();
+    std::fs::write(dir.join(".prerender/llms.txt"), "# 歐陽天地").unwrap();
+    std::fs::write(dir.join(".prerender/index.md"), "# 歐陽明崴").unwrap();
+    let app = app_in("prod", &dir).await;
+
+    // 首頁：打包好的靜態檔，canonical 本來就在裡面
+    assert_eq!(get(&app, "/").await.2, home);
+
+    for (path, url) in [
+        ("/games", "https://ouyang.app/games"),
+        ("/games/", "https://ouyang.app/games"),
+        ("/games/tetris?room=AB12", "https://ouyang.app/games/tetris"),
+        // 瀏覽器打開 /mcp 也是前端的頁面
+        ("/mcp", "https://ouyang.app/mcp"),
+    ] {
+        let (status, kind, body) = get(&app, path).await;
+        assert_eq!((status, kind.as_str()), (StatusCode::OK, "text/html; charset=utf-8"), "{path}");
+        assert!(body.contains(&format!("<link rel=\"canonical\" href=\"{url}\" />")), "{path}：{body}");
+        assert!(body.contains(&format!("<meta property=\"og:url\" content=\"{url}\" />")), "{path}：{body}");
+        assert_eq!(body.matches("rel=\"canonical\"").count(), 1, "{path}：{body}");
+    }
+
+    for path in ["/about", "/about/"] {
+        let (status, _, body) = get(&app, path).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "<title>關於歐陽天地</title>"), "{path}");
+    }
+    assert_eq!(get(&app, "/llms.txt").await, (StatusCode::OK, "text/plain; charset=utf-8".into(), "# 歐陽天地".into()));
+    assert_eq!(
+        get(&app, "/index.md").await,
+        (StatusCode::OK, "text/markdown; charset=utf-8".into(), "# 歐陽明崴".into())
+    );
+    // .prerender 只從上面的路由拿得到，不能當靜態檔直接拿
+    assert_eq!(get(&app, "/.prerender/spa.html").await.0, StatusCode::NOT_FOUND);
+
+    // 這版之前打包的前端沒有 .prerender：每個網址照舊回 index.html，給 AI 的文字檔沒有
+    let old = app_in("prod", &static_dir("prerender-old")).await;
+    for path in ["/games", "/about"] {
+        let (status, kind, body) = get(&old, path).await;
+        assert_eq!(
+            (status, kind.as_str(), body.as_str()),
+            (StatusCode::OK, "text/html", "<!doctype html><title>ouyang.app</title>")
+        );
+    }
+    assert_eq!(get(&old, "/llms.txt").await.0, StatusCode::NOT_FOUND);
+}

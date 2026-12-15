@@ -1447,20 +1447,37 @@ GET  /api/admin/visits/{page}/{session}  那次瀏覽的事件
 
 ## 搜尋引擎與爬蟲
 
-前端是 React 的單頁應用，不跑 JavaScript 的爬蟲（搜尋引擎、公司防火牆替網站分類用的）只拿得到 index.html。
-新網站在防火牆的資料庫裡常被當成「未分類」擋掉，所以讓它們看得出這個網站在做什麼：
+前端是 React 的單頁應用，不跑 JavaScript 的爬蟲（搜尋引擎、AI、公司防火牆替網站分類用的）只拿得到打包好的 HTML。
+新網站在防火牆的資料庫裡常被當成「未分類」擋掉，AI 也只能引用它讀得到的文字，所以讓它們看得出這個網站在做什麼：
 
-- **首頁的靜態內容**：`npm run build` 最後一步（`frontend/scripts/site-catalog.mjs`）把沒登入時的首頁（頁首、自我介紹、作品清單）
-  寫進 `dist/index.html` 的 `#root`。文字跟 `Home.tsx` 共用 `frontend/src/pages/homeContent.ts`，作品清單來自 `apps/registry.ts`，
-  class 也一樣，樣式直接套用。React 載入後 `createRoot` 會換掉它；每個網址回的都是這份 index.html，後面一小段程式在首頁以外先清掉，
-  等 React 畫出那一頁，不會先閃一下首頁。
+- **依頁面產生的 HTML**：`npm run build` 最後一步（`frontend/scripts/site-catalog.mjs`）把 index.html 寫成幾份，
+  每一份的 `<head>` 有自己的標題、說明、canonical、Open Graph（預覽圖是 `frontend/public/og-image.png`）和結構化資料（JSON-LD 的
+  WebSite、Person，首頁再加 WebPage、關於頁加 AboutPage，`dateModified` 是打包那天），`#root` 裡是沒登入時那一頁的內容：
+
+  | 檔案 | 網址 | 內容 |
+  |---|---|---|
+  | `dist/index.html` | `/` | 首頁（頁首、自我介紹、作品清單、頁尾），後端直接當靜態檔送 |
+  | `dist/.prerender/about.html` | `/about` | 關於頁（作者、網站上有什麼、資料來源、技術、聯絡方式） |
+  | `dist/.prerender/spa.html` | 其他網址 | 標題是站名，內容是首頁；後端在 `</head>` 前補上那一頁的 canonical 和 og:url |
+
+  文字跟 `Home.tsx`、`About.tsx` 共用 `frontend/src/pages/homeContent.ts`、`aboutContent.ts`，作品清單來自 `apps/registry.ts`，
+  class 也一樣，樣式直接套用。React 載入後 `createRoot` 會換掉 `#root`；spa.html 後面一小段程式在首頁以外先清掉，
+  等 React 畫出那一頁，不會先閃一下首頁。首頁和關於頁的分頁標題由 `usePageTitle` 設定，離開時換回站名。
+  後端在 `backend/src/prerender.rs`：canonical 去掉參數和結尾斜線（`/games/?x=1` → `https://ouyang.app/games`），
+  主機照請求的 Host；`.prerender` 是點開頭的資料夾，不能當靜態檔直接拿。這版之前打包的前端沒有 `.prerender`，照舊每個網址回 index.html。
+- **`/llms.txt`、`/index.md`**：同一支打包程式產生，給 AI 看的網站簡介和沒登入也能用的頁面清單（[llms.txt](https://llmstxt.org) 格式），
+  以及首頁的 Markdown 版（首頁的 `<link rel="alternate" type="text/markdown">` 指到這裡）。
 - **`/robots.txt`**（`backend/src/crawlers.rs`）：只有正式站（`APP_ENV=prod`）讓人爬，staging 和本機整站擋掉，免得跟正式站重複。
   正式站擋 `/api/`、短網址，以及要登入或權限的 APP 和頁面（從 `site-catalog.json` 來，寫成 `/ai$` 和 `/ai/`，不會擋到同開頭的網址），
   最後附上網站地圖的網址。
-- **`/sitemap.xml`**：首頁、不用登入的 APP、每個小工具和小遊戲、回報與許願，網址的主機照請求的 Host。
+- **`/sitemap.xml`**：首頁、不用登入的 APP、每個小工具和小遊戲、關於、回報與許願，網址的主機照請求的 Host。
   前端還沒 build（沒有 `site-catalog.json`）時回 404。
-- 新增 APP、小工具、小遊戲只要登記進 registry，這三樣都會跟著變。[隱藏頁面](#隱藏頁面)不在功能清單裡，不會出現在網站地圖，
+- 新增 APP、小工具、小遊戲只要登記進 registry，上面這些都會跟著變。[隱藏頁面](#隱藏頁面)不在功能清單裡，不會出現在網站地圖，
   也不寫進 robots.txt（寫了等於告訴大家網址）。
+- **安全性標頭**（`lib.rs` 的 `security_headers`）：每個回應都帶 `X-Content-Type-Options: nosniff`、
+  `Referrer-Policy: strict-origin-when-cross-origin` 和只擋 `<object>`、`<base>` 的 CSP；HTTPS 的環境（`COOKIE_SECURE=true`）
+  再加 HSTS（兩年、含子網域）。CSP 沒有限制 script 和連線：前端有 inline script、wasm、worker 和外部的字型、地圖、直播，要收緊得逐一檢查。
+  不開 :80 的原因見[部署](#不斷線部署traefik--docker-rollout)。
 
 ## 音樂
 

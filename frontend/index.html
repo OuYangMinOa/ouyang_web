@@ -4,8 +4,9 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- 開發時用的標題。打包時 scripts/site-catalog.mjs 依頁面換成這一頁的標題，
+         並補上說明、canonical、Open Graph 和結構化資料（文字在 src/pages/homeContent.ts、aboutContent.ts） -->
     <title>歐陽天地</title>
-    <meta name="description" content="歐陽天地：歐陽明崴的個人平台，Discord 機器人、小工具與陸續上線的 APP。" />
     <!-- Google Fonts 會依 unicode-range 分片，中文字型只下載頁面上用到的字 -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -33,7 +34,7 @@
     </script>
   </head>
   <body>
-    <!-- 打包時 scripts/site-catalog.mjs 把沒登入時的首頁寫進 #root，給不跑 JavaScript 的爬蟲看；React 載入後會換掉 -->
+    <!-- 打包時 scripts/site-catalog.mjs 把沒登入時的首頁（關於頁是關於頁的內容）寫進 #root，給不跑 JavaScript 的爬蟲看；React 載入後會換掉 -->
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

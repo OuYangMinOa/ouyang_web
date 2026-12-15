@@ -29,13 +29,12 @@ use axum::{
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tower::ServiceExt;
-use tower_http::services::ServeFile;
 
 use crate::{
     AppError, AppState,
     ai_builtin::{self, Builtin},
     auth::{self, CurrentUser, token_hash},
+    prerender::Prerender,
     site_origin,
 };
 
@@ -168,8 +167,9 @@ pub async fn post(
     reply.into_response()
 }
 
-/// GET /mcp：瀏覽器打開的是前端的 MCP 頁面；MCP 客戶端要的 SSE 這裡沒有（沒有伺服器主動送的訊息），回 405
-pub async fn get(index: ServeFile, request: Request) -> Response {
+/// GET /mcp：瀏覽器打開的是前端的 MCP 頁面（跟其他前端路由一樣，見 prerender.rs）；
+/// MCP 客戶端要的 SSE 這裡沒有（沒有伺服器主動送的訊息），回 405
+pub async fn get(pages: Prerender, request: Request) -> Response {
     let wants_stream = request
         .headers()
         .get(header::ACCEPT)
@@ -178,10 +178,7 @@ pub async fn get(index: ServeFile, request: Request) -> Response {
     if wants_stream {
         return not_allowed().await;
     }
-    match index.oneshot(request).await {
-        Ok(response) => response.into_response(),
-        Err(never) => match never {},
-    }
+    pages.page(request).await
 }
 
 /// DELETE（舊版結束 session 用）：這裡沒有 session
