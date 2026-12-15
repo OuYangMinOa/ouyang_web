@@ -16,15 +16,20 @@
 //!   - 飛出去的（炎彈、冰稜、電弧、光矢、冰槍、焚天）由施法的人的瀏覽器判斷打中哪裡（頭、核心、手、星屑），
 //!     打中了送 `Action::Hit`。伺服器檢查這一發有沒有放過（冷卻照 `Spell::cd` 數，過了九成就收）、有沒有過期、打了幾下，傷害照表算。
 //!     核心只有露出來的時候（癱瘓、蓄光束）才算弱點。
-//!   - 放在地上或掛在身上的（隕火、炎龍捲、霜壁、永冬、雷印、萬雷、癒光陣、聖盾、復甦聖歌…）伺服器自己算（`Field`）。
+//!   - 放在地上或掛在身上的（隕火、炎龍捲、霜壁、永冬、雷印、萬雷、癒光陣、聖盾、聖裁…）伺服器自己算（`Field`）。
 //!   - 元素反應：火、霜、雷打中會在 boss 身上留幾秒的印記，另一種元素打上去就觸發（融解、蒸發、超載、碎冰、超導），
 //!     混著打傷害比較高；光打在有印記的 boss 上會替全隊回一點血。
+//!   - 補血（光矢、癒光陣、共鳴）補到施法的人自己身上的只有 `SELF_HEAL`，補隊友是原本的量。
 //! - 韌性：打滿（`Boss::stagger`）boss 會癱瘓幾秒，核心露出來、受到的傷害變多。
 //! - 階段：血量掉到 66%、33% 時放一次全場新星（躲進結界才不會被打），之後換下一階段：招式變多、變快。
 //! - 倒下：血歸零就倒下，隊友站在旁邊按住救人鍵幾秒可以拉起來；每個人另外有幾次「魂火」自己爬起來
 //!   （單人比較多）。所有人都倒下就輸了。
 //! - 電腦隊友完全在伺服器上跑（`Bot`）：自己走位、躲預告區、跳環、救人、放技能，
 //!   狀態和真人的一起放在 `tick` 事件裡，用戶端分不出來。
+//! - 木樁模式（`Options::dummy`）：拿來試招式的。boss 醒著但不出招、不轉階段，血打完馬上補滿、沒有時間上限，
+//!   所以這一局不會自己結束（房主中止才回大廳）。打癱照樣會癱（看得到弱點的倍率）。開打後還可以換流派
+//!   （`Action::Class`）、把四招的冷卻歸零（`Action::Reset`），兩個都是最快 `TOOL_EVERY` 一次；同一個人同一種放在場上的東西
+//!   只留最新的一個（`place`），換流派時自己放的全部收掉。補血的數字血滿了也照樣跳，看得出一招補多少。
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -230,6 +235,8 @@ impl Difficulty {
 #[serde(rename_all = "camelCase", default)]
 pub struct Options {
     pub difficulty: Difficulty,
+    /// 木樁模式：boss 不出招也打不死，拿來試招式（說明見檔頭）
+    pub dummy: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -319,7 +326,7 @@ impl Class {
             (Self::Lumen, 1) => spell(10_000.0, 0.0, 0.0, 0, 0.0),
             // 聖盾
             (Self::Lumen, 2) => spell(14_000.0, 0.0, 0.0, 0, 0.0),
-            // 復甦聖歌
+            // 聖裁：一把光槍從天上貫穿 boss（伺服器照時間算），順便把倒下的人拉起來
             (Self::Lumen, _) => spell(40_000.0, 0.0, 0.0, 0, 0.0),
         }
     }
@@ -364,21 +371,25 @@ const TEMPEST_TIME: f64 = 3000.0;
 const TEMPEST_DMG: f64 = 150.0;
 const TEMPEST_STAGGER: f64 = 5.0;
 /// 光矢打中補多少；癒光陣：半徑、多久、每半秒補多少
-const ARROW_HEAL: f64 = 20.0;
+const ARROW_HEAL: f64 = 8.0;
 const HEAL_R: f64 = 7.0;
 const HEAL_TIME: f64 = 7000.0;
-const HEAL_TICK: f64 = 14.0;
+const HEAL_TICK: f64 = 8.0;
+/// 補到自己身上的只有幾成（光矢、癒光陣、共鳴都算）：不然一個人打的時候血永遠是滿的
+const SELF_HEAL: f64 = 0.25;
 /// 聖盾：多遠以內的隊友、擋多少、多久
 const SHIELD_REACH: f64 = 14.0;
 const SHIELD: f64 = 60.0;
 const SHIELD_TIME: f64 = 7000.0;
-/// 復甦聖歌：倒下的人拉起來剩幾成血、站著的人補多少、無敵多久
-const HYMN_REVIVE: f64 = 0.5;
-const HYMN_HEAL: f64 = 70.0;
-const HYMN_IFRAME: f64 = 2500.0;
-/// 復甦聖歌順便打 boss 一下；光矢每幾發一次聖光
-const HYMN_SMITE: f64 = 1000.0;
+/// 聖裁：光槍多久後貫穿 boss、傷害、韌性；倒下的人拉起來剩幾成血
+const VERDICT_DELAY: f64 = 1200.0;
+const VERDICT_DMG: f64 = 1800.0;
+const VERDICT_STAGGER: f64 = 40.0;
+const VERDICT_REVIVE: f64 = 0.5;
+/// 光矢每幾發一次聖光
 const HOLY_EVERY: u32 = 2;
+/// 木樁模式的「冷卻歸零」「換流派」最快多久一次（毫秒）：不然連按就等於沒有冷卻、整個房間都是招式
+const TOOL_EVERY: f64 = 300.0;
 /// 元素印記留多久；兩次反應最少隔多久
 const AURA_TIME: f64 = 4500.0;
 const REACT_EVERY: f64 = 1200.0;
@@ -410,10 +421,12 @@ pub enum Action {
     Hit { hits: Vec<HitReport> },
     /// 對時：伺服器只回給送的人 `{type:"pong", t, clock}`
     Ping { t: f64 },
-    /// 選流派（開打前）
+    /// 選流派（開打前；木樁模式開打後也可以換）
     Class { class: Class },
     /// 選好了
     Ready,
+    /// 木樁模式：自己四招的冷卻歸零
+    Reset,
 }
 
 #[derive(Deserialize, Debug)]
@@ -499,6 +512,8 @@ struct Hero {
     downs: u32,
     revives: u32,
     reactions: u32,
+    /// 木樁模式：上次把冷卻歸零或換流派是什麼時候
+    tool_at: f64,
     bot: Option<Bot>,
 }
 
@@ -538,6 +553,7 @@ impl Hero {
             downs: 0,
             revives: 0,
             reactions: 0,
+            tool_at: f64::NEG_INFINITY,
             bot: None,
         }
     }
@@ -550,6 +566,15 @@ impl Hero {
         self.class = class;
         self.max_hp = class.max_hp();
         self.hp = self.max_hp;
+    }
+
+    /// 木樁模式開打後換流派：血、冷卻重來，還在飛的招式（照舊流派的表算的）、身上的加成和護盾都清掉
+    fn swap_class(&mut self, class: Class) {
+        self.set_class(class);
+        self.cast_at = [f64::NEG_INFINITY; 4];
+        self.casts.clear();
+        (self.heat_until, self.surge, self.surge_until, self.arcs) = (0.0, 0, 0.0, 0);
+        (self.shield, self.shield_until) = (0.0, 0.0);
     }
 
     /// 這一招伺服器收不收：冷卻過了九成就收
@@ -845,6 +870,8 @@ enum FieldKind {
     Blizzard,
     Tempest,
     Heal,
+    /// 聖裁的光槍出手了、還沒貫穿 boss
+    Verdict,
     Dew,
 }
 
@@ -975,7 +1002,14 @@ impl Raid {
         self.select_until = None;
         self.go = ctx.now + COUNTDOWN;
         self.pick_bot_classes(ctx.rng);
-        ctx.system(To::All, "渾天巨像甦醒了！躲開地上的預告、打滿韌性讓它癱瘓，倒下的隊友靠近按住救人鍵拉起來。");
+        ctx.system(
+            To::All,
+            if self.options.dummy {
+                "木樁模式：渾天巨像不會出招也打不死，放心試招式。選單裡可以換流派、把冷卻歸零。"
+            } else {
+                "渾天巨像甦醒了！躲開地上的預告、打滿韌性讓它癱瘓，倒下的隊友靠近按住救人鍵拉起來。"
+            },
+        );
         ctx.changed();
     }
 
@@ -1151,8 +1185,14 @@ impl Raid {
             }
         }
         if self.boss.hp <= 0.0 {
-            self.end(true, clock, ctx);
-            return amount;
+            if !self.options.dummy {
+                self.end(true, clock, ctx);
+                return amount;
+            }
+            // 木樁打不死：血打完馬上補滿
+            self.boss.hp = self.boss.max_hp;
+            ctx.emit(To::All, json!({ "type": "refill" }));
+            ctx.changed();
         }
         // 韌性
         if self.boss.mode != Mode::Stagger && clock >= self.boss.stagger_lock {
@@ -1162,7 +1202,7 @@ impl Raid {
             }
         }
         let ratio = self.boss.hp / self.boss.max_hp;
-        if (self.boss.phase == 1 && ratio <= 0.66) || (self.boss.phase == 2 && ratio <= 0.33) {
+        if !self.options.dummy && ((self.boss.phase == 1 && ratio <= 0.66) || (self.boss.phase == 2 && ratio <= 0.33)) {
             self.boss.shift = true;
         }
         amount
@@ -1248,10 +1288,12 @@ impl Raid {
         }
         let part = if hit.part <= PART_HAND_R { hit.part } else { PART_BODY };
         let done = self.strike(Blow { seat, amount, stagger, element, part, dot: false, crit }, clock, ctx);
-        // 光矢：打中就替血最少的人補血
+        // 光矢：打中就替血最少的人補血（一樣少的話先補自己；木樁模式大家血都是滿的，數字照樣跳在自己身上）
         if done > 0.0 && class == Class::Lumen && slot == 0 {
-            let lowest = (0..self.heroes.len())
-                .filter(|&s| !self.heroes[s].down && self.heroes[s].hp < self.heroes[s].max_hp)
+            let dummy = self.options.dummy;
+            let lowest = std::iter::once(seat)
+                .chain((0..self.heroes.len()).filter(|&s| s != seat))
+                .filter(|&s| !self.heroes[s].down && (dummy || self.heroes[s].hp < self.heroes[s].max_hp))
                 .min_by(|&a, &b| {
                     let ratio = |s: usize| self.heroes[s].hp / self.heroes[s].max_hp;
                     ratio(a).total_cmp(&ratio(b))
@@ -1265,15 +1307,18 @@ impl Raid {
     // ───────────────────────── 玩家的血 ─────────────────────────
 
     fn heal(&mut self, seat: usize, amount: f64, by: Option<usize>) {
+        let dummy = self.options.dummy;
         let h = &mut self.heroes[seat];
         if h.down {
             return;
         }
-        let amount = amount.min(h.max_hp - h.hp);
+        let amount = if by == Some(seat) { amount * SELF_HEAL } else { amount };
+        // 木樁模式沒有東西會打人：血滿了數字也照樣跳，才看得出這一招補多少
+        let amount = if dummy { amount } else { amount.min(h.max_hp - h.hp) };
         if amount <= 0.0 {
             return;
         }
-        h.hp += amount;
+        h.hp = (h.hp + amount).min(h.max_hp);
         self.heals.push([seat as f64, amount.round()]);
         if let Some(by) = by {
             self.heroes[by].healing += amount;
@@ -1341,6 +1386,10 @@ impl Raid {
     /// 在場上放一個東西（隕火、結界、癒光陣…），`time` 毫秒後消失
     #[allow(clippy::too_many_arguments)]
     fn place(&mut self, kind: FieldKind, seat: usize, at: (f64, f64), r: f64, clock: f64, time: f64, ctx: &mut Ctx) {
+        // 木樁模式可以把冷卻歸零：同一個人同一種東西只留最新的一個（平常冷卻都比持續的時間長，不會疊在一起）
+        if self.options.dummy {
+            self.fields.retain(|f| f.seat != seat || f.kind != kind);
+        }
         let id = self.id();
         self.fields.push(Field {
             id,
@@ -1433,28 +1482,16 @@ impl Raid {
                 }
             }
             (Class::Lumen, 3) => {
+                // 聖裁：倒下的人馬上拉起來，光槍過一下才貫穿 boss（`run_fields`）
                 for s in 0..self.heroes.len() {
                     if self.heroes[s].down {
-                        self.raise(s, HYMN_REVIVE, Some(seat), false, clock, ctx);
-                    } else {
-                        self.heal(s, HYMN_HEAL, Some(seat));
+                        self.raise(s, VERDICT_REVIVE, Some(seat), false, clock, ctx);
                     }
-                    let a = &mut self.heroes[s];
-                    a.invuln_until = a.invuln_until.max(clock + HYMN_IFRAME);
                 }
-                self.strike(
-                    Blow {
-                        seat,
-                        amount: HYMN_SMITE,
-                        stagger: 20.0,
-                        element: Element::Light,
-                        part: PART_BODY,
-                        dot: false,
-                        crit: false,
-                    },
-                    clock,
-                    ctx,
-                );
+                self.place(FieldKind::Verdict, seat, (0.0, 0.0), 12.0, clock, VERDICT_DELAY, ctx);
+                if let Some(f) = self.fields.last_mut() {
+                    f.next = f64::MAX;
+                }
             }
             _ => {}
         }
@@ -1803,6 +1840,8 @@ impl Raid {
                     self.boss.until = clock;
                 }
             }
+            // 木樁：醒著，但是不盯人、不出招
+            Mode::Idle if self.options.dummy => {}
             Mode::Idle => {
                 // 慢慢轉向盯上的人
                 if self.boss.target.is_none_or(|s| self.heroes[s].down) {
@@ -1984,6 +2023,25 @@ impl Raid {
             if clock >= self.fields[i].t1 {
                 self.fields.remove(i);
                 ctx.changed();
+                if kind == FieldKind::Verdict {
+                    // 聖裁的光槍貫穿 boss
+                    self.strike(
+                        Blow {
+                            seat,
+                            amount: VERDICT_DMG,
+                            stagger: VERDICT_STAGGER,
+                            element: Element::Light,
+                            part: PART_BODY,
+                            dot: false,
+                            crit: false,
+                        },
+                        clock,
+                        ctx,
+                    );
+                    if self.ended.is_some() {
+                        return;
+                    }
+                }
                 continue;
             }
             if kind == FieldKind::Dew {
@@ -2050,8 +2108,8 @@ impl Raid {
             }
             i += 1;
         }
-        // 星露：每隔一陣子在場上隨機長一顆
-        if clock >= self.next_dew {
+        // 星露：每隔一陣子在場上隨機長一顆（木樁模式沒有人會受傷，不長）
+        if clock >= self.next_dew && !self.options.dummy {
             let n = self.heroes.len() as f64;
             self.next_dew = clock + 22_000.0 / n.sqrt();
             if self.fields.iter().filter(|f| f.kind == FieldKind::Dew).count() < DEW_MAX {
@@ -2461,13 +2519,13 @@ impl Raid {
             if let Some(slot) = pick {
                 casts.push(slot);
             }
-            // 大招冷卻好了：補師等有人倒下或大家血少，其他人等 boss 癱瘓（等太久就直接放）
+            // 大招冷卻好了：等 boss 癱瘓（等太久就直接放）；聖裁會把倒下的人拉起來，有人倒下就馬上放
             if ready(3) {
                 let since = *bot.ult_since.get_or_insert(clock);
-                let now = match me.class {
-                    Class::Lumen => fallen > 0 || hurt >= self.heroes.len().div_ceil(2),
-                    _ => self.staggered() || self.boss.exposed || clock - since > 9000.0,
-                };
+                let now = self.staggered()
+                    || self.boss.exposed
+                    || clock - since > 9000.0
+                    || (me.class == Class::Lumen && fallen > 0);
                 if now {
                     bot.ult_since = None;
                     casts.push(3);
@@ -2611,7 +2669,14 @@ impl PartyGame for Raid {
             })
             .collect();
         let max_hp = (BOSS_HP * PARTY_HP[n - 1] * options.difficulty.hp()).round();
-        ctx.system(To::All, format!("新的討伐：{} 秒內選好流派，大家都準備好就開始！", SELECT.as_secs()));
+        ctx.system(
+            To::All,
+            format!(
+                "{}：{} 秒內選好流派，大家都準備好就開始！",
+                if options.dummy { "木樁模式" } else { "新的討伐" },
+                SELECT.as_secs()
+            ),
+        );
         ctx.changed();
         Self {
             game: previous.map_or(1, |p| p.game + 1),
@@ -2679,13 +2744,39 @@ impl PartyGame for Raid {
         match action {
             Action::Class { class } => {
                 if !selecting {
-                    return Err("已經開打了，這局不能換流派".into());
+                    if !self.options.dummy {
+                        return Err("已經開打了，這局不能換流派".into());
+                    }
+                    // 木樁模式開打後也能換：舊流派放在場上的東西一起收掉
+                    let h = &mut self.heroes[seat];
+                    if h.class != class && !h.down && clock - h.tool_at >= TOOL_EVERY {
+                        h.tool_at = clock;
+                        h.swap_class(class);
+                        self.fields.retain(|f| f.seat != seat || f.kind == FieldKind::Dew);
+                        ctx.changed();
+                    } else {
+                        ctx.quiet();
+                    }
+                    return Ok(());
                 }
                 if self.ready[seat] {
                     return Err("已經按了準備好，不能再換".into());
                 }
                 self.heroes[seat].set_class(class);
                 ctx.changed();
+                Ok(())
+            }
+            Action::Reset => {
+                if !self.options.dummy {
+                    return Err("只有木樁模式可以把冷卻歸零".into());
+                }
+                // 還在飛的招式不動，只是四招都可以再放；大招那一條（`tick` 的 hp）下一個 tick 自己會更新
+                ctx.quiet();
+                let h = &mut self.heroes[seat];
+                if !selecting && clock - h.tool_at >= TOOL_EVERY {
+                    h.tool_at = clock;
+                    h.cast_at = [f64::NEG_INFINITY; 4];
+                }
                 Ok(())
             }
             Action::Ready => {
@@ -2769,7 +2860,7 @@ impl PartyGame for Raid {
                 let hope = self.heroes.iter().any(|h| !h.down || h.rise_at.is_some());
                 if !hope {
                     self.end(false, clock, ctx);
-                } else if clock >= LIMIT {
+                } else if clock >= LIMIT && !self.options.dummy {
                     ctx.system(To::All, "時間到，星穹崩落了…");
                     self.end(false, clock, ctx);
                 }
@@ -2873,6 +2964,7 @@ impl PartyGame for Raid {
         json!({
             "game": self.game,
             "difficulty": self.options.difficulty,
+            "dummy": self.options.dummy,
             "startsIn": self.go.saturating_duration_since(now).as_millis() as u64,
             // 伺服器現在的比賽時間（毫秒，開打前是負的）；結算後停在結算的時間
             "clock": clock.round(),
@@ -2952,7 +3044,7 @@ mod tests {
         let now = Instant::now();
         let mut g = {
             let mut ctx = test_ctx(now, &mut rng, &seats, &mut out);
-            Raid::start(&Options { difficulty }, None, &mut ctx)
+            Raid::start(&Options { difficulty, dummy: false }, None, &mut ctx)
         };
         g.select_until = None;
         g.go = now;
@@ -3408,14 +3500,16 @@ mod tests {
         tick(&mut g, &seats, &mut rng, 950.0);
         assert_eq!(g.heroes[2].hp, before + HEAL_TICK);
         assert!(g.heroes[0].healing >= HEAL_TICK);
-        // 復甦聖歌把倒下的人拉起來、站著的人補血（大招不用存，冷卻好了就能放）
+        // 聖裁把倒下的人拉起來（大招不用存，冷卻好了就能放）；站著的人不補血、也不會變無敵
         g.hurt_for_test(1, 999.0, 1000.0, &seats, &mut rng);
         assert!(g.heroes[1].down);
         let before = g.heroes[2].hp;
         act(&mut g, &seats, &mut rng, 0, 1100.0, cast(3, 3));
         assert!(!g.heroes[1].down);
         assert_eq!(g.heroes[1].hp, 60.0);
-        assert_eq!(g.heroes[2].hp, (before + HYMN_HEAL).min(g.heroes[2].max_hp));
+        assert_eq!(g.heroes[2].hp, before);
+        g.hurt_for_test(2, 10.0, 1150.0, &seats, &mut rng);
+        assert_eq!(g.heroes[2].hp, before - (10.0f64 * 1.35 * 0.4).round());
         assert_eq!(g.heroes[0].ult(1100.0), 0.0);
         // 冷卻中放不出來
         let out = act(&mut g, &seats, &mut rng, 0, 1200.0, cast(3, 4));
@@ -3423,10 +3517,137 @@ mod tests {
     }
 
     #[test]
+    fn the_verdict_lands_after_a_delay() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        g.heroes[0].set_class(Class::Lumen);
+        let full = g.boss.hp;
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 1000.0, cast(3, 1))));
+        // 光槍還在天上：場上有一個「聖裁」，boss 還沒扣血
+        assert_eq!(g.view(Some(0), at(&g, 1000.0))["fields"][0]["k"], "verdict");
+        tick(&mut g, &seats, &mut rng, 1000.0 + VERDICT_DELAY - 100.0);
+        assert_eq!(g.boss.hp, full);
+        // 貫穿：一下很重的光屬性傷害、一大截韌性，只打一次
+        let out = tick(&mut g, &seats, &mut rng, 1000.0 + VERDICT_DELAY);
+        assert_eq!(g.boss.hp, full - VERDICT_DMG);
+        assert_eq!(tick_event(&out)["d"], json!([[0.0, 0.0, VERDICT_DMG, 3.0, 0.0, 0.0]]));
+        assert_eq!(g.boss.stagger, VERDICT_STAGGER);
+        assert!(g.fields.is_empty());
+        tick(&mut g, &seats, &mut rng, 1000.0 + VERDICT_DELAY + 600.0);
+        assert_eq!(g.boss.hp, full - VERDICT_DMG);
+        assert_eq!(g.heroes[0].damage, VERDICT_DMG);
+    }
+
+    /// 木樁模式的一局（單人、已經開打）
+    fn dummy_game() -> (Raid, Vec<SeatInfo>, Rng) {
+        let (mut g, seats, rng) = game(mixed(1, 0), Difficulty::Normal);
+        g.options.dummy = true;
+        (g, seats, rng)
+    }
+
+    #[test]
+    fn the_dummy_never_attacks_and_never_dies() {
+        let (mut g, seats, mut rng) = dummy_game();
+        (g.boss.until, g.next_dew) = (0.0, 0.0);
+        assert_eq!(g.view(Some(0), at(&g, 0.0))["dummy"], true);
+        // 過了時間上限還在：不出招、沒有危險區、沒有星露、沒有人受傷
+        let mut t = 0.0;
+        while t <= LIMIT + 5000.0 {
+            tick(&mut g, &seats, &mut rng, t);
+            assert!(g.boss.atk.is_none() && g.zones.is_empty() && g.fields.is_empty(), "{t}");
+            t += 500.0;
+        }
+        assert!(!g.finished());
+        assert_eq!(g.heroes[0].hp, 100.0);
+        assert_eq!(g.boss.phase, 1);
+        // 血打完馬上補滿，不轉階段、不結算
+        g.boss.hp = 50.0;
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, t, cast(0, 1))));
+        let out = act(&mut g, &seats, &mut rng, 0, t + 50.0, hit(1, PART_BODY));
+        assert!(out.events().iter().any(|(_, e)| e["type"] == "refill"));
+        assert_eq!(g.boss.hp, g.boss.max_hp);
+        assert!(!g.finished() && !g.boss.shift);
+        assert_eq!(g.heroes[0].damage, primary(Class::Pyro));
+        // 打癱照樣會癱
+        g.boss.stagger = g.boss.stagger_max - 1.0;
+        act(&mut g, &seats, &mut rng, 0, t + 2000.0, cast(0, 2));
+        act(&mut g, &seats, &mut rng, 0, t + 2050.0, hit(2, PART_BODY));
+        assert!(g.staggered());
+    }
+
+    #[test]
+    fn the_dummy_lets_you_swap_class_and_reset_cooldowns() {
+        let (mut g, seats, mut rng) = dummy_game();
+        let meteors = |g: &Raid| g.fields.iter().filter(|f| f.kind == FieldKind::Meteor).count();
+        // 放了天隕：冷卻中
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 1000.0, cast(1, 1))));
+        assert!(!was_cast(&act(&mut g, &seats, &mut rng, 0, 1100.0, cast(1, 2))));
+        // 冷卻歸零：馬上可以再放；同一個人同一種東西只留最新的那一個
+        act(&mut g, &seats, &mut rng, 0, 1200.0, Action::Reset);
+        assert_eq!(g.view(Some(0), at(&g, 1200.0))["players"][0]["cd"], json!([0.0, 0.0, 0.0, 0.0]));
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 1250.0, cast(1, 3))));
+        assert_eq!(meteors(&g), 1);
+        // 連按沒有用：太快的那一次不算
+        act(&mut g, &seats, &mut rng, 0, 1200.0 + TOOL_EVERY - 50.0, Action::Reset);
+        assert!(!was_cast(&act(&mut g, &seats, &mut rng, 0, 1460.0, cast(1, 4))));
+        act(&mut g, &seats, &mut rng, 0, 1200.0 + TOOL_EVERY, Action::Reset);
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 1510.0, cast(1, 5))));
+        assert_eq!(meteors(&g), 1);
+        // 開打後換流派：血和冷卻照新的流派重來，舊流派還在飛的、放在場上的都收掉
+        act(&mut g, &seats, &mut rng, 0, 2000.0, Action::Class { class: Class::Cryo });
+        assert_eq!(g.heroes[0].class, Class::Cryo);
+        assert_eq!((g.heroes[0].hp, g.heroes[0].max_hp), (120.0, 120.0));
+        assert!(g.heroes[0].casts.is_empty() && g.fields.is_empty());
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 2100.0, cast(3, 6))));
+        // 換得太快的那一次也不算
+        act(&mut g, &seats, &mut rng, 0, 2100.0, Action::Class { class: Class::Storm });
+        assert_eq!(g.heroes[0].class, Class::Cryo);
+        // 補血的數字血滿了也照樣跳（看得出一招補多少），血不會超過上限
+        act(&mut g, &seats, &mut rng, 0, 2500.0, Action::Class { class: Class::Lumen });
+        assert!(g.fields.is_empty());
+        act(&mut g, &seats, &mut rng, 0, 2600.0, cast(0, 7));
+        act(&mut g, &seats, &mut rng, 0, 2650.0, hit(7, PART_BODY));
+        assert_eq!(g.heals, vec![[0.0, ARROW_HEAL * SELF_HEAL]]);
+        assert_eq!(g.heroes[0].hp, 100.0);
+    }
+
+    #[test]
+    fn healing_yourself_is_much_weaker() {
+        let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Normal);
+        g.heroes[0].set_class(Class::Lumen);
+        for s in 0..2 {
+            act(&mut g, &seats, &mut rng, s, 0.0, state(10.0 + s as f64, 10.0, 0.0, 1));
+        }
+        // 只有自己受傷：光矢補在自己身上，只有四分之一
+        g.heroes[0].hp = 50.0;
+        act(&mut g, &seats, &mut rng, 0, 0.0, cast(0, 1));
+        act(&mut g, &seats, &mut rng, 0, 50.0, hit(1, PART_BODY));
+        assert_eq!(g.heroes[0].hp, 50.0 + ARROW_HEAL * SELF_HEAL);
+        // 癒光陣：站在裡面的隊友照原本的量補，自己還是四分之一
+        g.heroes[1].hp = 50.0;
+        act(&mut g, &seats, &mut rng, 0, 100.0, cast(1, 2));
+        tick(&mut g, &seats, &mut rng, 650.0);
+        assert_eq!(g.heroes[1].hp, 50.0 + HEAL_TICK);
+        assert_eq!(g.heroes[0].hp, 50.0 + (ARROW_HEAL + HEAL_TICK) * SELF_HEAL);
+        assert_eq!(g.heroes[0].healing, ARROW_HEAL * SELF_HEAL + HEAL_TICK + HEAL_TICK * SELF_HEAL);
+    }
+
+    #[test]
+    fn only_the_dummy_mode_allows_swapping_and_resetting() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        act(&mut g, &seats, &mut rng, 0, 1000.0, cast(3, 1));
+        let mut out = Outbox::default();
+        let mut ctx = test_ctx(at(&g, 1500.0), &mut rng, &seats, &mut out);
+        assert!(g.act(0, Action::Reset, &mut ctx).is_err());
+        assert!(g.act(0, Action::Class { class: Class::Cryo }, &mut ctx).is_err());
+        assert_eq!(g.heroes[0].class, Class::Pyro);
+        assert!(!was_cast(&act(&mut g, &seats, &mut rng, 0, 2000.0, cast(3, 2))));
+    }
+
+    #[test]
     fn the_ultimate_is_on_a_cooldown() {
         let (mut g, seats, mut rng) = game(mixed(2, 0), Difficulty::Normal);
         g.heroes[0].set_class(Class::Lumen);
-        // 復甦聖歌的冷卻 40 秒，和用戶端一樣
+        // 聖裁的冷卻 40 秒，和用戶端一樣
         let cd = Class::Lumen.spell(3).cd;
         assert_eq!(cd, 40_000.0);
         let shown = |g: &Raid, now: Instant| g.view(Some(0), now)["players"][0]["ult"].as_f64().unwrap();
@@ -3707,7 +3928,7 @@ mod tests {
         let now = Instant::now();
         let mut g = {
             let mut ctx = test_ctx(now, &mut rng, &seats, &mut out);
-            Raid::start(&Options { difficulty }, None, &mut ctx)
+            Raid::start(&Options { difficulty, dummy: false }, None, &mut ctx)
         };
         g.select_until = None;
         g.go = now;
@@ -3739,9 +3960,11 @@ mod tests {
     }
 
     /// 調數值用：`cargo test --release raid::tests::balance -- --ignored --nocapture`
+    /// （每種組合預設打 8 場；要準一點就設環境變數 `RAID_RUNS=200`）
     #[test]
     #[ignore]
     fn balance() {
+        let count: usize = std::env::var("RAID_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
         let parties: [&[Class]; 6] = [
             &[Class::Pyro],
             &[Class::Cryo],
@@ -3752,7 +3975,7 @@ mod tests {
         ];
         for difficulty in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
             for party in parties {
-                let runs: Vec<_> = (0..8).map(|_| simulate(party, difficulty)).collect();
+                let runs: Vec<_> = (0..count).map(|_| simulate(party, difficulty)).collect();
                 let wins = runs.iter().filter(|r| r.0).count();
                 let secs = runs.iter().map(|r| r.1).sum::<f64>() / runs.len() as f64;
                 let downs = runs.iter().map(|r| f64::from(r.2)).sum::<f64>() / runs.len() as f64;
