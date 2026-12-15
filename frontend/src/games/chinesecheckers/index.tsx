@@ -442,9 +442,12 @@ function MovingPiece({ seat, path, onDone }: { seat: number; path: Point[]; onDo
     const hop = segs > 1 || Math.hypot(frames[1].x - frames[0].x, frames[1].y - frames[0].y) > 1.5 * U
     const per = hop ? 190 : 230
     const total = per * segs
-    const start = performance.now()
+    // 從第一個畫面的時間算起：requestAnimationFrame 給的是畫面開始的時間，常常比這裡的 performance.now() 還早
+    // （主執行緒忙的時候幾乎每次），拿 performance.now() 當起點會算出負的進度，讀 frames[-1] 出錯、棋卡在起點
+    let start: number | undefined
     let raf = 0
     const frame = (now: number) => {
+      start ??= now
       const t = Math.min(1, (now - start) / total)
       const pos = t * segs
       const i = Math.min(segs - 1, Math.floor(pos))
