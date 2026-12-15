@@ -219,7 +219,8 @@ export function PartyHeader({
 }
 
 /**
- * 大廳（結算時在「房間設定」對話框裡開下一局）：名單、房主操作、遊戲的選項。
+ * 大廳：名單、房主操作、遊戲的選項。結算時 3D 遊戲接在結果下面；其他派對遊戲是 `PartyAgain` 的「房間設定」對話框，
+ * 給房主以外的人在下一局前換上場／觀戰（房主按「回到大廳」帶大家回來）。
  * `options` 是遊戲自己的選項表單（不是房主時請畫成唯讀），`hint` 放人數的說明。
  * 寬的時候左邊是名單和「開始」、右邊是選項，不用捲就按得到「開始」；窄的時候排成一欄，「開始」黏在畫面最下面。
  */
@@ -336,8 +337,9 @@ export function PartyLobby({
 
 /**
  * 一局結束（結算）：遊戲自己的結果照樣畫在桌上，畫面最下面浮出一條「這局結束了」。
- * 房主按「再來一局」直接用同樣的選項開下一局；要改選項、加電腦、換成觀戰就按「房間設定」，`lobby`（`PartyLobby`）在對話框裡打開。
- * 開了下一局這條和對話框就一起收掉。
+ * 房主按「回到大廳」大家一起回到大廳（改選項、加電腦、換上場／觀戰），按「再來一局」直接用同樣的選項開下一局。
+ * 其他人等房主決定；想在下一局前換成觀戰就按「房間設定」，`lobby`（`PartyLobby`）在對話框裡打開。
+ * 開了下一局或回到大廳，這條和對話框就一起收掉。
  */
 export function PartyAgain({ party, lobby }: { party: AnyParty; lobby: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -346,7 +348,7 @@ export function PartyAgain({ party, lobby }: { party: AnyParty; lobby: ReactNode
   if (!room || room.phase !== 'results') return null
   const { waiting } = seating(room)
   let note = '這局結束了'
-  if (!isHost) note = '這局結束了，等房主開下一局…'
+  if (!isHost) note = '這局結束了，等房主回到大廳或開下一局…'
   else if (waiting > 0) note = `這局結束了，還差 ${waiting} 人上場`
   const close = () => dialog.current?.close()
 
@@ -361,12 +363,18 @@ export function PartyAgain({ party, lobby }: { party: AnyParty; lobby: ReactNode
       >
         <p>{note}</p>
         <div className="party-again-actions">
-          <button type="button" className="secondary" onClick={() => dialog.current?.showModal()}>
-            房間設定
-          </button>
-          {isHost && (
-            <button type="button" onClick={party.start} disabled={waiting > 0 || !party.connected}>
-              再來一局
+          {isHost ? (
+            <>
+              <button type="button" className="secondary" onClick={party.abort} disabled={!party.connected}>
+                回到大廳
+              </button>
+              <button type="button" onClick={party.start} disabled={waiting > 0 || !party.connected}>
+                再來一局
+              </button>
+            </>
+          ) : (
+            <button type="button" className="secondary" onClick={() => dialog.current?.showModal()}>
+              房間設定
             </button>
           )}
         </div>
