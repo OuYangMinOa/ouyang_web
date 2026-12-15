@@ -79,6 +79,8 @@ export type Net = {
   cast: (c: { slot: number; id: number; o: number[]; dir: number[]; p?: number[] }) => void
   hits: (hits: HitReport[]) => void
   ping: (t: number) => void
+  /** 木樁模式：四招的冷卻歸零 */
+  reset: () => void
 }
 
 export type MarkKind = 'ally' | 'down' | 'safe' | 'add' | 'dew'
@@ -129,6 +131,11 @@ export type HudFrame = {
   }
   seats: HudSeat[]
   marks: HudMark[]
+  /**
+   * 木樁模式的統計（只算自己打的這一輪）：總共、每秒、最重的一下、打了幾秒；`live` 是這一輪還在算
+   * （隔幾秒沒打就停住，下一下從頭算）。不是木樁模式時 `on` 是 false
+   */
+  dummy: { on: boolean; total: number; dps: number; top: number; secs: number; live: boolean }
 }
 
 export type BattleSetup = { view: RaidView; viewAt: number; names: string[] }
@@ -169,6 +176,9 @@ const AUTO_STEPS = [
 ]
 const MARKS = 12
 const NUMBERS = 44
+/** 木樁模式：隔多久（毫秒）沒打到就算下一輪；「冷卻歸零」最快多久按一次（伺服器是 0.3 秒，留寬一點） */
+const TALLY_GAP = 5000
+const RESET_EVERY = 700
 const FOV = 62
 const CAM_DIST = 6.4
 const SHOULDER = 0.95
@@ -184,8 +194,7 @@ function guessQuality(): Quality {
 /** 每個流派的顏色、腳下法陣的多邊形有幾個邊 */
 const PAL: Record<ClassId, Palette> = { pyro: FIRE, cryo: FROST, storm: STORM, lumen: LIGHT }
 const SIDES: Record<ClassId, number> = { pyro: 5, cryo: 6, storm: 4, lumen: 8 }
-/** 聖歌的光翼：一根很長的羽毛，從根部往外張開 */
-/** 光翼的羽毛：不透明的金色（純發光的話從背後看是一整片白） */
+/** 聖裁的光翼：一根很長的羽毛，從根部往外張開；不透明的金色（純發光的話從背後看是一整片白） */
 const FEATHER: Look = { ...LOOK.petal, aspect: 5.2, anchor: 1, gravity: -0.25, drag: 1.2, spin: 0, occlude: 0.9 }
 const WING = { hot: new Color(0xffe07a).multiplyScalar(1.25), mid: new Color(0xff9a10).multiplyScalar(0.95) }
 const DOWN = new Vector3(0, -1, 0)
@@ -285,6 +294,9 @@ export class RaidGame {
   private dashT = 0
   private readonly dashDir = new Vector3()
   private readyAt = [0, 0, 0, 0]
+  /** 木樁模式：自己這一輪打了多少、最重的一下、第一下和最後一下的比賽時間；上次把冷卻歸零的時間（真實時間） */
+  private readonly tally = { total: 0, top: 0, first: -1, last: -1 }
+  private resetAt = -1e9
   private castId = 0
   private queued = -1
   private queuedT = 0
@@ -357,6 +369,7 @@ export class RaidGame {
     boss: { hp: 1, maxHp: 1, stagger: 0, staggerMax: 1, staggerLeft: 0, phase: 1, exposed: false, immune: false, atk: null, atkK: 0, status: [0, 0, 0, 0, 0, 0] },
     seats: [],
     marks: Array.from({ length: MARKS }, () => ({ on: false, kind: 'ally' as MarkKind, seat: 0, x: 0, y: 0, off: false, angle: 0, k: 0 })),
+    dummy: { on: false, total: 0, dps: 0, top: 0, secs: 0, live: false },
   }
 
   private readonly v1 = new Vector3()
@@ -411,6 +424,10 @@ export class RaidGame {
       this.pulse = 1
     }
     this.fields = new Fields(this.scene, this.tele, this.fx, this.vfx, this.post, this.audio)
+    this.fields.origin = (seat, out) => {
+      const s = this.seats[seat]
+      return s ? out.set(s.body.x, s.body.y, s.body.z) : null
+    }
     this.adds = new Adds(this.scene, this.tele, this.fx, this.vfx, this.post, this.audio)
     this.spells = new Spells(this.scene, this.fx, this.vfx, this.post, this.audio, {
       boss: () => (this.deadT < 0 ? this.boss : null),
@@ -707,6 +724,8 @@ export class RaidGame {
     this.dashT = 0
     this.readyAt = [0, 0, 0, 0]
     this.ultReady = true
+    this.tally.first = -1
+    this.tally.total = this.tally.top = 0
     const left = me !== null && view.clock > 0 ? view.players[me]?.cd : undefined
     if (left) {
       // 重新整理後接著打：四招的冷卻照伺服器說的各還剩多久接著算
@@ -773,7 +792,9 @@ export class RaidGame {
     view.players.forEach((p, seat) => {
       const s = this.seats[seat]
       if (!s) return
+      const swapped = !first && s.cls !== p.cls
       this.setClass(s, p.cls)
+      if (swapped) this.onSwap(seat, s)
       s.hp = p.hp
       s.maxHp = p.maxHp
       s.shield = p.shield
@@ -913,7 +934,58 @@ export class RaidGame {
         }
         break
       }
+      case 'refill': {
+        // 木樁的血打完了：一圈綠光、補滿（血量跟著下一個 tick 來）
+        const core = this.boss.core
+        this.boss.flash(0.6)
+        this.vfx.pop(core, 9, HEAL, 0.5)
+        this.fx.ring(this.v1.set(core.x, 0.4, core.z), 2, 26, 0.8, 0x4dff80, { width: 0.3, glow: 2.4 })
+        this.emit({ type: 'toast', text: '巨像的血打完了：補滿' })
+        break
+      }
     }
+  }
+
+  /** 木樁模式開打後有人換了流派：身上炸一圈新流派的光；自己的話冷卻、統計都重來 */
+  private onSwap(seat: number, s: Seat) {
+    const cls = s.cls
+    const pal = PAL[cls]
+    this.spells.stop(seat)
+    const at = s.rig.chest(this.v1)
+    this.fx.explode(at, CLASSES[cls].color, 1.4, { sparks: 30 })
+    this.vfx.pop(at, 2.8, pal, 0.4)
+    this.vfx.castCircle(s.body.x, s.body.z, pal, SIDES[cls], false)
+    this.vfx.glints(at, 6, 1.6, pal, 0.7)
+    this.fx.ring(this.v2.set(s.body.x, 0.2, s.body.z), 0.4, 3.2, 0.5, CLASSES[cls].color, { width: 0.25 })
+    s.rig.cast('raise')
+    if (seat !== this.me) return
+    this.readyAt = [0, 0, 0, 0]
+    this.ultReady = true
+    this.channelT = 0
+    this.queued = -1
+    this.tally.first = -1
+    this.tally.total = this.tally.top = 0
+    this.emit({ type: 'toast', text: `換成${CLASSES[cls].name}：${CLASSES[cls].spells.map((x) => x.name).join('、')}` })
+  }
+
+  /** 木樁模式：四招的冷卻歸零、統計重來；回傳有沒有做（不是木樁模式、按太快都不做） */
+  resetCooldowns(): boolean {
+    const me = this.me
+    const now = performance.now()
+    if (this.mode !== 'battle' || this.phase !== 'battle' || me === null || !this.net || !this.view?.dummy || now - this.resetAt < RESET_EVERY) return false
+    this.resetAt = now
+    this.net.reset()
+    this.readyAt = [0, 0, 0, 0]
+    this.ultReady = true
+    this.tally.first = -1
+    this.tally.total = this.tally.top = 0
+    const s = this.seats[me]
+    const pal = PAL[s.cls]
+    this.fx.ring(this.v1.set(s.body.x, 0.2, s.body.z), 0.4, 3.4, 0.45, CLASSES[s.cls].color, { width: 0.25, glow: 2.4 })
+    this.vfx.glints(s.rig.chest(this.v2), 6, 1.6, pal, 0.7)
+    this.audio.ready()
+    this.emit({ type: 'toast', text: '冷卻歸零' })
+    return true
   }
 
   private nameOf(seat: number): string {
@@ -984,6 +1056,18 @@ export class RaidGame {
   private onDamage(r: number[]) {
     const [seat, target, amount, element, mark, part] = r
     const mine = seat === this.me
+    if (mine && this.view?.dummy) {
+      // 木樁模式的統計：隔太久沒打到就從頭算
+      const t = this.tally
+      const clock = this.clock.now()
+      if (t.first < 0 || clock - t.last > TALLY_GAP) {
+        t.first = clock
+        t.total = t.top = 0
+      }
+      t.total += amount
+      t.top = Math.max(t.top, amount)
+      t.last = clock
+    }
     const pos = target === 0 ? this.boss.partPos(part, this.v1) : this.adds.position(target, this.v1)
     if (!pos) return
     const hitter = this.seats[seat]?.body
@@ -1365,59 +1449,35 @@ export class RaidGame {
             vfx.glints(at, 5, 1.6, pal, 0.7)
           }
           if (local) fx.shake(0.3)
-        } else this.hymn(s, local)
+        } else this.verdict(s)
         break
     }
   }
 
   /**
-   * 復甦聖歌：天上兩圈光環、每個人身上一道光柱、施法的人背後張開一對光翼；
-   * 慢半拍一道巨大的聖光砸在巨像身上，周圍再落下一圈光柱
+   * 聖裁出手的那一下：施法的人背後張開一對光翼，巨像頭上亮起一圈巨大的法陣，整個場地染上一層金色。
+   * 光槍本身（從法陣門滑出來、蓄力、貫穿巨像）由 zones.ts 照伺服器的時間畫，每個人看到的才會同步
    */
-  private hymn(s: Seat, local: boolean) {
+  private verdict(s: Seat) {
     const fx = this.fx
     const vfx = this.vfx
-    const post = this.post
     const pal = LIGHT
-    vfx.sigil(this.v4.set(0, 44, 0), DOWN, 38, 3, pal, { sides: 8, spin: 0.6, reveal: 0.6 })
-    vfx.sigil(this.v4.set(0, 40, 0), DOWN, 22, 2.8, pal, { sides: 4, spin: -1, reveal: 0.5 })
-    for (const ally of this.seats) vfx.holy(this.v4.set(ally.body.x, 0, ally.body.z), 1.2, { height: 50, life: 1.1 })
+    vfx.sigil(this.v4.set(0, 44, 0), DOWN, 34, 2.6, pal, { sides: 8, spin: 0.6, reveal: 0.6 })
     this.moodT = 1.8
     this.moodTo.setRGB(1.08, 1, 0.84)
-    // 光翼：左右各兩層羽毛，從背後往外、往上張開
+    // 光翼：左右各兩層羽毛，從背後往外張開一下就收（自己的鏡頭就在背後，張太大、太久會把巨像和光槍整個擋住）
     const b = s.body
     const back = this.v4.set(b.x - Math.sin(b.yaw) * 0.35, b.y + 1.45, b.z - Math.cos(b.yaw) * 0.35)
     for (const side of [-1, 1]) {
       for (let i = 0; i < 8; i++) {
-        const lean = 0.42 + i * 0.19
-        vfx.sprite(FEATHER, back.x, back.y, back.z, 0, 0.25, 0, 0.3, 0.96 - Math.abs(i - 3) * 0.08, 1.7, WING.hot, WING.mid, i * 0.035, -side * lean)
-        if (i < 6) vfx.sprite(FEATHER, back.x, back.y - 0.2, back.z, 0, 0.2, 0, 0.24, 0.62, 1.5, WING.hot, WING.mid, 0.1 + i * 0.035, -side * (0.7 + i * 0.22))
+        const lean = 0.7 + i * 0.17
+        vfx.sprite(FEATHER, back.x, back.y, back.z, 0, 0.25, 0, 0.2, 0.56 - Math.abs(i - 3) * 0.045, 0.56, WING.hot, WING.mid, i * 0.02, -side * lean)
+        if (i < 6) vfx.sprite(FEATHER, back.x, back.y - 0.2, back.z, 0, 0.2, 0, 0.16, 0.38, 0.48, WING.hot, WING.mid, 0.05 + i * 0.02, -side * (0.95 + i * 0.2))
       }
     }
     fx.ring(this.v6.set(0, 0.4, 0), 3, 54, 1.2, 0xffc848, { width: 0.3, glow: 3 })
     vfx.decal('glow', 0, 0, 46, 1.6, pal.mid, pal.mid, { alpha: 0.1 })
-    post.glare(0xffe9a8, 0.12)
-    vfx.later(0.38, () => {
-      const core = this.boss.core
-      const at = new Vector3(core.x, 0, core.z)
-      vfx.holy(at, 6.2, { height: 80, life: 1.4, shake: 0.8 })
-      vfx.blast(core, 7, pal, { ground: false, smoke: false, pillar: false })
-      vfx.wave(at.setY(0.4), 3, 40, 0.9, pal, { height: 6.5, alpha: 0.66 })
-      post.ripple(core, 44, 0.7, 0.9)
-      post.jolt(0.55, 0.45, core)
-      if (!(local && post.impact(0xffe9a8))) post.white(0.35)
-      fx.freeze(0.08)
-      fx.quake(0.5, 0.9, core)
-      this.boss.flash(1)
-      this.boss.jolt(0.8, -s.body.x, -s.body.z)
-      this.audio.boom(core.distanceTo(fx.listener), 2.2)
-      // 周圍一圈光柱一根接一根落下來
-      const start = Math.random() * 6.283
-      for (let i = 0; i < 8; i++) {
-        const a = start + (i / 8) * 6.283
-        vfx.later(0.1 + i * 0.07, () => vfx.holy(new Vector3(core.x + Math.cos(a) * 17, 0, core.z + Math.sin(a) * 17), 1.8, { height: 60, life: 0.8, sigil: false }))
-      }
-    })
+    this.post.glare(0xffe9a8, 0.12)
   }
 
   /** 元素反應：每一種炸得不一樣 */
@@ -1837,8 +1897,9 @@ export class RaidGame {
         return 5
       }
       case 8:
-        // 聖詠者：復甦聖歌
+        // 聖詠者：聖裁
         this.demoCast(3, 3)
+        this.demoField('verdict', 3, 0, 0, 12, clock, 1200)
         return 3.2
       default: {
         // 炎術士：炎龍捲捲在巨像另一邊的腳邊
@@ -2478,8 +2539,19 @@ export class RaidGame {
       o.revive = s.revive
       o.cls = s.cls
     })
+    const d = f.dummy
+    d.on = false
     if (this.mode !== 'battle' || !view) return
     const me = this.me !== null ? this.seats[this.me] : null
+    if (me && view.dummy) {
+      const t = this.tally
+      d.on = true
+      d.total = t.total
+      d.top = t.top
+      d.secs = t.first < 0 ? 0 : Math.max(1, (t.last - t.first) / 1000)
+      d.dps = t.first < 0 ? 0 : t.total / d.secs
+      d.live = t.first >= 0 && clock - t.last <= TALLY_GAP
+    }
     if (me) {
       const spells = CLASSES[me.cls].spells
       f.cls = me.cls

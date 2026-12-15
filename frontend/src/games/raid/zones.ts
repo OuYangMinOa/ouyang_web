@@ -38,7 +38,7 @@ import type { Boss } from './boss'
 import { Beam, rand, type Fx, type Trail } from './fx'
 import { clamp, type Add, type Field, type FieldKind, type Zone } from './online'
 import type { Post } from './post'
-import type { AttackKind } from './spec'
+import { CORE_Y, type AttackKind } from './spec'
 import { DUST, FIRE, FROST, HEAL, ICE, LIGHT, LOOK, ROCK, RUIN, SHARD, SMOKE, STEAM, STORM, VOID, WARD, type Look, type Palette, type Twister, type Vfx } from './vfx'
 import { ISLAND, TELE_SPAN } from './world'
 
@@ -299,6 +299,107 @@ function jewel(color: Color, core: number, near0: number, near1: number): Shader
     uniforms: { uColor: { value: color }, uCore: { value: core }, uNear: { value: new Vector2(near0, near1) } },
   })
 }
+// 聖裁的光槍：一根三十幾公尺長的實心東西。整根一樣亮的話只是一條金白色的柱子，所以槍尖是最亮的金色、往槍尾暗下去，
+// 正對鏡頭的面暗一階（看得出切面），沿著槍身有一格一格往槍尖流的光紋；貼著鏡頭的地方照距離用網點透過去、壓暗。
+// `uShow` 0～1：從槍尖往槍尾露出來（還在法陣門後面的那一段不畫）；收的時候反過來，從槍尾燒到槍尖
+const lanceVertex = /* glsl */ `
+  uniform vec2 uSpan;
+  varying vec3 vN;
+  varying vec3 vV;
+  varying float vAlong;
+  varying float vDepth;
+  void main() {
+    vec4 mv = modelViewMatrix * vec4( position, 1.0 );
+    vN = normalize( normalMatrix * normal );
+    vV = normalize( -mv.xyz );
+    vAlong = ( position.z - uSpan.x ) / ( uSpan.y - uSpan.x );
+    vDepth = length( mv.xyz );
+    gl_Position = projectionMatrix * mv;
+  }
+`
+const lanceFragment = /* glsl */ `
+  uniform vec3 uHot;
+  uniform vec3 uMid;
+  uniform vec3 uDeep;
+  uniform float uShow;
+  uniform float uTime;
+  varying vec3 vN;
+  varying vec3 vV;
+  varying float vAlong;
+  varying float vDepth;
+  void main() {
+    float dither = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+    float front = 1.0 - uShow * 1.02;
+    if ( vAlong < front + dither * 0.02 ) discard;
+    float near = smoothstep( 3.0, 13.0, vDepth );
+    if ( 0.25 + 0.75 * near < dither ) discard;
+    vec3 n = normalize( vN );
+    float f = 1.0 - clamp( abs( dot( n, normalize( vV ) ) ), 0.0, 1.0 );
+    float facet = 0.5 + 0.5 * dot( n, normalize( vec3( 0.35, 0.8, 0.5 ) ) );
+    float flow = pow( 0.5 + 0.5 * sin( vAlong * 52.0 - uTime * 20.0 ), 4.0 );
+    vec3 c = mix( uDeep, uMid, facet * facet );
+    c += uHot * ( f * f * 0.75 + flow * 0.22 ) + mix( uMid, uHot, 0.3 ) * pow( vAlong, 4.0 ) * 0.8;
+    // 正在長出來（或燒掉）的那一圈特別亮
+    c += uHot * smoothstep( 0.07, 0.0, vAlong - front ) * step( uShow, 0.985 ) * 0.9;
+    gl_FragColor = vec4( c * ( 0.4 + 0.6 * near ), 1.0 );
+  }
+`
+/** 光槍的槍尖、槍尾在模型裡的 z（槍尖朝 +z） */
+const LANCE_TIP = 14
+const LANCE_TAIL = -20
+/** 一顆兩頭尖的晶體：中間一圈四個角（半寬 `rx`、`ry`），往前 `front`、往後 `back` 各收成一個尖 */
+function shard(out: number[], cx: number, cy: number, cz: number, rx: number, ry: number, front: number, back: number) {
+  const ring = [
+    [rx, 0],
+    [0, ry],
+    [-rx, 0],
+    [0, -ry],
+  ]
+  for (let i = 0; i < 4; i++) {
+    const [ax, ay] = ring[i]
+    const [bx, by] = ring[(i + 1) % 4]
+    out.push(cx + ax, cy + ay, cz, cx + bx, cy + by, cz, cx, cy, cz + front)
+    out.push(cx + bx, cy + by, cz, cx + ax, cy + ay, cz, cx, cy, cz - back)
+  }
+}
+/**
+ * 光槍：一片葉子形的主刃，十字的護手四端各一支往前的小刃（從哪一邊看都是三叉），六角的槍桿上一組往後掠的光翼，槍尾一顆晶體。
+ * 全部是切面（每個面自己的法線）
+ */
+function lanceGeometry(): BufferGeometry {
+  const out: number[] = []
+  // 主刃、把它們接在一起的那一塊
+  shard(out, 0, 0, 6.2, 1.9, 1.9, 7.8, 3.6)
+  shard(out, 0, 0, 0.2, 1.3, 1.3, 2.6, 2.4)
+  for (const [x, y] of [
+    [1, 0],
+    [0, 1],
+  ]) {
+    // 護手（一片橫的菱形）、兩端的小刃、後面那組光翼
+    shard(out, 0, 0, 1.5, x ? 4.7 : 0.62, y ? 4.7 : 0.62, 1.5, 2.1)
+    for (const k of [-1, 1]) shard(out, x * k * 3.3, y * k * 3.3, 3.4, x ? 0.85 : 0.55, y ? 0.85 : 0.55, 5, 2.6)
+    shard(out, 0, 0, -9.5, x ? 2.8 : 0.42, y ? 2.8 : 0.42, 1.7, 2.9)
+  }
+  shard(out, 0, 0, -18, 1.25, 1.25, 2.4, 2)
+  // 槍桿：六角柱（兩頭藏在別的零件裡，不用蓋）
+  const z0 = -18.5
+  const z1 = 0.5
+  const r = 0.62
+  for (let i = 0; i < 6; i++) {
+    const a0 = (i / 6) * Math.PI * 2
+    const a1 = ((i + 1) / 6) * Math.PI * 2
+    const x0 = Math.cos(a0) * r
+    const y0 = Math.sin(a0) * r
+    const x1 = Math.cos(a1) * r
+    const y1 = Math.sin(a1) * r
+    out.push(x0, y0, z0, x1, y1, z0, x1, y1, z1, x0, y0, z0, x1, y1, z1, x0, y0, z1)
+  }
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(out), 3))
+  geometry.computeVertexNormals()
+  return geometry
+}
+type LanceUniforms = { uShow: { value: number }; uTime: { value: number } }
 const barVertex = /* glsl */ `
   varying vec2 vUv;
   void main() {
@@ -325,6 +426,7 @@ class Kit {
   readonly gem = new OctahedronGeometry(1, 0)
   readonly orb = new SphereGeometry(1, 20, 14)
   readonly bar = new PlaneGeometry(2.6, 0.3)
+  readonly spear = lanceGeometry()
   /** 燒紅的石頭、包在外面的火（玩家的隕火是橘的，巨像的流星偏紅） */
   readonly hot = new MeshBasicMaterial({ color: new Color(0.5, 0.09, 0.03) })
   private readonly vfx: Vfx
@@ -359,6 +461,27 @@ class Kit {
     node.quaternion.setFromUnitVectors(FORWARD, heading)
     node.visible = false
     return node
+  }
+
+  /** 聖裁的光槍（槍尖朝 +z）；材質每一根自己一份，用完要丟 */
+  lance(): Mesh {
+    const mesh = new Mesh(
+      this.spear,
+      new ShaderMaterial({
+        vertexShader: lanceVertex,
+        fragmentShader: lanceFragment,
+        uniforms: {
+          uSpan: { value: new Vector2(LANCE_TAIL, LANCE_TIP) },
+          uHot: { value: LIGHT.hot.clone().multiplyScalar(0.9) },
+          uMid: { value: LIGHT.mid.clone().multiplyScalar(0.85) },
+          uDeep: { value: LIGHT.dark.clone().multiplyScalar(0.7) },
+          uShow: { value: 0 },
+          uTime: { value: 0 },
+        },
+      }),
+    )
+    mesh.frustumCulled = false
+    return mesh
   }
 
   domeMesh(color: number, glow = 1.8): Mesh {
@@ -398,7 +521,7 @@ class Kit {
   }
 
   dispose() {
-    for (const g of [this.dome, this.tube, this.rock, this.gem, this.orb, this.bar]) g.dispose()
+    for (const g of [this.dome, this.tube, this.rock, this.gem, this.orb, this.bar, this.spear]) g.dispose()
     this.hot.dispose()
     this.halo.dispose()
     for (const shell of this.shells.values()) this.vfx.release(shell)
@@ -434,6 +557,8 @@ type ZoneVis = {
 const tmpA = new Vector3()
 const tmpB = new Vector3()
 const tmpC = new Vector3()
+/** 聖裁的槍尖現在在哪（`pierce` 會用到上面那幾個暫存的向量，所以另外放） */
+const lanceTip = new Vector3()
 const FORWARD = new Vector3(0, 0, 1)
 const DOWN = new Vector3(0, -1, 0)
 /** 流星、隕火砸下來的方向（和它們每一格的位置算法一致） */
@@ -450,6 +575,33 @@ const SNOWALL: Palette = { ...FROST, hot: FROST.mid }
 const WHITE_FIRE: Palette = { ...FIRE, mid: FIRE.hot }
 /** 被吸進核心的光：不往下掉、越飛越快的一絲 */
 const SUCK: Look = { ...LOOK.streak, gravity: 0, drag: 0, stretch: 0.05 }
+/**
+ * 聖裁的光槍走的那條線，全部是「離巨像的核心幾公尺」（沿著那條線往回量）：
+ * 法陣門開在 `LANCE_GATE`，槍從門裡滑出來、槍尖停在 `LANCE_AIM`，往後拉 `LANCE_PULL` 蓄力，然後一口氣穿過核心 `LANCE_THROUGH`。
+ * 鏡頭很低、只看得到巨像頭上十幾公尺，所以這條線是斜的（仰角 `LANCE_TILT`）、從施法的人的右手邊來（`LANCE_TURN`，
+ * 從巨像指向他的方向往他的右手邊轉）：從他的鏡頭看，門在畫面右上角，槍橫過半個畫面插進巨像，整根都看得到
+ */
+const LANCE_GATE = 26
+const LANCE_AIM = 8.8
+const LANCE_PULL = 2.4
+const LANCE_THROUGH = 10.5
+const LANCE_TILT = 0.64
+const LANCE_TURN = 1.5
+/** 滑出來、蓄力各佔全部時間的幾成（剩下的是出手） */
+const LANCE_EMERGE = 0.5
+const LANCE_DRAW = 0.845
+/** 槍尖一路穿過的兩道小法陣：離核心幾公尺、多大 */
+const LANCE_RINGS = [
+  [18.5, 5.2],
+  [7.6, 3.4],
+]
+/** 貫穿之後還插在巨像身上多久（秒），然後花多久從槍尾燒到槍尖 */
+const LANCE_STAY = 0.5
+const LANCE_BURN = 0.95
+/** 從背後噴出去的那一道光：芯是白金色的 */
+const WHITE_GOLD: Palette = { ...LIGHT, mid: LIGHT.hot }
+/** 被光槍吸過去的光：不往下掉的一絲 */
+const DRAWN: Look = { ...LOOK.streak, gravity: 0, drag: 0, stretch: 0.06 }
 /** 離得越遠，畫面的反應越小（0～1） */
 const nearness = (fx: Fx, at: Vector3, reach: number) => 1 / (1 + at.distanceTo(fx.listener) / reach)
 
@@ -1001,6 +1153,7 @@ type FieldVis = {
   faller: Group | null
   ribbon: Trail | null
   twister: Twister | null
+  lance: Lance | null
   /** 還在名單上沒有（不在了就淡掉） */
   alive: boolean
   /** 收尾的那一下演過了沒有 */
@@ -1011,6 +1164,25 @@ type FieldVis = {
   tick3: number
 }
 
+/** 聖裁的那一根光槍：槍尖要到哪、朝哪個方向飛，演到哪了 */
+type Lance = {
+  to: Vector3
+  dir: Vector3
+  mesh: Mesh
+  u: LanceUniforms
+  /** 包在槍桿外面那一層往前衝的光 */
+  beam: Beam
+  /** 槍尖現在離核心幾公尺（穿過去之後是負的） */
+  d: number
+  /** 穿過幾道小法陣了、出手的那一下演過了沒有 */
+  rings: number
+  loosed: boolean
+  /** 伺服器把它收掉時已經快到了（不是被取消的）、貫穿的那一下演過了沒有、之後過了幾秒 */
+  due: boolean
+  struck: boolean
+  after: number
+}
+
 const FIELD_COLOR: Record<FieldKind, number> = {
   meteor: 0xff8a30,
   fire: 0xff6a20,
@@ -1019,11 +1191,14 @@ const FIELD_COLOR: Record<FieldKind, number> = {
   blizzard: 0x58c8ff,
   tempest: 0x9460ff,
   heal: 0x4dff80,
+  verdict: 0xffb428,
   dew: 0x9ff0ff,
 }
 
-/** 玩家放在場上的東西（天隕、火海、炎龍捲、結界、暴風雪、雷暴、癒光陣）和星露 */
+/** 玩家放在場上的東西（天隕、火海、炎龍捲、結界、暴風雪、雷暴、癒光陣、聖裁的光槍）和星露 */
 export class Fields {
+  /** 某個座位的人站在哪（聖裁的法陣門開在他右手邊的天上）；不知道就回傳 null */
+  origin: ((seat: number, out: Vector3) => Vector3 | null) | null = null
   private readonly scene: Scene
   private readonly tele: Tele
   private readonly fx: Fx
@@ -1065,12 +1240,13 @@ export class Fields {
   private make(field: Field, clock: number): FieldVis {
     const vfx = this.vfx
     const color = FIELD_COLOR[field.k]
-    const shape = this.tele.shape(field.k === 'meteor' ? 0 : field.k === 'dew' ? 6 : 5, color)
+    const falling = field.k === 'meteor' || field.k === 'verdict'
+    const shape = this.tele.shape(falling ? 0 : field.k === 'dew' ? 6 : 5, color)
     shape.mesh.position.set(field.x, 0, field.z)
     shape.mesh.scale.setScalar(field.k === 'dew' ? 1.6 : field.r)
-    if (field.k === 'meteor') shape.u.uA.value.set(0.2 / field.r, field.r * 2.4, 0, 0)
+    if (falling) shape.u.uA.value.set(0.2 / field.r, field.r * 2.4, 0, 0)
     else shape.u.uA.value.x = Math.round(field.r * 2.2)
-    const v: FieldVis = { field, kind: field.k, shape, meshes: [], faller: null, ribbon: null, twister: null, alive: true, ended: false, fade: 0, tick: 0, tick2: 0, tick3: 0 }
+    const v: FieldVis = { field, kind: field.k, shape, meshes: [], faller: null, ribbon: null, twister: null, lance: null, alive: true, ended: false, fade: 0, tick: 0, tick2: 0, tick3: 0 }
     const add = (mesh: Mesh) => {
       this.scene.add(mesh)
       v.meshes.push(mesh)
@@ -1083,6 +1259,8 @@ export class Fields {
     if (field.k === 'meteor') {
       v.faller = this.kit.meteor(FIRE, 3.6, HERO_METEOR)
       this.scene.add(v.faller)
+    } else if (field.k === 'verdict') {
+      this.raiseLance(v, left)
     } else if (field.k === 'tornado') {
       // 炎龍捲：整根火漏斗在 vfx.ts，這裡只管它什麼時候開始、什麼時候收
       if (left > 0.4) v.twister = vfx.twister(x, z, r, TORNADO_HEIGHT, left, FIRE)
@@ -1145,6 +1323,144 @@ export class Fields {
     this.audio.boom(at.distanceTo(fx.listener), 2.6)
   }
 
+  /**
+   * 聖裁的光槍：施法的人右上方的天上開一道法陣門，槍尖對著巨像的核心從門裡滑出來。
+   * 門、瞄準的那條光、一路上的兩道小法陣、地上的陣都在開始的那一下排好，之後的動作在 `update`
+   */
+  private raiseLance(v: FieldVis, left: number) {
+    const f = v.field
+    const vfx = this.vfx
+    const who = this.origin?.(f.seat, tmpA) ?? null
+    let ox = who ? who.x - f.x : 0
+    let oz = who ? who.z - f.z : 0
+    const far = Math.hypot(ox, oz)
+    if (far < 1) {
+      // 不知道是誰放的（或他就站在正中間）：照編號挑一個方向
+      ox = Math.cos(f.id * 2.4)
+      oz = Math.sin(f.id * 2.4)
+    } else {
+      ox /= far
+      oz /= far
+    }
+    const c = Math.cos(LANCE_TURN) * Math.cos(LANCE_TILT)
+    const s = Math.sin(LANCE_TURN) * Math.cos(LANCE_TILT)
+    const to = new Vector3(f.x, CORE_Y, f.z)
+    // 從核心指回法陣門的方向，反過來就是槍飛的方向
+    const back = new Vector3(ox * c + oz * s, Math.sin(LANCE_TILT), oz * c - ox * s)
+    const dir = back.clone().negate()
+    const mesh = this.kit.lance()
+    const node = new Group()
+    node.add(mesh)
+    node.quaternion.setFromUnitVectors(FORWARD, dir)
+    node.visible = false
+    this.scene.add(node)
+    const beam = new Beam(0xffa820, 2.1, false, true)
+    this.scene.add(beam.group)
+    v.faller = node
+    v.meshes.push(mesh)
+    v.lance = { to, dir, mesh, u: (mesh.material as ShaderMaterial).uniforms as LanceUniforms, beam, d: LANCE_GATE, rings: 0, loosed: false, due: false, struck: false, after: 0 }
+    if (left < 0.25) return
+    // 法陣門：兩層反方向轉的大法陣，中間一團光；往巨像的方向兩道越來越小的法陣，一條細光從門指到核心
+    const gate = tmpC.copy(to).addScaledVector(back, LANCE_GATE)
+    const open = Math.min(0.22, left * 0.3)
+    vfx.sigil(gate, back, 8.6, left + 0.35, LIGHT, { sides: 8, spin: 1.5, reveal: open })
+    vfx.sigil(tmpB.copy(gate).addScaledVector(back, 0.7), back, 11.5, left + 0.3, LIGHT, { sides: 4, spin: -0.8, reveal: open + 0.1, alpha: 0.75 })
+    LANCE_RINGS.forEach(([d, radius], i) => {
+      vfx.sigil(tmpB.copy(to).addScaledVector(back, d), back, radius, left + 0.1, LIGHT, { sides: i ? 3 : 6, spin: i ? 3.2 : -2.2, reveal: open + 0.12 + i * 0.1 })
+    })
+    this.fx.flash(gate, 15, 0xffc860, 0.5, 2.6, 0.5)
+    this.fx.ring(gate, 1.5, 12, 0.5, 0xffd070, { normal: dir, width: 0.3, glow: 3 })
+    vfx.sparks(gate, 22, 14, LIGHT, 0.26, 0.2)
+    vfx.pillar(to, { r0: 0.2, r1: 0.34, h0: LANCE_GATE, h1: LANCE_GATE, life: left, pal: LIGHT, pow: 2.6, rag: 0.3, ends: [0, 0.2], alpha: 0.6, fadeIn: 0.4, fadePow: 0.6, dir: back })
+    vfx.decal('sigil', f.x, f.z, f.r * 1.1, left + 0.5, LIGHT.hot, LIGHT.mid, { sides: 8, spin: 0.9, reveal: Math.min(0.4, left * 0.5), alpha: 0.85 })
+  }
+
+  /** 蓄滿、出手的那一下：門炸開一圈，整個畫面往前衝 */
+  private loose(l: Lance) {
+    l.loosed = true
+    const fx = this.fx
+    const gate = tmpB.copy(l.to).addScaledVector(l.dir, -LANCE_GATE)
+    const near = nearness(fx, l.to, 34)
+    fx.ring(gate, 3, 21, 0.45, 0xffe9a8, { normal: l.dir, width: 0.42, glow: 3.2 })
+    fx.ring(gate, 2, 13, 0.34, 0xffc848, { normal: l.dir, width: 0.3, glow: 3 })
+    fx.flash(gate, 20, 0xffd890, 0.22, 3, 0.4)
+    this.vfx.sparks(gate, 30, 26, LIGHT, 0.28, 0.2)
+    this.post.jolt(0.42 * near, 0.3 * near, l.to)
+    fx.shake(0.45, l.to)
+    this.audio.gust(l.to.distanceTo(fx.listener))
+  }
+
+  /**
+   * 聖裁貫穿巨像的那一下：槍從這一邊插進去、從另一邊穿出來，一道光順著槍的方向從背後噴出去、炸在後面的地上；
+   * 核心炸開一朵聖光，和槍垂直劃開一道橫的光（合起來是一個斜的十字），兩圈牆往外推，最後周圍一圈光柱一根接一根落下來
+   */
+  private pierce(v: FieldVis, l: Lance, boss: Boss | null) {
+    l.struck = true
+    const fx = this.fx
+    const vfx = this.vfx
+    const post = this.post
+    const f = v.field
+    const dir = l.dir
+    const core = new Vector3().copy(l.to)
+    const ground = new Vector3(f.x, 0.4, f.z)
+    // 穿出去之後打在地上的那一點
+    const exit = new Vector3().copy(core).addScaledVector(dir, core.y / Math.max(0.3, -dir.y))
+    exit.y = 0.3
+    const near = nearness(fx, core, 34)
+    // 核心那一下不要太大團：巨像和插在上面的槍要看得到
+    vfx.holy(tmpA.set(f.x, 0, f.z), 2, { height: 70, life: 0.6, shake: 0.8 })
+    vfx.blast(core, 4.8, LIGHT, { ground: false, smoke: false, pillar: false })
+    vfx.pop(core, 13, LIGHT, 0.3)
+    // 從背後噴出去的那一道：一路噴到地上，碎光跟著往那邊灑；慢一拍在地上炸開，竄起一根火柱
+    vfx.pillar(core, { r0: 1.1, r1: 2.6, h0: 12, h1: 26, life: 0.5, pal: WHITE_GOLD, pow: 1.9, rag: 0.5, cut: 0.4, tile: [3, 2], scroll: [0.3, 7], ends: [0, 0.6], fadeIn: 0.02, fadePow: 1.5, alpha: 0.95, dir: dir.clone() })
+    const spray = Math.round(46 * fx.density)
+    for (let i = 0; i < spray; i++) {
+      const speed = rand(24, 62)
+      vfx.sprite(LOOK.streak, core.x + dir.x * 3, core.y + dir.y * 3, core.z + dir.z * 3, dir.x * speed + rand(-9, 9), dir.y * speed + rand(-9, 9), dir.z * speed + rand(-9, 9), rand(0.3, 0.5), 0.1, rand(0.3, 0.6), LIGHT.spark, LIGHT.mid, Math.random() * 0.08)
+    }
+    vfx.later(0.07, () => {
+      vfx.blast(exit, 4.4, LIGHT, { ground: true, smoke: false, pillar: true, scorch: false, shake: 0.4 })
+      vfx.decal('crack', exit.x, exit.z, 10, 12, LIGHT.mid, LIGHT.dark, { sides: 7, heat: 1.6 })
+      fx.debris(exit, 30, 17, { size: 1.4 })
+    })
+    // 十字的那一橫：和槍垂直、對著鏡頭橫過去
+    const side = tmpB.subVectors(core, fx.eye).cross(dir)
+    if (side.lengthSq() < 1e-4) side.set(dir.z, 0, -dir.x)
+    side.normalize()
+    for (const k of [1, -1]) {
+      vfx.pillar(core, { r0: 0.8, r1: 1.7, h0: 11, h1: 19, life: 0.5, pal: LIGHT, pow: 2.2, rag: 0.2, ends: [0, 0.6], fadeIn: 0.03, fadePow: 1.6, alpha: 0.8, dir: new Vector3().copy(side).multiplyScalar(k) })
+    }
+    // 往外推的兩圈牆（矮的：推過鏡頭的時候不能把巨像整個擋住）
+    vfx.wave(ground, 3, 38, 0.85, LIGHT, { height: 3.4, alpha: 0.6 })
+    vfx.later(0.13, () => vfx.wave(ground, 2, 26, 0.75, LIGHT, { height: 2.2, alpha: 0.4 }))
+    vfx.decal('crack', f.x, f.z, 15, 12, LIGHT.mid, LIGHT.dark, { sides: 9, heat: 1.6 })
+    vfx.decal('sigil', f.x, f.z, 15, 2.2, LIGHT.hot, LIGHT.mid, { sides: 4, spin: 2, reveal: 0.1, alpha: 0.9 })
+    vfx.sparks(core, 44, 28, LIGHT, 0.3, 0.4)
+    fx.burst(core, 70, LIGHT.glow, { speed: 22, size: 0.3, life: 1, gravity: 6, up: 5 })
+    fx.ring(ground, 2, 52, 1, 0xffc848, { width: 0.3, glow: 3 })
+    // 插進去的那一面、穿出來的那一面各一圈
+    fx.ring(tmpA.copy(core).addScaledVector(dir, -4), 1, 19, 0.5, 0xffe9a8, { normal: dir, width: 0.4, glow: 3.2 })
+    fx.ring(tmpA.copy(core).addScaledVector(dir, 5), 1, 11, 0.4, 0xffc848, { normal: dir, width: 0.34, glow: 3 })
+    const feathers = Math.round(26 * fx.density)
+    for (let i = 0; i < feathers; i++) {
+      vfx.sprite(LOOK.petal, core.x + rand(-3, 3), core.y + rand(-3, 4), core.z + rand(-3, 3), rand(-9, 9), rand(2, 12), rand(-9, 9), rand(0.34, 0.6), 0.2, rand(1, 1.9), LIGHT.hot, LIGHT.mid, Math.random() * 0.2)
+    }
+    post.ripple(core, 50, 0.8, 1)
+    post.jolt(0.9 * near, 0.7 * near, core)
+    if (!(near > 0.4 && post.impact(0xffe9a8))) post.glare(0xffe9a8, 0.34 * near)
+    if (near > 0.3) fx.freeze(0.09)
+    fx.shake(1, core)
+    fx.quake(0.7, 1.3, core)
+    boss?.flash(1)
+    boss?.jolt(1, dir.x, dir.z)
+    this.audio.boom(core.distanceTo(fx.listener), 2.6)
+    const start = Math.random() * 6.283
+    for (let i = 0; i < 8; i++) {
+      const a = start + (i / 8) * 6.283
+      vfx.later(0.14 + i * 0.07, () => vfx.holy(new Vector3(f.x + Math.cos(a) * 17, 0, f.z + Math.sin(a) * 17), 1.8, { height: 60, life: 0.8, sigil: false }))
+    }
+  }
+
   private remove(v: FieldVis) {
     v.shape.dispose()
     for (const m of v.meshes) {
@@ -1153,6 +1469,7 @@ export class Fields {
       m.removeFromParent()
     }
     v.faller?.removeFromParent()
+    v.lance?.beam.dispose()
     v.ribbon?.end()
     v.twister?.end()
     this.live.delete(v.field.id)
@@ -1193,6 +1510,9 @@ export class Fields {
     } else if (v.kind === 'dome') {
       vfx.wave(tmpA.set(f.x, 0.2, f.z), f.r * 0.8, f.r * 1.8, 0.5, FROST, { height: 2.5, alpha: 0.4 })
       vfx.glints(tmpA.setY(2), 10, f.r, FROST, 0.9)
+    } else if (v.lance) {
+      // 聖裁：伺服器已經算過那一下了；等槍尖真的到了才演（`update`）
+      v.lance.due = true
     }
   }
 
@@ -1211,14 +1531,19 @@ export class Fields {
           v.twister = null
         }
       }
-      v.fade += ((gone ? 0 : 1) - v.fade) * (1 - Math.exp(-dt * (gone ? 9 : 6)))
+      // 聖裁的光槍貫穿之後還插在巨像身上一下子，再從槍尾燒到槍尖（半路被取消的照平常的速度收掉）
+      const l = v.lance
+      if (l?.struck) {
+        l.after += dt
+        v.fade = clamp(1 - (l.after - LANCE_STAY) / LANCE_BURN, 0, 1)
+      } else if (!(gone && l?.due)) v.fade += ((gone ? 0 : 1) - v.fade) * (1 - Math.exp(-dt * (gone ? 9 : 6)))
       if (gone && v.fade < 0.03) {
         this.remove(v)
         continue
       }
       const u = v.shape.u
       u.uTime.value = time
-      u.uAlpha.value = v.fade * (v.kind === 'dew' ? 0.8 : 1)
+      u.uAlpha.value = v.lance?.struck ? 0 : v.fade * (v.kind === 'dew' ? 0.8 : 1)
       v.tick += dt
       v.tick2 += dt
       v.tick3 += dt
@@ -1252,6 +1577,115 @@ export class Fields {
               v.ribbon = null
             }
           }
+          break
+        }
+        case 'verdict': {
+          const l = v.lance
+          const node = v.faller
+          if (!l || !node) break
+          const p = clamp((clock - f.t0) / Math.max(1, f.t1 - f.t0), 0, 1)
+          u.uProgress.value = p
+          // 槍尖離核心多遠：從門裡滑出來（越來越慢）→ 往後拉、蓄力 → 一口氣穿過去
+          const drawn = clamp((p - LANCE_EMERGE) / (LANCE_DRAW - LANCE_EMERGE), 0, 1)
+          const shot = clamp((p - LANCE_DRAW) / (1 - LANCE_DRAW), 0, 1)
+          if (p < LANCE_EMERGE) l.d = LANCE_GATE + (LANCE_AIM - LANCE_GATE) * (1 - (1 - p / LANCE_EMERGE) ** 3)
+          else if (shot <= 0) l.d = LANCE_AIM + LANCE_PULL * drawn * drawn * (3 - 2 * drawn)
+          else l.d = LANCE_AIM + LANCE_PULL - (LANCE_AIM + LANCE_PULL + LANCE_THROUGH) * shot ** 2.4
+          const dir = l.dir
+          const tip = lanceTip.copy(l.to).addScaledVector(dir, -l.d)
+          const centre = node.position.copy(tip).addScaledVector(dir, -LANCE_TIP)
+          // 蓄力的時候整根在抖
+          if (!l.struck && shot <= 0 && drawn > 0) centre.addScaledVector(tmpC.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)), 0.11 * drawn)
+          node.visible = true
+          // 繞著自己的軸轉：出手之後像鑽頭一樣，插進去就停住
+          if (!l.struck) l.mesh.rotation.z = p * 1.6 + shot * shot * 11
+          const length = LANCE_TIP - LANCE_TAIL
+          // 還在門後面的那一段不畫；貫穿之後從槍尾燒到槍尖
+          const out = clamp((LANCE_GATE - l.d) / length, 0, 1)
+          const show = l.struck ? v.fade : Math.min(out, clamp(v.fade * 1.7, 0, 1))
+          l.u.uTime.value = time
+          l.u.uShow.value = show
+          if (!l.struck && clock >= f.t1 && (v.alive || l.due)) this.pierce(v, l, boss)
+          // 槍桿外面那一層光：從還看得到的最後面到護手
+          const rear = LANCE_TIP - length * show
+          if (show > 0.02 && rear < 0) l.beam.set(tmpA.copy(centre).addScaledVector(dir, rear), tmpB.copy(centre).addScaledVector(dir, 1.2), 1.35 + shot * 0.5, clamp(show * 4, 0, 1) * (l.struck ? 0.5 + 0.5 * v.fade : 1), time)
+          else l.beam.hide()
+          if (l.struck || !v.alive) {
+            // 燒到哪，那裡就撒星芒和羽毛；還插著的時候，傷口那裡一直噴光
+            const at = tmpB.copy(centre).addScaledVector(dir, rear)
+            if (show < 0.98 && show > 0.03) {
+              for (let i = 0; i < 2; i++) fx.spark(at.x + rand(-1, 1), at.y + rand(-1, 1), at.z + rand(-1, 1), rand(-3, 3), rand(1, 6), rand(-3, 3), Math.random() < 0.5 ? 0xffe08a : 0xffb428, rand(0.3, 0.6), rand(0.5, 1), 2, 1, 2.2)
+              if (v.tick2 > 0.05) {
+                v.tick2 = 0
+                vfx.sprite(LOOK.petal, at.x + rand(-1, 1), at.y, at.z + rand(-1, 1), rand(-2, 2), rand(1, 4), rand(-2, 2), rand(0.34, 0.56), 0.18, rand(0.8, 1.4), LIGHT.hot, LIGHT.mid)
+                vfx.sprite(LOOK.flare, at.x, at.y, at.z, 0, 0, 0, 3.4, 1.2, 0.26, LIGHT.hot, LIGHT.mid)
+              }
+            }
+            if (l.struck && show > 0.3 && v.tick3 > 0.03) {
+              v.tick3 = 0
+              const q = tmpA.copy(l.to).addScaledVector(dir, rand(-4.5, 5))
+              vfx.sprite(LOOK.streak, q.x, q.y, q.z, rand(-14, 14), rand(-4, 16), rand(-14, 14), 0.32, 0.1, rand(0.3, 0.6), LIGHT.spark, LIGHT.mid)
+            }
+            if (v.ribbon) {
+              v.ribbon.end()
+              v.ribbon = null
+            }
+            break
+          }
+          const warm = nearness(fx, l.to, 46) * v.fade
+          this.post.dim = Math.max(this.post.dim, 0.3 * v.fade)
+          this.post.tone(1.1, 1, 0.8, 0.7 * warm)
+          // 槍尖穿過小法陣：那一圈炸開（滑出來的時候是輕輕一圈，出手之後是一聲爆）
+          while (l.rings < LANCE_RINGS.length && l.d <= LANCE_RINGS[l.rings][0]) {
+            const [d, radius] = LANCE_RINGS[l.rings++]
+            const at = tmpB.copy(l.to).addScaledVector(dir, -d)
+            const hard = shot > 0 ? 1 : 0.5
+            fx.ring(at, radius * 0.5, radius * (1.6 + hard * 1.6), 0.4, 0xffc848, { normal: dir, width: 0.4, glow: 3 })
+            if (hard === 1) fx.ring(at, radius * 0.3, radius * 2, 0.3, 0xffe9a8, { normal: dir, width: 0.25, glow: 3.2 })
+            vfx.pop(at, radius * (0.5 + hard * 0.6), LIGHT, 0.24)
+            vfx.sparks(at, Math.round(8 + hard * 12), 10 + hard * 10, LIGHT, 0.24, 0.2)
+          }
+          if (shot <= 0) {
+            // 滑出來、蓄力：四面八方的光被吸到露出來的那一段槍身上，瞄準的那條線上的光點往門那邊流，地上的光往上飄
+            const every = 0.016 / Math.max(0.45, fx.density)
+            while (v.tick > every) {
+              v.tick -= every
+              const along = rand(Math.max(LANCE_TAIL, rear), LANCE_TIP)
+              const a = Math.random() * 6.283
+              const r = rand(6, 11)
+              const sx = Math.cos(a) * r
+              const sy = rand(-1, 1) * r
+              const sz = Math.sin(a) * r
+              const life = rand(0.2, 0.34)
+              vfx.sprite(DRAWN, centre.x + dir.x * along + sx, centre.y + dir.y * along + sy, centre.z + dir.z * along + sz, -sx / life, -sy / life, -sz / life, 0.3, 0.1, life, LIGHT.spark, LIGHT.mid)
+            }
+            if (v.tick2 > 0.06) {
+              v.tick2 = 0
+              const k = rand(1, Math.max(2, l.d - 1))
+              vfx.sprite(LOOK.flare, l.to.x - dir.x * k, l.to.y - dir.y * k, l.to.z - dir.z * k, -dir.x * 14, -dir.y * 14, -dir.z * 14, rand(0.8, 1.5), 0.3, rand(0.3, 0.5), LIGHT.hot, LIGHT.mid)
+              const a = Math.random() * 6.283
+              fx.spark(f.x + Math.cos(a) * rand(6, f.r), 0.2, f.z + Math.sin(a) * rand(6, f.r), 0, rand(4, 9), 0, 0xffd070, rand(0.2, 0.4), rand(0.6, 1), -2, 0.3, 2)
+            }
+            if (drawn > 0 && v.tick3 > 0.11) {
+              // 蓄力：一圈一圈的光往槍尖縮，槍尖那一點越來越亮
+              v.tick3 = 0
+              fx.ring(tip, 6.5, 1, 0.26, 0xffd070, { normal: dir, width: 0.22, glow: 2.6 + drawn })
+              vfx.sprite(LOOK.flare, tip.x, tip.y, tip.z, 0, 0, 0, 2 + drawn * 3, 1, 0.2, LIGHT.hot, LIGHT.mid)
+            }
+            fx.rumble = Math.max(fx.rumble, (0.06 + 0.14 * drawn) * nearness(fx, l.to, 30))
+            break
+          }
+          // 出手：門炸開，後面拖一條光、甩出一絲一絲的星芒
+          if (!l.loosed) this.loose(l)
+          if (!v.ribbon) v.ribbon = fx.trail(2.8, 0xff9a18, 1.4, 0.3, 0.15)
+          v.ribbon.move(tmpA.copy(centre).addScaledVector(dir, 2))
+          while (v.tick > 0.01) {
+            v.tick -= 0.01
+            const q = tmpB.copy(centre).addScaledVector(dir, rand(Math.max(LANCE_TAIL, rear), 6))
+            vfx.sprite(LOOK.streak, q.x + rand(-1.8, 1.8), q.y + rand(-1.8, 1.8), q.z + rand(-1.8, 1.8), -dir.x * rand(10, 30) + rand(-5, 5), -dir.y * rand(10, 30) + rand(-5, 5), -dir.z * rand(10, 30) + rand(-5, 5), 0.34, 0.1, rand(0.3, 0.6), LIGHT.spark, LIGHT.mid)
+            vfx.sprite(LOOK.flare, q.x + rand(-1, 1), q.y + rand(-1, 1), q.z + rand(-1, 1), 0, 0, 0, rand(1.6, 2.8), 0.5, rand(0.2, 0.34), LIGHT.hot, LIGHT.mid)
+          }
+          fx.rumble = Math.max(fx.rumble, (0.2 + shot * 0.3) * nearness(fx, l.to, 30))
           break
         }
         case 'fire': {

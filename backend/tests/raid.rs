@@ -1,5 +1,5 @@
 //! 星穹討伐（raid.rs）的 WebSocket 整合測試：兩個人進同一間房、選流派、開打，
-//! 角色的狀態合併轉送，施法轉給隊友，打中巨像的傷害由伺服器算
+//! 角色的狀態合併轉送，施法轉給隊友，打中巨像的傷害由伺服器算；木樁模式開打後可以換流派、把冷卻歸零
 
 use std::time::Duration;
 
@@ -76,7 +76,7 @@ async fn two_mages_fight_the_colossus_through_the_server() {
     assert_eq!(room["min"], 1);
     assert_eq!(room["max"], 4);
     assert_eq!(room["maxBots"], 3);
-    assert_eq!(room["options"], json!({ "difficulty": "normal" }));
+    assert_eq!(room["options"], json!({ "difficulty": "normal", "dummy": false }));
     let mut b = Client::connect(&addr, &code, "bob").await;
     a.until(|m| m["type"] == "room" && m["players"].as_array().unwrap().len() == 2).await;
     a.send(json!({ "type": "start" })).await;
@@ -141,7 +141,63 @@ async fn two_mages_fight_the_colossus_through_the_server() {
     assert_eq!(tick["d"], json!([[0.0, 0.0, 115.0, 0.0, 0.0, 0.0]]));
     assert_eq!(tick["b"][0], 106_985.0);
 
-    // 開打後不能換流派
+    // 開打後不能換流派，冷卻也不能歸零（那是木樁模式的）
     b.act(json!({ "type": "class", "class": "cryo" })).await;
     assert_eq!(b.until(|m| m["type"] == "notice").await["message"], "已經開打了，這局不能換流派");
+    b.act(json!({ "type": "reset" })).await;
+    assert_eq!(b.until(|m| m["type"] == "notice").await["message"], "只有木樁模式可以把冷卻歸零");
+}
+
+/// 場上有沒有這個座位放的聖裁
+fn has_verdict(message: &Value) -> bool {
+    message["type"] == "view"
+        && message["view"]["fields"].as_array().is_some_and(|fields| fields.iter().any(|f| f["k"] == "verdict"))
+}
+
+#[tokio::test]
+async fn the_training_dummy_lets_you_swap_class_and_reset_cooldowns() {
+    let (app, addr) = serve().await;
+    let reply = app.call("POST", "/api/games/raid/party", None, None).await;
+    let code = reply.body["code"].as_str().unwrap().to_owned();
+
+    // 房主在大廳把模式改成木樁
+    let mut a = Client::connect(&addr, &code, "alice").await;
+    a.until(|m| m["type"] == "room").await;
+    a.send(json!({ "type": "options", "options": { "difficulty": "normal", "dummy": true } })).await;
+    a.until(|m| m["type"] == "room" && m["options"]["dummy"] == true).await;
+    a.send(json!({ "type": "start" })).await;
+    let view = a.until(|m| m["type"] == "view" && !m["view"].is_null()).await["view"].clone();
+    assert_eq!(view["dummy"], true);
+    a.act(json!({ "type": "class", "class": "lumen" })).await;
+    a.act(json!({ "type": "ready" })).await;
+    let view = a.until(|m| m["type"] == "view" && m["view"]["select"].is_null()).await["view"].clone();
+    assert_eq!(view["players"][0]["cls"], "lumen");
+    let full = view["boss"]["maxHp"].as_f64().unwrap();
+    tokio::time::sleep(Duration::from_millis(view["startsIn"].as_u64().unwrap() + 200)).await;
+
+    // 聖裁：場上多一根光槍，過一下巨像扣 1800（[誰, 目標, 傷害, 元素（3 光）, 記號, 部位]）
+    a.act(json!({ "type": "state", "d": state(0.0, 27.0) })).await;
+    a.act(json!({ "type": "cast", "slot": 3, "id": 1, "o": [0, 1.7, 27], "dir": [0, 0.3, -1] })).await;
+    a.until(has_verdict).await;
+    let tick = a.until(|m| m["type"] == "event" && m["event"]["d"].is_array()).await["event"].clone();
+    assert_eq!(tick["d"], json!([[0.0, 0.0, 1800.0, 3.0, 0.0, 0.0]]));
+    assert_eq!(tick["b"][0], full - 1800.0);
+    // 光槍收掉了；冷卻還有幾十秒，再放一次不算
+    a.until(|m| m["type"] == "view" && !has_verdict(m)).await;
+    a.act(json!({ "type": "cast", "slot": 3, "id": 2, "o": [0, 1.7, 27], "dir": [0, 0.3, -1] })).await;
+    // 冷卻歸零之後就可以了
+    a.act(json!({ "type": "reset" })).await;
+    a.act(json!({ "type": "cast", "slot": 3, "id": 3, "o": [0, 1.7, 27], "dir": [0, 0.3, -1] })).await;
+    a.until(has_verdict).await;
+    let tick = a.until(|m| m["type"] == "event" && m["event"]["d"].is_array()).await["event"].clone();
+    assert_eq!(tick["b"][0], full - 3600.0);
+
+    // 開打後換流派：大家的畫面都換，自己放在場上的東西收掉
+    a.act(json!({ "type": "class", "class": "cryo" })).await;
+    let view = a.until(|m| m["type"] == "view" && m["view"]["players"][0]["cls"] == "cryo").await["view"].clone();
+    assert_eq!(view["players"][0]["maxHp"], 120.0);
+    assert_eq!(view["fields"], json!([]));
+    // 木樁不出招：場上沒有預告區，自己的血是滿的
+    assert_eq!(view["zones"], json!([]));
+    assert_eq!(view["players"][0]["hp"], 120.0);
 }

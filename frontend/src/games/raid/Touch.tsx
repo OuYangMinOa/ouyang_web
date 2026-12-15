@@ -5,9 +5,10 @@ import { CLASSES, type ClassId } from './spec'
 
 /**
  * 手機觸控：左下是移動的搖桿（從按下去的地方算），右半邊拖曳瞄準；
- * 右下的按鈕：施法（按住連發，按著也能拖曳瞄準）、另外三招、衝刺、跳；旁邊有倒下的隊友時多一顆「救人」（按住）。
+ * 右下的按鈕：施法（按住連發，按著也能拖曳瞄準）、另外三招、衝刺、跳；旁邊有倒下的隊友時多一顆「救人」（按住）；
+ * 木樁練習（有給 `onReset`）多一顆「歸零」。
  */
-export function TouchControls({ game, cls, canRevive }: { game: RaidGame | null; cls: ClassId; canRevive: boolean }) {
+export function TouchControls({ game, cls, canRevive, onReset }: { game: RaidGame | null; cls: ClassId; canRevive: boolean; onReset?: () => void }) {
   const spells = CLASSES[cls].spells
   const stick = useRef<{ id: number; x: number; y: number } | null>(null)
   const look = useRef<Map<number, { x: number; y: number }>>(new Map())
@@ -137,6 +138,19 @@ export function TouchControls({ game, cls, canRevive }: { game: RaidGame | null;
         {canRevive && (
           <button type="button" className={`raid-btn revive${held.revive ? ' on' : ''}`} {...hold('revive')}>
             救人
+          </button>
+        )}
+        {onReset && (
+          <button
+            type="button"
+            className="raid-btn reset"
+            aria-label="冷卻歸零"
+            onPointerDown={(e) => {
+              e.stopPropagation()
+              onReset()
+            }}
+          >
+            歸零
           </button>
         )}
       </div>

@@ -431,6 +431,56 @@ button.raid-icon.on {
   background: var(--ok);
 }
 
+/* 木樁練習的統計：右上，和左邊的隊伍對稱 */
+.raid-tally {
+  position: absolute;
+  top: calc(var(--r-top) + 56px);
+  right: var(--r-right);
+  width: 176px;
+  box-sizing: border-box;
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--r-glass);
+  border: 1px solid var(--r-line);
+  border-left: 3px solid var(--cls, var(--accent));
+  color: var(--text-h);
+  font-size: 12px;
+}
+.raid-tally > strong {
+  font-size: 13px;
+  letter-spacing: 0.06em;
+}
+.raid-tally dl {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.raid-tally dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.raid-tally dt {
+  color: var(--text);
+  white-space: nowrap;
+}
+.raid-tally dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+.raid-tally.live .raid-tally-dps {
+  color: var(--cls, var(--accent));
+}
+.raid-tally-note,
+.raid-tally > small {
+  color: var(--text);
+  font-size: 11px;
+}
+
 /* 自己：衝刺、血、四招 */
 .raid-me {
   position: absolute;
@@ -1327,6 +1377,14 @@ button.raid-class:disabled {
 .raid-pause > button {
   min-height: 44px;
 }
+/* 木樁練習換流派：四個排成兩排兩個（一排三個、剩一個落單不好看） */
+.raid-swap .segmented {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.raid-swap .segmented button {
+  min-height: 40px;
+}
 .raid-range {
   display: grid;
   gap: 6px;
@@ -1457,6 +1515,11 @@ button.raid-btn.revive {
   border: 2px solid var(--ok);
   color: var(--ok);
 }
+/* 木樁練習：冷卻歸零 */
+button.raid-btn.reset {
+  grid-column: 1;
+  grid-row: 1;
+}
 button.raid-btn.on {
   background: var(--accent);
   border-color: var(--accent);
@@ -1580,6 +1643,10 @@ button.raid-btn.on {
     top: calc(var(--r-top) + 188px);
     width: 132px;
   }
+  .raid-tally {
+    top: calc(var(--r-top) + 188px);
+    width: 150px;
+  }
   .raid-toast {
     top: calc(var(--r-top) + 188px);
   }
@@ -1633,6 +1700,16 @@ button.raid-btn.on {
     top: calc(var(--r-top) + 158px);
     width: 96px;
     gap: 4px;
+  }
+  .raid-tally {
+    top: calc(var(--r-top) + 158px);
+    width: 126px;
+    gap: 2px;
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+  .raid-tally dd {
+    font-size: 13px;
   }
   .raid-toast {
     top: calc(var(--r-top) + 158px);
@@ -1703,6 +1780,29 @@ button.raid-btn.on {
   }
   .raid-party-name {
     display: none;
+  }
+  /* 右邊中間是施法的按鈕：統計縮成右上角那排按鈕底下的一行（累計、每秒） */
+  .raid-tally {
+    top: calc(var(--r-top) + 46px);
+    width: auto;
+    max-width: 196px;
+    display: flex;
+    align-items: baseline;
+    padding: 3px 8px;
+  }
+  .raid-tally > strong,
+  .raid-tally > small,
+  .raid-tally-note,
+  .raid-tally dt > span,
+  .raid-tally dl > div:last-child {
+    display: none;
+  }
+  .raid-tally dl {
+    display: flex;
+    gap: 10px;
+  }
+  .raid-tally dl > div {
+    gap: 4px;
   }
   .raid-toast {
     top: calc(var(--r-top) + 116px);
