@@ -10,7 +10,8 @@ import SunStage from '../components/SunStage'
 import { useAppearance } from '../theme'
 import TyphoonHome from '../weather/TyphoonHome'
 import './Home.css'
-import { BOT, LEAD, OWNER, PROFILE, WORKS } from './homeContent'
+import { BOT, GITHUB, HOME_TITLE, LEAD, OWNER, PROFILE, UPDATED, WORKS } from './homeContent'
+import { usePageTitle } from './usePageTitle'
 
 type Message = { id: number; content: string; created_at: string }
 type Health = { status: string; env: string; commit: string; db: boolean }
@@ -79,7 +80,8 @@ function Works() {
                 <span className="home-item-glyph" aria-hidden="true">
                   {item.glyph}
                 </span>
-                <span className="home-item-name">{item.name}</span>
+                {/* 每一項是 h3：AI 和搜尋引擎照「作品與工具 › 項目」分段 */}
+                <h3 className="home-item-name">{item.name}</h3>
                 <span className="home-item-desc">{item.desc}</span>
                 <span className={`home-item-tag ${item.live ? 'live' : ''}`}>{item.tag}</span>
                 {item.to && (
@@ -187,7 +189,13 @@ function Footer() {
   return (
     <footer className="home-foot">
       <div className="home-wrap home-foot-row">
-        <span>© {YEAR} 歐陽明崴</span>
+        <span>
+          © {YEAR} {OWNER}・更新於 <time dateTime={UPDATED}>{UPDATED}</time>
+        </span>
+        <nav className="home-foot-links" aria-label="關於這個網站">
+          <Link to="/about">關於</Link>
+          <a href={GITHUB}>GitHub</a>
+        </nav>
         <span className="home-foot-status">
           <span className={`dot ${health ? (ok ? 'ok' : 'bad') : ''}`} aria-hidden="true" />
           {health ? (ok ? '服務正常' : '服務有點狀況') : '連線中…'}・主機在東京
@@ -199,6 +207,8 @@ function Footer() {
 }
 
 export default function Home() {
+  usePageTitle(HOME_TITLE)
+
   return (
     <div className="home">
       <Intro />

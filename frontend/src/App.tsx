@@ -23,6 +23,7 @@ import Schedule from './lol/Schedule'
 import Standings from './lol/Standings'
 import MusicApp from './music/MusicApp'
 import MusicLibrary from './music/MusicLibrary'
+import About from './pages/About'
 import Account from './pages/Account'
 import AdminAccess from './pages/admin/Access'
 import AdminAi from './pages/admin/Ai'
@@ -340,6 +341,8 @@ function App() {
                 <Route path="/login" element={<Login />} />
                 <Route path="/register" element={<Register />} />
                 <Route path="/feedback" element={<FeedbackPage />} />
+                {/* 不是 APP；打包時也產生一份靜態 HTML（scripts/site-catalog.mjs），所以不 lazy，樣式要在主要的 CSS 裡 */}
+                <Route path="/about" element={<About />} />
                 <Route
                   path="/account"
                   element={
