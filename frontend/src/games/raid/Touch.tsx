@@ -4,14 +4,17 @@ import type { PadAction, TouchState } from './input'
 import { CLASSES, type ClassId } from './spec'
 
 /**
- * 手機觸控：左下是移動的搖桿（從按下去的地方算），右半邊拖曳瞄準；
+ * 手機觸控：左下是移動的搖桿（從按下去的地方算），右半邊拖曳瞄準、兩根手指一起縮放是把鏡頭拉近拉遠；
  * 右下的按鈕：施法（按住連發，按著也能拖曳瞄準）、另外三招、衝刺、跳；旁邊有倒下的隊友時多一顆「救人」（按住）；
  * 木樁練習（有給 `onReset`）多一顆「歸零」。
  */
 export function TouchControls({ game, cls, canRevive, onReset }: { game: RaidGame | null; cls: ClassId; canRevive: boolean; onReset?: () => void }) {
   const spells = CLASSES[cls].spells
   const stick = useRef<{ id: number; x: number; y: number } | null>(null)
-  const look = useRef<Map<number, { x: number; y: number }>>(new Map())
+  /** 正在瞄準的手指：現在在哪、是不是按在施法鍵上（那一根只轉頭，不算進兩指縮放） */
+  const look = useRef<Map<number, { x: number; y: number; fire: boolean }>>(new Map())
+  /** 兩指縮放：上一次兩根手指隔多遠（還沒量到是 0） */
+  const pinch = useRef(0)
   const [knob, setKnob] = useState<{ x: number; y: number; dx: number; dy: number } | null>(null)
   const [held, setHeld] = useState<Record<string, boolean>>({})
 
@@ -58,18 +61,31 @@ export function TouchControls({ game, cls, canRevive, onReset }: { game: RaidGam
     setKnob(null)
   }
 
-  function lookDown(e: PointerEvent<HTMLElement>) {
+  function lookDown(e: PointerEvent<HTMLElement>, fire = false) {
     e.currentTarget.setPointerCapture(e.pointerId)
-    look.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    look.current.set(e.pointerId, { x: e.clientX, y: e.clientY, fire })
+    pinch.current = 0
   }
   function lookMove(e: PointerEvent<HTMLElement>) {
-    const last = look.current.get(e.pointerId)
-    if (!last) return
-    game?.input.touchLook(e.clientX - last.x, e.clientY - last.y)
-    look.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    const finger = look.current.get(e.pointerId)
+    if (!finger) return
+    const dx = e.clientX - finger.x
+    const dy = e.clientY - finger.y
+    finger.x = e.clientX
+    finger.y = e.clientY
+    // 右半邊有兩根手指：捏合是把鏡頭拉遠、張開是拉近，這時候不轉頭
+    const [a, b] = [...look.current.values()].filter((f) => !f.fire)
+    if (a && b && !finger.fire) {
+      const gap = Math.hypot(a.x - b.x, a.y - b.y)
+      if (pinch.current > 0 && gap > 8) game?.input.zoom(pinch.current / gap)
+      if (gap > 8) pinch.current = gap
+      return
+    }
+    game?.input.touchLook(dx, dy)
   }
   function lookUp(e: PointerEvent<HTMLElement>) {
     look.current.delete(e.pointerId)
+    pinch.current = 0
   }
 
   /** 按住的按鈕；施法鍵按著也能拖曳瞄準 */
@@ -83,7 +99,7 @@ export function TouchControls({ game, cls, canRevive, onReset }: { game: RaidGam
       onPointerDown: (e: PointerEvent<HTMLButtonElement>) => {
         e.stopPropagation()
         game?.unlockAudio()
-        if (key === 'fire') lookDown(e)
+        if (key === 'fire') lookDown(e, true)
         else e.currentTarget.setPointerCapture(e.pointerId)
         set({ [key]: true })
         setHeld((h) => ({ ...h, [key]: true }))
@@ -115,7 +131,7 @@ export function TouchControls({ game, cls, canRevive, onReset }: { game: RaidGam
           <span className="raid-stick-hint">移動</span>
         )}
       </div>
-      <div className="raid-touch-look" onPointerDown={lookDown} onPointerMove={lookMove} onPointerUp={lookUp} onPointerCancel={lookUp} />
+      <div className="raid-touch-look" onPointerDown={(e) => lookDown(e)} onPointerMove={lookMove} onPointerUp={lookUp} onPointerCancel={lookUp} />
       <div className="raid-touch-buttons">
         <button type="button" className={`raid-btn fire${held.fire ? ' on' : ''}`} aria-label={spells[0].name} {...hold('fire')}>
           {spells[0].icon}

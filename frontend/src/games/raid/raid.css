@@ -1153,19 +1153,87 @@ button.raid-start {
 }
 .raid-spells li {
   display: grid;
-  grid-template-columns: 34px 1fr;
-  gap: 8px;
+  grid-template-columns: 64px 1fr;
+  gap: 10px;
   align-items: start;
 }
-.raid-spell-icon {
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
+/* 一招打得到哪裡的小圖（從上往下看，單位是公尺） */
+.raid-reach {
+  display: block;
+  width: 100%;
+  height: auto;
+  box-sizing: border-box;
   border-radius: 10px;
   border: 1px solid var(--cls);
   background: var(--surface);
-  font-size: 18px;
+}
+.raid-reach .ring {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text) 30%, transparent);
+  stroke-width: 0.4;
+}
+.raid-reach .boss {
+  fill: color-mix(in srgb, var(--text) 24%, transparent);
+  stroke: var(--text);
+  stroke-width: 0.6;
+}
+.raid-reach .core {
+  fill: var(--text);
+}
+.raid-reach .area {
+  fill: color-mix(in srgb, var(--cls) 36%, transparent);
+  stroke: var(--cls);
+  stroke-width: 0.9;
+}
+.raid-reach .limit {
+  fill: none;
+  stroke: var(--cls);
+  stroke-width: 0.7;
+  stroke-dasharray: 2.4 1.8;
+}
+.raid-reach .ray {
+  stroke: var(--cls);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.raid-reach .aim {
+  stroke: var(--cls);
+  stroke-width: 0.7;
+  stroke-dasharray: 1.2 1.6;
+}
+.raid-reach .hit {
+  fill: var(--cls);
+}
+.raid-reach .land {
+  fill: var(--surface);
+  stroke: var(--cls);
+  stroke-width: 1;
+}
+.raid-reach .me {
+  fill: var(--text-h);
+}
+.raid-spell-icon {
+  margin-right: 5px;
+  font-size: 15px;
+}
+/* 打多少、範圍多大：兩個小標籤 */
+.raid-spell-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 4px;
+}
+.raid-spell-stats > span {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--cls) 55%, var(--border));
+  background: color-mix(in srgb, var(--cls) 10%, var(--surface));
+  color: var(--text-h);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.raid-card p.raid-reach-note {
+  font-size: 12px;
 }
 .raid-spells strong {
   color: var(--text-h);
@@ -1389,6 +1457,9 @@ button.raid-class:disabled {
   display: grid;
   gap: 6px;
   font-size: 14px;
+}
+.raid-range small {
+  font-size: 12px;
 }
 .raid-range input {
   width: 100%;

@@ -9,7 +9,7 @@ import type { RaidAudio } from './audio'
 import type { Boss } from './boss'
 import { Beam, rand, type Fx, type Trail } from './fx'
 import type { Post } from './post'
-import { BEAM_EVERY } from './spec'
+import { BEAM_EVERY, BEAM_REACH, ZAP_REACH } from './spec'
 import { FIRE, FROST, ICE, LIGHT, LOOK, SMOKE, STEAM, STORM, type Palette, type Vfx } from './vfx'
 import type { Adds } from './zones'
 
@@ -323,12 +323,12 @@ export class Spells {
   zap(origin: Vector3, direction: Vector3, id: number, local: boolean) {
     const fx = this.fx
     const vfx = this.vfx
-    const end = a.copy(origin).addScaledVector(direction, 76)
+    const end = a.copy(origin).addScaledVector(direction, ZAP_REACH)
     // 往下打的話停在地面
     let ground = false
     if (direction.y < -0.01) {
       const t = -origin.y / direction.y
-      if (t < 76) {
+      if (t < ZAP_REACH) {
         end.copy(origin).addScaledVector(direction, t)
         ground = true
       }
@@ -553,10 +553,10 @@ export class Spells {
       this.channels.splice(index, 1)
       return
     }
-    const end = b.copy(tip).addScaledVector(aim, 72)
+    const end = b.copy(tip).addScaledVector(aim, BEAM_REACH)
     if (aim.y < -0.01) {
       const t = -tip.y / aim.y
-      if (t < 72) end.copy(tip).addScaledVector(aim, t)
+      if (t < BEAM_REACH) end.copy(tip).addScaledVector(aim, t)
     }
     const [part, add] = this.probe(tip, end, 0.6)
     const hit = part >= 0 || add >= 0
