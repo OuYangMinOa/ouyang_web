@@ -1,6 +1,6 @@
 // 把鍵盤滑鼠、觸控、遊戲手把合成一組操作。
 // 電腦：WASD 移動、滑鼠瞄準（鎖定游標）、左鍵施法（按住連發）、Q／E／R 另外三招、
-// Shift 或右鍵衝刺、空白鍵跳（空中再按一次二段跳）、按住 F 救人。沒有滑鼠也能用方向鍵轉頭。
+// Shift 或右鍵衝刺、空白鍵跳（空中再按一次二段跳）、按住 F 救人、滾輪把鏡頭拉近拉遠。沒有滑鼠也能用方向鍵轉頭。
 
 export type Controls = {
   /** 往右、往前（-1～1，合起來不超過 1） */
@@ -46,6 +46,8 @@ const CAPTURE = new Set(['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDo
 /** 方向鍵、手把右搖桿轉頭的速度（弧度／秒） */
 const KEY_TURN = 2.2
 const PAD_TURN = 2.8
+/** 滾輪一格，鏡頭離角色的距離變成幾倍（存的是對數，加起來就是連乘） */
+const WHEEL_ZOOM = Math.log(1.1)
 /** 手把按鈕：A 跳、B 衝刺、X／Y 第二、三招、RB 第四招、Start 選單 */
 const PAD_PRESS: [number, PadAction][] = [
   [0, 'jump'],
@@ -64,11 +66,15 @@ export class Input {
   readonly touch: TouchState = { moveX: 0, moveY: 0, fire: false, revive: false }
   /** 對戰中才攔截按鍵、滑鼠 */
   capture = false
+  /** 對戰的畫面（自己打或觀戰）才收滾輪 */
+  scroll = false
   /** 滑鼠靈敏度（倍數） */
   sensitivity = 1
   /** 這一格累積的轉頭量（弧度），讀完歸零 */
   private lookX = 0
   private lookY = 0
+  /** 這一格累積的鏡頭遠近：距離要變成幾倍的對數（往外拉是正的），讀完歸零 */
+  private zoomBy = 0
   private readonly keys = new Set<string>()
   private mouseFire = false
   private padPrev: boolean[] = []
@@ -106,6 +112,13 @@ export class Input {
   private readonly mouseUp = (e: MouseEvent) => {
     if (e.button === 0) this.mouseFire = false
   }
+  private readonly wheel = (e: WheelEvent) => {
+    if (!this.scroll) return
+    e.preventDefault()
+    // 滾輪一格：照像素算的大約 100、照行算的是 3；觸控板的兩指縮放（瀏覽器會帶著 ctrl）一次只有一點點
+    const unit = e.ctrlKey ? 10 : e.deltaMode === 1 ? 3 : e.deltaMode === 2 ? 1 : 100
+    this.zoomBy += Math.max(-3, Math.min(3, e.deltaY / unit)) * WHEEL_ZOOM
+  }
   private readonly menu = (e: Event) => {
     if (this.capture) e.preventDefault()
   }
@@ -126,6 +139,8 @@ export class Input {
     window.addEventListener('mousedown', this.mouseDown)
     window.addEventListener('mouseup', this.mouseUp)
     target.addEventListener('contextmenu', this.menu)
+    // 游標鎖住時滾輪的事件也是送到畫面上；要擋掉預設的捲動，所以不能是 passive
+    target.addEventListener('wheel', this.wheel, { passive: false })
     document.addEventListener('pointerlockchange', this.lockChange)
   }
 
@@ -137,6 +152,7 @@ export class Input {
     window.removeEventListener('mousedown', this.mouseDown)
     window.removeEventListener('mouseup', this.mouseUp)
     this.target?.removeEventListener('contextmenu', this.menu)
+    this.target?.removeEventListener('wheel', this.wheel)
     document.removeEventListener('pointerlockchange', this.lockChange)
     this.unlock()
     this.target = null
@@ -161,6 +177,7 @@ export class Input {
     this.keys.clear()
     this.mouseFire = false
     this.lookX = this.lookY = 0
+    this.zoomBy = 0
     this.actions.length = 0
     Object.assign(this.touch, { moveX: 0, moveY: 0, fire: false, revive: false })
   }
@@ -174,6 +191,18 @@ export class Input {
   /** 觸控按鈕按下去的動作 */
   push(action: PadAction) {
     this.actions.push(action)
+  }
+
+  /** 觸控的兩指縮放：鏡頭離角色的距離變成 `ratio` 倍（兩指張開是拉近，小於 1） */
+  zoom(ratio: number) {
+    if (ratio > 0 && Number.isFinite(ratio)) this.zoomBy += Math.log(ratio)
+  }
+
+  /** 這一格鏡頭的距離要變成幾倍（讀完歸零） */
+  takeZoom(): number {
+    const ratio = Math.exp(this.zoomBy)
+    this.zoomBy = 0
+    return ratio
   }
 
   private any(codes: string[]) {
