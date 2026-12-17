@@ -13,10 +13,12 @@
 //!   （衝刺次數伺服器自己數，`DASHES` 次、慢慢補），環要跳過去，新星要躲進結界。
 //! - 玩家的法術（`Class::spell`，四種流派各四招）：每一招都很重、各有各的冷卻，第四招（大招）冷卻最久；
 //!   開打時四招都可以放。
-//!   - 飛出去的（炎彈、冰稜、電弧、光矢、冰槍、焚天）由施法的人的瀏覽器判斷打中哪裡（頭、核心、手、星屑），
+//!   - 飛出去的（炎彈、冰稜、電弧、光矢、冰槍）由施法的人的瀏覽器判斷打中哪裡（頭、核心、手、星屑），
 //!     打中了送 `Action::Hit`。伺服器檢查這一發有沒有放過（冷卻照 `Spell::cd` 數，過了九成就收）、有沒有過期、打了幾下，傷害照表算。
 //!     核心只有露出來的時候（癱瘓、蓄光束）才算弱點。
-//!   - 放在地上或掛在身上的（隕火、炎龍捲、霜壁、永冬、雷印、萬雷、癒光陣、聖盾、聖裁…）伺服器自己算（`Field`）。
+//!   - 放在地上或掛在身上的（隕火、炎龍捲、焚天、霜壁、永冬、雷印、萬雷、癒光陣、聖盾、聖裁…）伺服器自己算（`Field`）。
+//!     四個大招都是照時間演的：焚天的法陣疊完火柱才砸下來、永冬最後兩秒是一把接一把的冰劍、
+//!     萬雷收掉的那一刻劈最後一道、聖裁的光槍過一下才貫穿，用戶端照同一份時間畫。
 //!   - 元素反應：火、霜、雷打中會在 boss 身上留幾秒的印記，另一種元素打上去就觸發（融解、蒸發、超載、碎冰、超導），
 //!     混著打傷害比較高；光打在有印記的 boss 上會替全隊回一點血。
 //!   - 補血（光矢、癒光陣、共鳴）補到施法的人自己身上的只有 `SELF_HEAL`，補隊友是原本的量。
@@ -302,8 +304,8 @@ impl Class {
             (Self::Pyro, 1) => spell(9000.0, 0.0, 0.0, 0, 0.0),
             // 炎龍捲：在瞄準的地方捲幾秒，自己接下來幾秒傷害變高
             (Self::Pyro, 2) => spell(12_000.0, 0.0, 0.0, 0, 0.0),
-            // 焚天：持續 3.2 秒的光束，每 0.2 秒一下
-            (Self::Pyro, _) => spell(30_000.0, 95.0, 4.0, 17, 4400.0),
+            // 焚天：法陣疊上去、火柱砸下來、火圍著 boss 燒（伺服器照時間算）
+            (Self::Pyro, _) => spell(30_000.0, 0.0, 0.0, 0, 0.0),
             // 冰稜
             (Self::Cryo, 0) => spell(900.0, 126.0, 4.5, 1, 2000.0),
             // 冰槍
@@ -347,14 +349,29 @@ const TORNADO_STAGGER: f64 = 1.0;
 /// 熾熱（放炎龍捲之後）：多久、傷害倍率
 const HEAT_TIME: f64 = 6000.0;
 const HEAT: f64 = 1.25;
+/// 焚天：法陣疊多久之後火柱砸下來、那一下的傷害和韌性；之後火圍著 boss 燒多久、每半秒的傷害和韌性；半徑
+const INFERNO_DELAY: f64 = 2200.0;
+const INFERNO_DMG: f64 = 620.0;
+const INFERNO_STAGGER: f64 = 24.0;
+const INFERNO_TIME: f64 = 5000.0;
+const INFERNO_BURN: f64 = 120.0;
+const INFERNO_BURN_STAGGER: f64 = 4.0;
+const INFERNO_R: f64 = 13.0;
 /// 霜壁結界：半徑、多久、裡面的人受到的傷害剩多少
 const DOME_R: f64 = 6.0;
 const DOME_TIME: f64 = 6000.0;
 const DOME_GUARD: f64 = 0.4;
 /// 永冬：多久、每半秒的傷害；boss 的動作慢多少
 const BLIZZARD_TIME: f64 = 8000.0;
-const BLIZZARD_DMG: f64 = 100.0;
+const BLIZZARD_DMG: f64 = 60.0;
 const SLOW: f64 = 1.3;
+/// 永冬的最後：這段時間改成一把接一把的冰劍插進 boss，多久一把、一把的傷害；最後一把最大
+const SWORDS_TIME: f64 = 2000.0;
+const SWORD_EVERY: f64 = 100.0;
+const SWORD_DMG: f64 = 40.0;
+const SWORD_LAST: f64 = 80.0;
+/// 暴風雪、冰劍每一下累積的韌性
+const BLIZZARD_STAGGER: f64 = 0.5;
 /// 雷躍之後幾下電弧必定爆擊、多久內；電弧每幾下一次落雷；爆擊倍率
 const SURGE_HITS: u32 = 2;
 const SURGE_TIME: f64 = 5000.0;
@@ -366,10 +383,13 @@ const MARK_BONUS: f64 = 1.15;
 const MARK_SHARE: f64 = 0.25;
 const MARK_CAP: f64 = 900.0;
 const MARK_STAGGER: f64 = 15.0;
-/// 萬雷：多久、每 0.25 秒一道的傷害和韌性
+/// 萬雷：多久、每 0.25 秒一道的傷害和韌性；最後半秒先停一下，收掉的那一刻劈最大的一道
 const TEMPEST_TIME: f64 = 3000.0;
-const TEMPEST_DMG: f64 = 150.0;
-const TEMPEST_STAGGER: f64 = 5.0;
+const TEMPEST_DMG: f64 = 130.0;
+const TEMPEST_STAGGER: f64 = 4.0;
+const TEMPEST_HUSH: f64 = 500.0;
+const TEMPEST_LAST: f64 = 350.0;
+const TEMPEST_LAST_STAGGER: f64 = 15.0;
 /// 光矢打中補多少；癒光陣：半徑、多久、每半秒補多少
 const ARROW_HEAL: f64 = 8.0;
 const HEAL_R: f64 = 7.0;
@@ -866,6 +886,8 @@ enum FieldKind {
     Fire,
     /// 炎龍捲
     Tornado,
+    /// 焚天：法陣還在疊（`INFERNO_DELAY`），之後火柱砸下來、圍著 boss 燒
+    Inferno,
     Dome,
     Blizzard,
     Tempest,
@@ -1447,6 +1469,13 @@ impl Raid {
                 self.heroes[seat].heat_until = clock + HEAT_TIME;
                 self.place(FieldKind::Tornado, seat, (aim.0, aim.1), TORNADO_R, clock, TORNADO_TIME, ctx);
             }
+            (Class::Pyro, 3) => {
+                // 焚天：第一下是火柱砸下來，在那之前只有法陣（`run_fields`）
+                self.place(FieldKind::Inferno, seat, (0.0, 0.0), INFERNO_R, clock, INFERNO_DELAY + INFERNO_TIME, ctx);
+                if let Some(f) = self.fields.last_mut() {
+                    f.next = clock + INFERNO_DELAY;
+                }
+            }
             (Class::Cryo, 2) => self.place(FieldKind::Dome, seat, (x, z), DOME_R, clock, DOME_TIME, ctx),
             (Class::Cryo, 3) => {
                 self.boss.slow_until = clock + BLIZZARD_TIME;
@@ -2023,21 +2052,15 @@ impl Raid {
             if clock >= self.fields[i].t1 {
                 self.fields.remove(i);
                 ctx.changed();
-                if kind == FieldKind::Verdict {
-                    // 聖裁的光槍貫穿 boss
-                    self.strike(
-                        Blow {
-                            seat,
-                            amount: VERDICT_DMG,
-                            stagger: VERDICT_STAGGER,
-                            element: Element::Light,
-                            part: PART_BODY,
-                            dot: false,
-                            crit: false,
-                        },
-                        clock,
-                        ctx,
-                    );
+                // 收掉的那一刻才打的：聖裁的光槍貫穿 boss、萬雷最大的那一道
+                let last = match kind {
+                    FieldKind::Verdict => Some((VERDICT_DMG, VERDICT_STAGGER, Element::Light)),
+                    FieldKind::Tempest => Some((TEMPEST_LAST, TEMPEST_LAST_STAGGER, Element::Storm)),
+                    _ => None,
+                };
+                if let Some((amount, stagger, element)) = last {
+                    let blow = Blow { seat, amount, stagger, element, part: PART_BODY, dot: false, crit: false };
+                    self.strike(blow, clock, ctx);
                     if self.ended.is_some() {
                         return;
                     }
@@ -2061,7 +2084,18 @@ impl Raid {
                 }
             }
             if clock >= self.fields[i].next {
-                self.fields[i].next += if kind == FieldKind::Tempest { 250.0 } else { 500.0 };
+                // 這一下本來排在什麼時候（伺服器每 50 毫秒才看一次）、那時候離收掉還有多久
+                let (due, t0, t1) = {
+                    let f = &self.fields[i];
+                    (f.next, f.t0, f.t1)
+                };
+                let left = t1 - due;
+                let swords = kind == FieldKind::Blizzard && left <= SWORDS_TIME;
+                self.fields[i].next += match kind {
+                    FieldKind::Tempest => 250.0,
+                    FieldKind::Blizzard if swords => SWORD_EVERY,
+                    _ => 500.0,
+                };
                 let blow = |amount: f64, stagger: f64, element: Element, dot: bool| Blow {
                     seat,
                     amount,
@@ -2086,11 +2120,34 @@ impl Raid {
                             self.strike_add(seat, id, amount, Element::Fire, ctx);
                         }
                     }
+                    FieldKind::Inferno => {
+                        // 第一下是火柱砸下來，之後每半秒燒一下；圈裡的星屑一起燒
+                        let (amount, stagger) = if due <= t0 + INFERNO_DELAY {
+                            (INFERNO_DMG, INFERNO_STAGGER)
+                        } else {
+                            (INFERNO_BURN, INFERNO_BURN_STAGGER)
+                        };
+                        self.strike(blow(amount, stagger, Element::Fire, false), clock, ctx);
+                        for id in self.adds_within(x, z, r) {
+                            self.strike_add(seat, id, amount, Element::Fire, ctx);
+                        }
+                    }
                     FieldKind::Blizzard => {
-                        self.strike(blow(BLIZZARD_DMG, 1.0, Element::Frost, false), clock, ctx);
+                        // 前面是暴風雪；最後 `SWORDS_TIME` 是冰劍，最後一把最大
+                        let amount = if !swords {
+                            BLIZZARD_DMG
+                        } else if left <= SWORD_EVERY {
+                            SWORD_LAST
+                        } else {
+                            SWORD_DMG
+                        };
+                        self.strike(blow(amount, BLIZZARD_STAGGER, Element::Frost, false), clock, ctx);
                     }
                     FieldKind::Tempest => {
-                        self.strike(blow(TEMPEST_DMG, TEMPEST_STAGGER, Element::Storm, false), clock, ctx);
+                        // 最後半秒不劈：停一下，收掉的那一刻才是最大的那一道（上面）
+                        if left >= TEMPEST_HUSH {
+                            self.strike(blow(TEMPEST_DMG, TEMPEST_STAGGER, Element::Storm, false), clock, ctx);
+                        }
                     }
                     FieldKind::Heal => {
                         for s in 0..self.heroes.len() {
@@ -2592,16 +2649,15 @@ impl Raid {
                     continue;
                 }
                 let spec = self.heroes[seat].class.spell(slot);
-                let hit = |at: f64| BotHit { at, seat, id, part, add: add.map(|a| a.0) };
-                if spec.hits == 1 {
-                    // 飛過去要一點時間；偶爾打歪
-                    if ctx.rng.chance(0.7 + 0.25 * skill) {
-                        self.bot_hits.push(hit(clock + len / 60.0 * 1000.0));
-                    }
-                } else if spec.hits > 1 {
-                    for k in 0..spec.hits - 1 {
-                        self.bot_hits.push(hit(clock + 300.0 + 200.0 * f64::from(k)));
-                    }
+                // 飛過去要一點時間；偶爾打歪
+                if spec.hits == 1 && ctx.rng.chance(0.7 + 0.25 * skill) {
+                    self.bot_hits.push(BotHit {
+                        at: clock + len / 60.0 * 1000.0,
+                        seat,
+                        id,
+                        part,
+                        add: add.map(|a| a.0),
+                    });
                 }
             }
             if let Some(bot) = &mut self.heroes[seat].bot {
@@ -3535,6 +3591,88 @@ mod tests {
         tick(&mut g, &seats, &mut rng, 1000.0 + VERDICT_DELAY + 600.0);
         assert_eq!(g.boss.hp, full - VERDICT_DMG);
         assert_eq!(g.heroes[0].damage, VERDICT_DMG);
+    }
+
+    /// 從 `from` 到 `to`（毫秒）每 50 毫秒推一格，回傳這段時間打在 boss 身上的每一下：(時間, 傷害)。灼燒那種持續傷害不算
+    fn blows(g: &mut Raid, seats: &[SeatInfo], rng: &mut Rng, from: f64, to: f64) -> Vec<(f64, f64)> {
+        let mut rows = Vec::new();
+        let mut t = from;
+        while t <= to {
+            let out = tick(g, seats, rng, t);
+            for row in tick_event(&out)["d"].as_array().into_iter().flatten() {
+                if row[4] != f64::from(MARK_DOT) {
+                    rows.push((t, row[2].as_f64().unwrap()));
+                }
+            }
+            t += 50.0;
+        }
+        rows
+    }
+
+    #[test]
+    fn the_inferno_slams_after_the_circles_then_burns() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        g.heroes[0].set_class(Class::Pyro);
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 1000.0, cast(3, 1))));
+        assert_eq!(g.view(Some(0), at(&g, 1000.0))["fields"][0]["k"], "inferno");
+        // 法陣還在疊：boss 還沒扣血
+        let slam = 1000.0 + INFERNO_DELAY;
+        assert!(blows(&mut g, &seats, &mut rng, 1000.0, slam - 50.0).is_empty());
+        // 火柱砸下來的那一下，之後每半秒燒一下，燒到收掉；不用瞄準、不用回報打中
+        let rows = blows(&mut g, &seats, &mut rng, slam, slam + INFERNO_TIME + 500.0);
+        assert_eq!(rows[0], (slam, INFERNO_DMG));
+        let burns = &rows[1..];
+        assert_eq!(burns.len(), 9);
+        assert!(burns.iter().enumerate().all(|(i, &(t, d))| t == slam + 500.0 * (i + 1) as f64 && d == INFERNO_BURN));
+        assert_eq!(rows.iter().map(|r| r.1).sum::<f64>(), 1700.0);
+        assert!(g.fields.is_empty());
+        // 圈裡的星屑一起燒
+        g.adds.push(add(900, 9.0, 0.0));
+        g.adds.push(add(901, 30.0, 0.0));
+        let hp = g.adds[0].hp;
+        g.heroes[0].cast_at[3] = f64::NEG_INFINITY;
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 20_000.0, cast(3, 2))));
+        tick(&mut g, &seats, &mut rng, 20_000.0 + INFERNO_DELAY);
+        assert!(g.adds.iter().all(|a| a.id != 900 || a.hp < hp));
+        assert!(g.adds.iter().any(|a| a.id == 901 && a.hp == hp));
+    }
+
+    #[test]
+    fn the_blizzard_ends_with_a_volley_of_swords() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        g.heroes[0].set_class(Class::Cryo);
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 1000.0, cast(3, 1))));
+        let rows = blows(&mut g, &seats, &mut rng, 1000.0, 1000.0 + BLIZZARD_TIME + 500.0);
+        let start = 1000.0 + BLIZZARD_TIME - SWORDS_TIME;
+        let wind: Vec<_> = rows.iter().filter(|r| r.0 < start).collect();
+        let swords: Vec<_> = rows.iter().filter(|r| r.0 >= start).collect();
+        // 前六秒是暴風雪，每半秒一下
+        assert_eq!(wind.len(), 11);
+        assert!(wind.iter().all(|r| r.1 == BLIZZARD_DMG));
+        // 最後兩秒每 0.1 秒一把冰劍，最後一把最大
+        assert_eq!(swords.len(), 20);
+        assert!(swords.iter().enumerate().all(|(i, r)| r.0 == start + SWORD_EVERY * i as f64));
+        assert!(swords[..19].iter().all(|r| r.1 == SWORD_DMG));
+        assert_eq!(swords[19].1, SWORD_LAST);
+        // 整招和以前一樣是 1500
+        assert_eq!(rows.iter().map(|r| r.1).sum::<f64>(), 1500.0);
+        assert!(g.fields.is_empty());
+    }
+
+    #[test]
+    fn the_tempest_saves_its_biggest_bolt_for_last() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        g.heroes[0].set_class(Class::Storm);
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 1000.0, cast(3, 1))));
+        let rows = blows(&mut g, &seats, &mut rng, 1000.0, 1000.0 + TEMPEST_TIME + 500.0);
+        // 每 0.25 秒一道，最後半秒停一下，收掉的那一刻劈最大的一道：一共十一道、1650
+        assert_eq!(rows.len(), 11);
+        assert!(
+            rows[..10].iter().enumerate().all(|(i, r)| r.0 == 1000.0 + 250.0 * (i + 1) as f64 && r.1 == TEMPEST_DMG)
+        );
+        assert_eq!(rows[10], (1000.0 + TEMPEST_TIME, TEMPEST_LAST));
+        assert_eq!(rows.iter().map(|r| r.1).sum::<f64>(), 1650.0);
+        assert!(g.fields.is_empty());
     }
 
     /// 木樁模式的一局（單人、已經開打）

@@ -22,8 +22,6 @@ export type SpellKind =
   | 'ground'
   /** 放在自己腳下或掛在自己身上 */
   | 'self'
-  /** 持續照著瞄準的方向（焚天） */
-  | 'beam'
   /** 落在 boss 身上 */
   | 'boss'
 
@@ -58,10 +56,9 @@ export type SpellDef = {
   reach: Reach
 }
 
-/** 放在地上的招式（天隕、炎龍捲）離自己最遠幾公尺；落雷、焚天的光束最遠到哪；雷躍閃多遠 */
+/** 放在地上的招式（天隕、炎龍捲）離自己最遠幾公尺；落雷最遠到哪；雷躍閃多遠 */
 export const SPOT_REACH = 45
 export const ZAP_REACH = 76
-export const BEAM_REACH = 72
 export const BLINK = 13
 
 export type ClassDef = {
@@ -96,7 +93,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       { name: '爆炎彈', icon: '🔥', cd: 1, kind: 'bolt', speed: 55, pose: 'thrust', blurb: '按住連發：一顆拖著火尾的大火球，打中就炸開。', power: '傷害 115', reach: { shape: 'line' } },
       { name: '天隕', icon: '☄️', cd: 9, kind: 'ground', pose: 'raise', blurb: '對準的地方 1 秒後砸下一顆隕石，炸出蕈狀雲，留下燒 4 秒的火海。', power: '傷害 340，火海每秒 60', reach: { shape: 'spot', range: SPOT_REACH, r: 7 } },
       { name: '炎龍捲', icon: '🌪️', cd: 12, kind: 'ground', pose: 'sweep', blurb: '在對準的地方捲起 6 秒的火龍捲，捲到巨像就一直燒；自己 6 秒內傷害提高 25%。', power: '每秒傷害 72', reach: { shape: 'spot', range: SPOT_REACH, r: 5.5 } },
-      { name: '焚天', icon: '🌋', cd: 30, kind: 'beam', pose: 'lance', blurb: '持續 3 秒的烈焰光束，照著準星燒。', power: '傷害 95 × 16 下', reach: { shape: 'line', range: BEAM_REACH } },
+      { name: '焚天', icon: '🌋', cd: 30, kind: 'boss', pose: 'float', blurb: '巨像頭上的法陣一層一層疊上去，一道火柱砸下來，再把牠圍在火海裡燒 5 秒。', power: '火柱 620，再燒 120 × 9 下', reach: { shape: 'boss', r: 13 } },
     ],
   },
   cryo: {
@@ -114,7 +111,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       { name: '冰河槍', icon: '❄️', cd: 0.9, kind: 'bolt', speed: 75, pose: 'thrust', blurb: '按住連發：一根冰槍，打中的地方竄出一叢冰晶。', power: '傷害 126', reach: { shape: 'line' } },
       { name: '貫星冰槍', icon: '🧊', cd: 7, kind: 'bolt', speed: 62, pose: 'lance', blurb: '一根巨大的冰槍，打中炸出一座冰山，累積很多韌性。', power: '傷害 360', reach: { shape: 'line' } },
       { name: '霜壁結界', icon: '🛡️', cd: 16, kind: 'self', pose: 'raise', blurb: '腳下升起一圈冰牆，張開 6 秒的結界，裡面的人受到的傷害只剩四成。', power: '擋掉六成傷害', reach: { shape: 'self', r: 6 } },
-      { name: '永冬', icon: '🌨️', cd: 32, kind: 'boss', pose: 'float', blurb: '巨像被暴風雪包住 8 秒：持續受傷、動作變慢。', power: '每秒傷害 200', reach: { shape: 'boss', r: 14 } },
+      { name: '永冬', icon: '🌨️', cd: 32, kind: 'boss', pose: 'float', blurb: '巨像被暴風雪包住 8 秒：持續受傷、動作變慢；最後兩秒冰劍一把接一把插進牠身上，最後一把巨劍從頭頂插下去。', power: '風雪 60 × 11 下，冰劍共 840', reach: { shape: 'boss', r: 14 } },
     ],
   },
   storm: {
@@ -132,7 +129,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       { name: '落雷', icon: '⚡', cd: 0.8, kind: 'zap', pose: 'thrust', blurb: '按住連發：準星對著的地方立刻劈下一道雷；每兩下一次爆擊。', power: '傷害 88，爆擊 220', reach: { shape: 'line', range: ZAP_REACH } },
       { name: '雷躍', icon: '🌀', cd: 6, kind: 'self', pose: 'thrust', blurb: '化成一道雷閃到前面 13 公尺，之後 5 秒內兩下落雷必定爆擊。', power: '不造成傷害', reach: { shape: 'blink', range: BLINK } },
       { name: '雷印', icon: '🎯', cd: 12, kind: 'boss', pose: 'sweep', blurb: '一道天雷在巨像身上烙 6 秒的印：全隊傷害提高 15%，結束時引爆。', power: '引爆最多 900', reach: { shape: 'boss', r: 6 } },
-      { name: '萬雷', icon: '⛈️', cd: 30, kind: 'boss', pose: 'float', blurb: '3 秒內落下十一道雷，最後一道最大。', power: '傷害 150 × 11 道', reach: { shape: 'boss', r: 12 } },
+      { name: '萬雷', icon: '⛈️', cd: 30, kind: 'boss', pose: 'float', blurb: '3 秒內落下十一道雷，最後一道最大。', power: '傷害 130 × 10 道，最後一道 350', reach: { shape: 'boss', r: 12 } },
     ],
   },
   lumen: {
@@ -159,17 +156,22 @@ export function classOf(value: unknown): ClassId {
   return CLASS_IDS.includes(value as ClassId) ? (value as ClassId) : 'pyro'
 }
 
-/** 焚天持續多久、多久打一下 */
-export const BEAM_TIME = 3.2
-export const BEAM_EVERY = 0.2
+/**
+ * 四個大招演到哪一步（毫秒，和 raid.rs 一樣；用戶端照這個畫，伺服器照這個扣血）：
+ * 焚天的法陣疊多久火柱才砸下來、之後每半秒燒一下；永冬最後多久是冰劍、多久一把；萬雷多久一道、最後停多久才劈最大的那一道
+ */
+export const INFERNO_DELAY = 2200
+export const INFERNO_EVERY = 500
+export const SWORDS_TIME = 2000
+export const SWORD_EVERY = 100
+export const TEMPEST_EVERY = 250
+export const TEMPEST_HUSH = 500
 /** 伺服器給的「大招好了幾成」：滿了是這個數字（隊友的那一條、重新整理後接著算冷卻用） */
 export const ULT_READY = 100
 
 /** 移動 */
 export const MOVE = {
   speed: 7.6,
-  /** 施法時走多快 */
-  castSpeed: 5.4,
   accel: 60,
   airAccel: 22,
   gravity: 27,

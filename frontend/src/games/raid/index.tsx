@@ -19,6 +19,10 @@ function typing(target: EventTarget | null) {
 }
 
 type Banner = { title: string; sub: string; tone: 'danger' | 'good'; id: number }
+/** 大招的字卡：誰（自己是 null）放了哪個流派的哪一招；隊友的那張接在隊伍名單下面（`top` 是量到的位置） */
+type UltCard = { cls: ClassId; name: string; who: string | null; top: number | null; id: number }
+/** 大招的字卡留多久（毫秒，和 raid.css 的動畫一樣長） */
+const ULT_CARD = 1700
 
 export default function Raid() {
   const navigate = useNavigate()
@@ -31,6 +35,8 @@ export default function Raid() {
   const [countdown, setCountdown] = useState<number | null>(null)
   const [toast, setToast] = useState<{ text: string; id: number } | null>(null)
   const [banner, setBanner] = useState<Banner | null>(null)
+  const [ult, setUlt] = useState<UltCard | null>(null)
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const [menu, setMenu] = useState(false)
   const [board, setBoard] = useState(false)
   const [pointer, setPointer] = useState(false)
@@ -96,6 +102,15 @@ export default function Raid() {
         case 'banner':
           setBanner({ title: e.title, sub: e.sub, tone: e.tone, id: ++nextId })
           break
+        case 'ult': {
+          // 隊伍名單的高度看幾個人、螢幕多寬，量它現在的下緣
+          let top: number | null = null
+          const root = rootRef.current
+          const list = root?.querySelector('.raid-party')
+          if (e.who && root && list) top = Math.round(list.getBoundingClientRect().bottom - root.getBoundingClientRect().top + 8)
+          setUlt({ cls: e.cls, name: e.name, who: e.who, top, id: ++nextId })
+          break
+        }
         case 'pad':
           padMenu.current()
           break
@@ -179,6 +194,7 @@ export default function Raid() {
     setBoard(false)
     setCountdown(null)
     setBanner(null)
+    setUlt(null)
     setToast(null)
     setCanRevive(false)
     game.unlockAudio()
@@ -331,6 +347,12 @@ export default function Raid() {
     return () => window.clearTimeout(timer)
   }, [banner])
 
+  useEffect(() => {
+    if (!ult) return
+    const timer = window.setTimeout(() => setUlt((u) => (u?.id === ult.id ? null : u)), ULT_CARD)
+    return () => window.clearTimeout(timer)
+  }, [ult])
+
   function toggleSound() {
     gameRef.current?.unlockAudio()
     setSound((on) => {
@@ -402,7 +424,7 @@ export default function Raid() {
   const exitLabel = lobby.code ? '回到遊戲室' : '回到小遊戲'
 
   return (
-    <div className={`raid-root${touch ? ' touch' : ''}`}>
+    <div className={`raid-root${touch ? ' touch' : ''}`} ref={rootRef}>
       <div
         className="raid-view"
         ref={mountGame}
@@ -499,6 +521,13 @@ export default function Raid() {
         <div className={`raid-banner ${banner.tone}`} key={banner.id} role="status">
           <strong>{banner.title}</strong>
           <span>{banner.sub}</span>
+        </div>
+      )}
+      {inBattle && !ended && ult && (
+        <div className={`raid-ult ${ult.cls}${ult.who ? ' other' : ''}`} key={ult.id} role="status" style={ult.top !== null ? { top: ult.top } : undefined}>
+          <span className="raid-ult-band" aria-hidden="true" />
+          <strong>{ult.name}</strong>
+          <span className="raid-ult-sub">{ult.who ? `${ult.who}・大招` : `${CLASSES[ult.cls].name}・大招`}</span>
         </div>
       )}
       {inBattle && !ended && toast && (

@@ -254,6 +254,88 @@ export class RaidAudio {
     this.burst(1.8, 110, 0.5, 'lowpass', 0.4 * v, 1.6, 0.22)
   }
 
+  /** 焚天的法陣一層一層疊上去：第 `i` 層（越上面越高音），每一層一聲鐘一樣的響和一聲悶的「嗡」 */
+  stack(i: number, d: number) {
+    const v = this.vol(d)
+    const f = 330 * 2 ** (i / 5)
+    this.tone('triangle', f, f * 1.5, 0.34, 0.2 * v)
+    this.tone('sine', f * 2, f * 3, 0.4, 0.08 * v, 0.02)
+    this.tone('sine', 96 + i * 9, 54, 0.3, 0.3 * v)
+    this.burst(0.22, 1400 + i * 260, 1.4, 'bandpass', 0.18 * v, 0.2, 0, 3600)
+  }
+
+  /** 蓄力：`seconds` 秒內一路往上衝的嗡鳴（焚天的火球、萬雷最後一道之前的那半秒） */
+  charge(d: number, seconds: number) {
+    if (!this.gate('charge', 300)) return
+    const v = this.vol(d)
+    this.tone('sawtooth', 70, 420, seconds, 0.12 * v, 0, this.master, seconds * 0.8)
+    this.tone('sine', 180, 1400, seconds, 0.12 * v, 0, this.master, seconds * 0.85)
+    this.burst(seconds + 0.1, 500, 0.8, 'bandpass', 0.3 * v, seconds, 0, 5200)
+  }
+
+  /** 焚天的火柱砸下來：先一聲撕開空氣的尖嘯，再是很長的一聲轟 */
+  inferno(d: number) {
+    const v = this.vol(d)
+    this.burst(0.3, 5200, 0.8, 'bandpass', 0.5 * v, 0.26, 0, 500)
+    this.burst(2.4, 700, 0.5, 'lowpass', 1 * v, 2.1, 0.02, 140)
+    this.tone('sine', 110, 24, 1.5, 0.7 * v, 0.02)
+    this.tone('sawtooth', 160, 40, 0.9, 0.2 * v, 0.03)
+    this.burst(1.8, 2600, 0.9, 'bandpass', 0.22 * v, 1.6, 0.1, 700)
+  }
+
+  /** 大火在燒：一陣一陣的呼呼聲，夾著劈啪響（燒著的時候每隔一下呼叫一次） */
+  blaze(d: number) {
+    if (!this.gate('blaze', 380)) return
+    const v = this.vol(d)
+    this.burst(0.7, 320, 0.6, 'lowpass', 0.55 * v, 0.62, 0, 900)
+    this.burst(0.6, 900, 0.9, 'bandpass', 0.22 * v, 0.5, 0.08, 1800)
+    this.tone('sine', 58, 44, 0.6, 0.25 * v)
+    for (let i = 0; i < 3; i++) this.burst(0.03, 2400 + Math.random() * 3000, 2, 'bandpass', 0.14 * v, 0.03, Math.random() * 0.5)
+  }
+
+  /** 永冬的冰劍插進去：出鞘一樣的一聲「鏘」，接著插進硬東西裡的一聲悶響；`big` 是最後那把巨劍 */
+  sword(d: number, big = false) {
+    if (!big && !this.gate('sword', 45)) return
+    const v = this.vol(d) * (big ? 1.5 : 1)
+    const pitch = big ? 0.55 : 0.85 + Math.random() * 0.4
+    // 金屬的顫音：兩個不成倍數的高音疊在一起，後面拖一點尾巴
+    this.tone('triangle', 2900 * pitch, 2500 * pitch, big ? 0.7 : 0.26, 0.15 * v)
+    this.tone('sine', 4350 * pitch, 3900 * pitch, big ? 0.55 : 0.2, 0.09 * v, 0.004)
+    this.tone('square', 1830 * pitch, 1700 * pitch, big ? 0.4 : 0.12, 0.035 * v)
+    this.burst(big ? 0.3 : 0.11, 7000, 1.2, 'highpass', 0.3 * v, big ? 0.26 : 0.09, 0, 2600)
+    // 插進去
+    this.tone('sine', (big ? 120 : 190) * pitch, 42, big ? 0.7 : 0.16, (big ? 0.8 : 0.4) * v, 0.012)
+    this.burst(big ? 0.7 : 0.1, big ? 300 : 900, 0.7, 'lowpass', (big ? 0.9 : 0.34) * v, big ? 0.6 : 0.09, 0.012)
+    // 冰碎掉的沙沙聲
+    this.burst(big ? 0.9 : 0.16, 4600, 2.4, 'bandpass', (big ? 0.3 : 0.12) * v, big ? 0.8 : 0.14, 0.03)
+    if (big) this.tone('sine', 52, 20, 1.3, 0.6 * v, 0.03)
+  }
+
+  /** 萬雷最後那一道：劈開的一聲巨響，後面滾很久的雷 */
+  crash(d: number) {
+    const v = this.vol(d)
+    this.burst(0.07, 5200, 0.6, 'highpass', 0.75 * v, 0.06)
+    this.burst(0.3, 3000, 0.8, 'highpass', 0.6 * v, 0.26, 0.02)
+    this.burst(1.6, 320, 0.5, 'lowpass', 1.1 * v, 1.4, 0.03)
+    this.tone('sine', 120, 22, 1.2, 0.75 * v, 0.02)
+    this.tone('sawtooth', 240, 50, 0.5, 0.16 * v, 0.02)
+    // 滾遠的悶雷：一陣比一陣小
+    this.burst(2.6, 120, 0.5, 'lowpass', 0.6 * v, 2.4, 0.3)
+    this.burst(1.2, 200, 0.6, 'lowpass', 0.35 * v, 1, 0.9)
+    this.burst(1.4, 150, 0.6, 'lowpass', 0.25 * v, 1.2, 1.6)
+    for (let i = 0; i < 5; i++) this.burst(0.06, 3600 + Math.random() * 2000, 1, 'highpass', 0.2 * v, 0.05, 0.2 + i * 0.16 + Math.random() * 0.08)
+  }
+
+  /** 聖裁貫穿之後往外推的那一圈：一聲很寬的鐘響，和一陣掃過去的風（`k` 越小越輕） */
+  shockwave(d: number, k = 1) {
+    const v = this.vol(d) * k
+    this.tone('sine', 523, 262, 1.6, 0.2 * v)
+    this.tone('sine', 784, 392, 1.8, 0.12 * v, 0.02)
+    this.tone('sine', 1047, 523, 2, 0.07 * v, 0.04)
+    this.burst(1.2, 300, 0.6, 'bandpass', 0.6 * v, 1.1, 0.03, 2400)
+    this.tone('sine', 70, 28, 1, 0.5 * v, 0.02)
+  }
+
   /** 光束的嗡嗡聲：`level` 0～1 */
   beam(level: number) {
     if (!this.hum || !this.ctx) return
