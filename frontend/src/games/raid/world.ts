@@ -42,6 +42,20 @@ import { ARENA, type Quality } from './spec'
 
 /** 浮島的半徑（走得到的是 `ARENA`，外面一圈是草和石柱） */
 export const ISLAND = 55
+/** 外圈的石柱、拱門：離中心多遠、各在哪個方向（弧度）；拱門是半徑 `ARCH_R` 的半個圓環，一腳落在靠場地的這一邊 */
+const PILLAR_AT = ISLAND - 2.3
+const PILLAR_TURN = Array.from({ length: 16 }, (_, i) => ((i + 0.5) / 16) * Math.PI * 2)
+const ARCH_AT = ISLAND + 3
+const ARCH_R = 7.5
+const ARCH_TURN = [-1, 0, 1].map((i) => Math.PI + i * 1.15)
+/**
+ * 外圈會擋住鏡頭的東西，當成直立的圓柱（位置、半徑）：石柱，還有拱門落地的那一腳。
+ * 鏡頭往後拉時要停在它們前面，不然會整根擋在鏡頭和角色中間
+ */
+export const BLOCKERS: readonly { x: number; z: number; r: number }[] = [
+  ...PILLAR_TURN.map((a) => ({ x: Math.sin(a) * PILLAR_AT, z: Math.cos(a) * PILLAR_AT, r: 1.6 })),
+  ...ARCH_TURN.map((a) => ({ x: Math.sin(a) * (ARCH_AT - ARCH_R + 1.7), z: Math.cos(a) * (ARCH_AT - ARCH_R + 1.7), r: 2.6 })),
+]
 /** 地面預告貼圖涵蓋的範圍（公尺，正方形，中心在原點） */
 export const TELE_SPAN = 116
 
@@ -784,12 +798,12 @@ export class World {
     const shaft = this.own(new CylinderGeometry(0.85, 1.05, 1, 8))
     const cap = this.own(new BoxGeometry(2.5, 0.5, 2.5))
     const gem = this.own(new OctahedronGeometry(0.55, 0))
-    for (let i = 0; i < 16; i++) {
-      const a = ((i + 0.5) / 16) * Math.PI * 2
+    for (let i = 0; i < PILLAR_TURN.length; i++) {
+      const a = PILLAR_TURN[i]
       const broken = i % 3 === 1
       const h = broken ? 3 + hash2(i, 2) * 3 : 9 + hash2(i, 5) * 2.5
-      const x = Math.sin(a) * (ISLAND - 2.3)
-      const z = Math.cos(a) * (ISLAND - 2.3)
+      const x = Math.sin(a) * PILLAR_AT
+      const z = Math.cos(a) * PILLAR_AT
       const pillar = new Mesh(shaft, stone)
       pillar.scale.set(1, h, 1)
       pillar.position.set(x, h / 2, z)
@@ -815,11 +829,10 @@ export class World {
       this.group.add(top, crystal)
     }
     // 三座拱門（斷了一半）
-    const arch = this.own(new TorusGeometry(7.5, 0.95, 7, 22, Math.PI * 0.78))
-    for (let i = 0; i < 3; i++) {
-      const a = Math.PI + (i - 1) * 1.15
+    const arch = this.own(new TorusGeometry(ARCH_R, 0.95, 7, 22, Math.PI * 0.78))
+    for (const a of ARCH_TURN) {
       const mesh = new Mesh(arch, stone)
-      mesh.position.set(Math.sin(a) * (ISLAND + 3), -0.6, Math.cos(a) * (ISLAND + 3))
+      mesh.position.set(Math.sin(a) * ARCH_AT, -0.6, Math.cos(a) * ARCH_AT)
       mesh.rotation.y = a + Math.PI / 2
       mesh.castShadow = true
       this.group.add(mesh)

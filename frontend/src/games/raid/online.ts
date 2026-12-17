@@ -56,7 +56,7 @@ export type NovaZone = ZoneBase & { k: 'nova'; safe: number[][] }
 export type Zone = CircleZone | SectorZone | RingZone | BeamZone | SpokesZone | NovaZone
 
 /** `verdict` 是聖裁那根還在天上的光槍：`t1` 貫穿巨像 */
-export type FieldKind = 'meteor' | 'fire' | 'tornado' | 'dome' | 'blizzard' | 'tempest' | 'heal' | 'verdict' | 'dew'
+export type FieldKind = 'meteor' | 'fire' | 'tornado' | 'inferno' | 'dome' | 'blizzard' | 'tempest' | 'heal' | 'verdict' | 'dew'
 export type Field = { id: number; k: FieldKind; seat: number; x: number; z: number; r: number; t0: number; t1: number }
 
 /** 星屑（水晶）：`boom` 時還沒打掉就爆炸 */

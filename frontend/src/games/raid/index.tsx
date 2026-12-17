@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router'
 import { lobbyPath, useLobby } from '../lobby/useLobby'
 import { load, save } from '../shared/storage'
 import { useParty } from '../shared/useParty'
-import { RaidGame, type GameEvent, type HudFrame, type Phase, type QualitySetting } from './game'
+import { CAM_DIST, RaidGame, type GameEvent, type HudFrame, type Phase, type QualitySetting } from './game'
 import { Hud } from './Hud'
 import { seatName, type RaidParty } from './online'
 import { ClassSelect, DummyTools, OnlineMenu, PauseMenu, Results, Scoreboard } from './Panels'
@@ -19,6 +19,10 @@ function typing(target: EventTarget | null) {
 }
 
 type Banner = { title: string; sub: string; tone: 'danger' | 'good'; id: number }
+/** 大招的字卡：誰（自己是 null）放了哪個流派的哪一招；隊友的那張接在隊伍名單下面（`top` 是量到的位置） */
+type UltCard = { cls: ClassId; name: string; who: string | null; top: number | null; id: number }
+/** 大招的字卡留多久（毫秒，和 raid.css 的動畫一樣長） */
+const ULT_CARD = 1700
 
 export default function Raid() {
   const navigate = useNavigate()
@@ -31,6 +35,8 @@ export default function Raid() {
   const [countdown, setCountdown] = useState<number | null>(null)
   const [toast, setToast] = useState<{ text: string; id: number } | null>(null)
   const [banner, setBanner] = useState<Banner | null>(null)
+  const [ult, setUlt] = useState<UltCard | null>(null)
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const [menu, setMenu] = useState(false)
   const [board, setBoard] = useState(false)
   const [pointer, setPointer] = useState(false)
@@ -39,11 +45,15 @@ export default function Raid() {
   const [touch, setTouch] = useState(isCoarse)
   const [sound, setSound] = useState(() => load('raid:sound', true))
   const [sensitivity, setSensitivity] = useState(() => load('raid:sensitivity', 1))
+  /** 平常鏡頭離角色幾公尺（滾輪、兩指縮放、選單的滑桿都是調這個） */
+  const [zoom, setZoom] = useState(() => load('raid:zoom', CAM_DIST))
   const [quality, setQuality] = useState<QualitySetting>(() => load<QualitySetting>('raid:quality', 'auto'))
   const [fullscreen, setFullscreen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   /** 自己按了「單人挑戰」「帶電腦隊友」「木樁練習」：開房間、改成木樁模式、加電腦、開始（不影響畫面，用 ref 記） */
   const practice = useRef<{ bots: number; dummy: boolean } | null>(null)
+  /** 手把的選單鍵要做的事（遊戲那邊每一格讀手把，按下去時叫這個；內容每次畫完換成最新的） */
+  const padMenu = useRef(() => {})
   /** 沒有座位時自己選了要看的那一局 */
   const [watchGame, setWatchGame] = useState<number | null>(null)
 
@@ -92,14 +102,27 @@ export default function Raid() {
         case 'banner':
           setBanner({ title: e.title, sub: e.sub, tone: e.tone, id: ++nextId })
           break
+        case 'ult': {
+          // 隊伍名單的高度看幾個人、螢幕多寬，量它現在的下緣
+          let top: number | null = null
+          const root = rootRef.current
+          const list = root?.querySelector('.raid-party')
+          if (e.who && root && list) top = Math.round(list.getBoundingClientRect().bottom - root.getBoundingClientRect().top + 8)
+          setUlt({ cls: e.cls, name: e.name, who: e.who, top, id: ++nextId })
+          break
+        }
         case 'pad':
-          setMenu((m) => !m)
+          padMenu.current()
           break
         case 'focus':
           setFocusSeat(e.seat)
           break
         case 'revive':
           setCanRevive(e.can)
+          break
+        case 'zoom':
+          setZoom(e.dist)
+          save('raid:zoom', Math.round(e.dist * 10) / 10)
           break
       }
     }
@@ -116,6 +139,7 @@ export default function Raid() {
           return
         }
         game.setSensitivity(load('raid:sensitivity', 1))
+        game.setZoom(load('raid:zoom', CAM_DIST))
         game.touch = isCoarse()
         gameRef.current = game
         setReady(true)
@@ -170,6 +194,7 @@ export default function Raid() {
     setBoard(false)
     setCountdown(null)
     setBanner(null)
+    setUlt(null)
     setToast(null)
     setCanRevive(false)
     game.unlockAudio()
@@ -260,6 +285,13 @@ export default function Raid() {
   }, [ready, menu])
 
   useEffect(() => {
+    // Esc、P、手把的選單鍵：開關選單。選單開著時游標是放開的，關掉時順便鎖回去（瀏覽器不讓鎖的話，等玩家點一下畫面）
+    const toggleMenu = () => {
+      if (screen !== 'battle' || ended) return
+      if (menu) resume()
+      else setMenu(true)
+    }
+    padMenu.current = toggleMenu
     const down = (e: KeyboardEvent) => {
       if (typing(e.target)) return
       if (e.code === 'Tab' && screen === 'battle') {
@@ -273,7 +305,7 @@ export default function Raid() {
         case 'KeyP':
           if (screen === 'battle' && !ended) {
             e.preventDefault()
-            setMenu((m) => !m)
+            toggleMenu()
           }
           break
         case 'KeyM':
@@ -315,6 +347,12 @@ export default function Raid() {
     return () => window.clearTimeout(timer)
   }, [banner])
 
+  useEffect(() => {
+    if (!ult) return
+    const timer = window.setTimeout(() => setUlt((u) => (u?.id === ult.id ? null : u)), ULT_CARD)
+    return () => window.clearTimeout(timer)
+  }, [ult])
+
   function toggleSound() {
     gameRef.current?.unlockAudio()
     setSound((on) => {
@@ -328,6 +366,12 @@ export default function Raid() {
     setSensitivity(v)
     save('raid:sensitivity', v)
     gameRef.current?.setSensitivity(v)
+  }
+
+  function changeZoom(v: number) {
+    setZoom(v)
+    save('raid:zoom', v)
+    gameRef.current?.setZoom(v)
   }
 
   function changeQuality(q: QualitySetting) {
@@ -345,7 +389,8 @@ export default function Raid() {
   function resume() {
     setMenu(false)
     gameRef.current?.unlockAudio()
-    if (!touch) gameRef.current?.lockPointer()
+    // 觀戰的人不用鎖游標（鏡頭是跟著別人的）
+    if (!touch && view && view.you !== null) gameRef.current?.lockPointer()
   }
 
   function leaveRoom() {
@@ -379,7 +424,7 @@ export default function Raid() {
   const exitLabel = lobby.code ? '回到遊戲室' : '回到小遊戲'
 
   return (
-    <div className={`raid-root${touch ? ' touch' : ''}`}>
+    <div className={`raid-root${touch ? ' touch' : ''}`} ref={rootRef}>
       <div
         className="raid-view"
         ref={mountGame}
@@ -478,6 +523,13 @@ export default function Raid() {
           <span>{banner.sub}</span>
         </div>
       )}
+      {inBattle && !ended && ult && (
+        <div className={`raid-ult ${ult.cls}${ult.who ? ' other' : ''}`} key={ult.id} role="status" style={ult.top !== null ? { top: ult.top } : undefined}>
+          <span className="raid-ult-band" aria-hidden="true" />
+          <strong>{ult.name}</strong>
+          <span className="raid-ult-sub">{ult.who ? `${ult.who}・大招` : `${CLASSES[ult.cls].name}・大招`}</span>
+        </div>
+      )}
       {inBattle && !ended && toast && (
         <div className="raid-toast raid-chip" key={toast.id} role="status">
           {toast.text}
@@ -542,6 +594,8 @@ export default function Raid() {
           touch={touch}
           sensitivity={sensitivity}
           onSensitivity={changeSensitivity}
+          zoom={zoom}
+          onZoom={changeZoom}
           quality={quality}
           onQuality={changeQuality}
           onResume={resume}

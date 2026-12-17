@@ -1,4 +1,4 @@
-// 玩家的法術：飛出去的彈（爆炎彈、冰河槍、貫星冰槍、聖光槍）、瞬間命中的落雷、持續照著準星的光束（焚天）。
+// 玩家的法術：飛出去的彈（爆炎彈、冰河槍、貫星冰槍、聖光槍）和瞬間命中的落雷。四個大招和放在場上的東西在 zones.ts（照伺服器的時間畫）。
 // 每個人的瀏覽器都畫所有人的法術，但只有施法的人自己的那一份會判定打中（回報給伺服器），別人的只是畫面。
 //
 // 每一招都是大招的份量，連按住連發的那一招也是：爆炎彈是一顆拖著火舌的彗星、打中炸出一根火柱；
@@ -7,9 +7,9 @@
 import { AdditiveBlending, Color, Group, Mesh, OctahedronGeometry, ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial, Vector3, type Material, type Scene } from 'three'
 import type { RaidAudio } from './audio'
 import type { Boss } from './boss'
-import { Beam, rand, type Fx, type Trail } from './fx'
+import { rand, type Fx, type Trail } from './fx'
 import type { Post } from './post'
-import { BEAM_EVERY } from './spec'
+import { ZAP_REACH } from './spec'
 import { FIRE, FROST, ICE, LIGHT, LOOK, SMOKE, STEAM, STORM, type Palette, type Vfx } from './vfx'
 import type { Adds } from './zones'
 
@@ -42,35 +42,10 @@ type Shot = {
   spin: number
 }
 
-type Channel = {
-  seat: number
-  id: number
-  local: boolean
-  left: number
-  total: number
-  next: number
-  beam: Beam
-  fresh: boolean
-  pulse: number
-  ring: number
-  sigil: number
-  puff: number
-  ball: number
-  scorch: number
-  seed: number
-  readonly last: Vector3
-  /** 光束最後照到哪（收尾的那一炸用） */
-  readonly end: Vector3
-  /** 最後照到的是不是地面 */
-  ground: boolean
-}
-
-/** 找目標用的：boss、星屑、每個座位法杖的位置和瞄準的方向 */
+/** 找目標用的：boss、星屑 */
 export type Targets = {
   boss: () => Boss | null
   adds: Adds
-  tip: (seat: number, out: Vector3) => Vector3 | null
-  aim: (seat: number, out: Vector3) => Vector3 | null
 }
 
 const gemVertex = /* glsl */ `
@@ -132,7 +107,6 @@ const b = new Vector3()
 const c = new Vector3()
 const hitA = new Vector3()
 const hitB = new Vector3()
-const dir = new Vector3()
 const side = new Vector3()
 
 export class Spells {
@@ -146,7 +120,6 @@ export class Spells {
   private readonly targets: Targets
   private readonly shots: Shot[] = []
   private readonly free: Record<ShotKind, Group[]> = { fire: [], lance: [], glacier: [], spear: [] }
-  private readonly channels: Channel[] = []
   private readonly sphere = new SphereGeometry(1, 20, 14)
   private readonly gem = new OctahedronGeometry(1, 0)
   private readonly materials: Material[] = []
@@ -202,6 +175,15 @@ export class Spells {
   private report(local: boolean, id: number, part: number, add: number) {
     if (part >= 0) this.targets.boss()?.flash(0.35)
     if (local) this.onHit?.(id, part >= 0 ? part : null, add >= 0 ? add : null)
+  }
+
+  /** 每一種彈先做一個放進備用的池子，回傳給 `RaidGame.warm` 開場先編好著色器（不然第一發會停一下） */
+  samples(): Group[] {
+    return (['fire', 'lance', 'glacier', 'spear'] as const).map((kind) => {
+      const node = this.build(kind)
+      this.free[kind].push(node)
+      return node
+    })
   }
 
   /** 一發彈的樣子：整個朝 +z 飛 */
@@ -323,12 +305,12 @@ export class Spells {
   zap(origin: Vector3, direction: Vector3, id: number, local: boolean) {
     const fx = this.fx
     const vfx = this.vfx
-    const end = a.copy(origin).addScaledVector(direction, 76)
+    const end = a.copy(origin).addScaledVector(direction, ZAP_REACH)
     // 往下打的話停在地面
     let ground = false
     if (direction.y < -0.01) {
       const t = -origin.y / direction.y
-      if (t < 76) {
+      if (t < ZAP_REACH) {
         end.copy(origin).addScaledVector(direction, t)
         ground = true
       }
@@ -373,28 +355,6 @@ export class Spells {
     if (hit) this.report(local, id, part, add)
   }
 
-  /** 焚天：`seconds` 秒內法杖一直射出光束，照著那個人瞄準的方向 */
-  channel(seat: number, id: number, local: boolean, seconds: number) {
-    this.stop(seat)
-    const beam = new Beam(0xff4a00, 2.4, true)
-    this.scene.add(beam.group)
-    this.channels.push({ seat, id, local, left: seconds, total: seconds, next: 0.12, beam, fresh: true, pulse: 0, ring: 0, sigil: 0, puff: 0, ball: 0, scorch: 0, seed: Math.random() * 10, last: new Vector3(0, -99, 0), end: new Vector3(0, -99, 0), ground: false })
-  }
-
-  /** 停掉這個人的光束（倒下了） */
-  stop(seat: number) {
-    for (let i = this.channels.length - 1; i >= 0; i--) {
-      if (this.channels[i].seat !== seat) continue
-      this.channels[i].beam.dispose()
-      this.channels.splice(i, 1)
-    }
-  }
-
-  /** 有沒有人正在放光束（自己的話鏡頭會微微震動） */
-  channeling(seat: number): boolean {
-    return this.channels.some((c) => c.seat === seat)
-  }
-
   /** 彈在 `at` 的時候光暈剩幾成：貼著鏡頭飛過去的收掉，不然那一團光糊在鏡頭上，整個畫面跟著亮 */
   private haloAt(at: Vector3): number {
     const k = Math.min(1, Math.max(0, (at.distanceTo(this.fx.eye) - HALO_NEAR[1]) / (HALO_NEAR[0] - HALO_NEAR[1])))
@@ -410,11 +370,9 @@ export class Spells {
   clear() {
     for (const s of this.shots) this.retire(s)
     this.shots.length = 0
-    for (const c of this.channels) c.beam.dispose()
-    this.channels.length = 0
   }
 
-  update(dt: number, time: number) {
+  update(dt: number) {
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i]
       const spec = SHOTS[s.kind]
@@ -443,7 +401,6 @@ export class Spells {
       s.ribbon.move(b)
       this.wake(s, dt)
     }
-    for (let i = this.channels.length - 1; i >= 0; i--) this.beam(this.channels[i], i, dt, time)
   }
 
   /** 飛的時候後面留下的東西 */
@@ -522,123 +479,6 @@ export class Spells {
           vfx.sprite(LOOK.burst, p.x, p.y, p.z, 0, 0, 0, 0.9, 2.2, 0.2, LIGHT.hot, LIGHT.mid)
         }
         break
-    }
-  }
-
-  /** 焚天的光束：每一格照著瞄準的方向重畫，打到的地方不停炸開；收尾時落點再炸一大下 */
-  private beam(ch: Channel, index: number, dt: number, time: number) {
-    const fx = this.fx
-    const vfx = this.vfx
-    ch.left -= dt
-    const tip = this.targets.tip(ch.seat, a)
-    const aim = tip ? this.targets.aim(ch.seat, dir) : null
-    if (ch.left <= 0 || !tip || !aim) {
-      if (tip) {
-        fx.flash(tip, 5, 0xff8a3a, 0.3, 3)
-        fx.ring(tip, 0.4, 3, 0.35, 0xff8a3a, { face: true, width: 0.3, glow: 2.6 })
-      }
-      if (ch.left <= 0 && ch.end.y > -50) {
-        // 光束收掉的那一下：最後照到的地方整個炸開
-        const at = c.copy(ch.end)
-        vfx.blast(at, 6.4, FIRE, { ground: ch.ground, pillar: true, shake: ch.local ? 0.7 : 0.3 })
-        vfx.flames(at, 22, 2.4, FIRE, 2.4, 12, ch.ground ? 0.7 : 0.2)
-        fx.debris(at, 14, 12, { size: 1.3 })
-        this.audio.boom(at.distanceTo(fx.listener), 2)
-        if (ch.local) {
-          this.post.jolt(0.45, 0.36, at)
-          fx.freeze(0.06)
-        }
-      }
-      ch.beam.dispose()
-      this.channels.splice(index, 1)
-      return
-    }
-    const end = b.copy(tip).addScaledVector(aim, 72)
-    if (aim.y < -0.01) {
-      const t = -tip.y / aim.y
-      if (t < 72) end.copy(tip).addScaledVector(aim, t)
-    }
-    const [part, add] = this.probe(tip, end, 0.6)
-    const hit = part >= 0 || add >= 0
-    if (hit) end.copy(hitA)
-    const length = tip.distanceTo(end)
-    const power = Math.max(0, Math.min(1, (ch.total - ch.left) / 0.18, ch.left / 0.25))
-    ch.beam.set(tip, end, 1.5 * (0.4 + 0.6 * power) * (1 + 0.07 * Math.sin(time * 46)), power, time)
-    const ground = !hit && end.y < 0.3
-    if (hit || ground) {
-      ch.end.copy(end)
-      ch.ground = ground
-    }
-
-    if (ch.fresh) {
-      // 開火的那一下
-      ch.fresh = false
-      vfx.sprite(LOOK.burst, tip.x, tip.y, tip.z, 0, 0, 0, 4, 8, 0.28, FIRE.hot, FIRE.mid)
-      fx.ring(tip, 0.4, 6, 0.42, 0xff8a3a, { normal: aim, width: 0.3, glow: 3 })
-      vfx.sparks(tip, 22, 16, FIRE, 0.24, 0.2)
-      fx.light(tip, 0xff6a20, 260, 0.4, 26)
-      if (ch.local) {
-        fx.recoil(0.6, 0.55)
-        this.post.jolt(0.36, 0.32)
-      }
-    }
-    if (ch.local) fx.rumble = Math.max(fx.rumble, 0.24 * power)
-
-    // 法杖前面：一圈一圈往前推的光環、三個轉動的法陣
-    ch.ring += dt
-    if (ch.ring > 0.075) {
-      ch.ring = 0
-      fx.ring(c.copy(tip).addScaledVector(aim, 0.5), 0.3, 2.8, 0.26, 0xff8a3a, { normal: aim, width: 0.3, glow: 2.6 })
-      vfx.sprite(LOOK.flare, tip.x, tip.y, tip.z, 0, 0, 0, 4, 2.8, 0.14, FIRE.hot, FIRE.mid)
-      // 沿著光束往前衝的火星
-      for (let k = 0; k < 4; k++) {
-        const t = Math.random() * length * 0.6
-        vfx.sprite(LOOK.streak, tip.x + aim.x * t + rand(-0.9, 0.9), tip.y + aim.y * t + rand(-0.9, 0.9), tip.z + aim.z * t + rand(-0.9, 0.9), aim.x * 46, aim.y * 46, aim.z * 46, 0.24, 0.1, 0.3, FIRE.spark, FIRE.mid)
-      }
-    }
-    ch.sigil -= dt
-    if (ch.sigil <= 0) {
-      ch.sigil = 0.22
-      vfx.sigil(c.copy(tip).addScaledVector(aim, 1.6), aim, 2.1, 0.4, FIRE, { sides: 5, spin: 3, seed: ch.seed, phase: time * 3, pop: false, reveal: 0.01, alpha: power })
-      vfx.sigil(c.copy(tip).addScaledVector(aim, 0.7), aim, 3.4, 0.4, FIRE, { sides: 3, spin: -2, seed: ch.seed + 1, phase: -time * 2, pop: false, reveal: 0.01, alpha: power * 0.7 })
-      vfx.sigil(c.copy(tip).addScaledVector(aim, 3), aim, 1.2, 0.4, FIRE, { sides: 4, spin: 5, seed: ch.seed + 2, phase: time * 5, pop: false, reveal: 0.01, alpha: power })
-    }
-
-    // 打到的地方：火舌和火花不停往外噴，每隔一下炸一顆火球
-    ch.pulse += dt
-    if (ch.pulse > 0.04) {
-      ch.pulse = 0
-      for (let k = 0; k < 2; k++) {
-        vfx.sprite(LOOK.flame, end.x + rand(-1, 1), end.y + rand(-0.6, 0.4), end.z + rand(-1, 1), rand(-5, 5), rand(1, 7), rand(-5, 5), rand(1.4, 2.2), rand(2.2, 3.2), rand(0.3, 0.5), FIRE.hot, FIRE.mid)
-        vfx.sprite(LOOK.streak, end.x, end.y, end.z, rand(-16, 16) - aim.x * 6, rand(2, 18), rand(-16, 16) - aim.z * 6, 0.26, 0.08, rand(0.35, 0.7), FIRE.spark, FIRE.mid)
-      }
-      fx.spark(end.x + rand(-0.8, 0.8), end.y + rand(-0.8, 0.8), end.z + rand(-0.8, 0.8), rand(-6, 6), rand(0, 9), rand(-6, 6), Math.random() < 0.4 ? 0xffd070 : 0xff5a1a, rand(0.3, 0.8), rand(0.25, 0.6), 8, 1.5, 2.2)
-    }
-    ch.ball += dt
-    if (ch.ball > 0.11) {
-      ch.ball = 0
-      fx.light(end, 0xff6a20, 190, 0.16, 30)
-      fx.flash(end, 4.4, 0xff7a2a, 0.14, 2.4)
-      vfx.shock(end, { r0: 0.8, r1: rand(2.8, 4.4), life: 0.36, pal: FIRE, fill: 1, d0: 0.15, d1: 1.25, bump: 0.6, ease: 3.5 })
-      if (ch.local) fx.shake(0.08)
-    }
-    ch.puff += dt
-    if (ch.puff > 0.3) {
-      ch.puff = 0
-      fx.ring(ground ? c.set(end.x, 0.15, end.z) : end, 0.5, 5.5, 0.35, 0xff8a3a, { face: !ground, width: 0.24, glow: 2.4 })
-      vfx.smoke(end, 2, 1.3, SMOKE, 0.6, 2.4)
-    }
-    ch.scorch -= dt
-    if (ground && (ch.scorch <= 0 || Math.hypot(end.x - ch.last.x, end.z - ch.last.z) > 1.7)) {
-      ch.scorch = 0.5
-      ch.last.copy(end)
-      vfx.decal('scorch', end.x, end.z, 2.6, 5.5, FIRE.mid, FIRE.dark, { heat: 1.3 })
-    }
-
-    ch.next -= dt
-    if (ch.next <= 0) {
-      ch.next += BEAM_EVERY
-      if (hit) this.report(ch.local, ch.id, part, add)
     }
   }
 

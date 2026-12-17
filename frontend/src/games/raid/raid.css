@@ -556,9 +556,6 @@ button.raid-icon.on {
 .raid-slot.ult.ready {
   animation: raid-glow 0.9s ease-in-out infinite alternate;
 }
-.raid-slot.active {
-  border-color: var(--accent);
-}
 /* 冷卻：一塊順時針轉走的遮罩 */
 .raid-slot::after {
   content: '';
@@ -936,6 +933,77 @@ button.raid-icon.on {
 .raid-banner.danger strong {
   color: var(--r-on-hurt);
 }
+/* 大招的字卡：一條那個流派顏色的光帶，上面是招式的名字。
+   放在左邊中段：畫面中間是巨像和大招本身，鏡頭拉遠之後自己的角色在中下方，放中間會整個蓋住角色（看起來像人卡住、不見了）；
+   隊友放的是隊伍名單下面一張小卡，像戰報一樣 */
+.raid-ult {
+  position: absolute;
+  left: var(--r-left);
+  top: 46%;
+  transform: translateY(-50%);
+  z-index: 5;
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  padding: 8px 56px 10px 16px;
+  color: var(--r-ink);
+  text-shadow:
+    0 0 18px var(--cls),
+    0 3px 12px var(--r-ink-shadow);
+  text-align: left;
+  pointer-events: none;
+  white-space: nowrap;
+  animation: raid-ult 1.7s ease-out both;
+}
+.raid-ult-band {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--cls) 70%, transparent),
+    color-mix(in srgb, var(--cls) 45%, transparent) 55%,
+    transparent
+  );
+  clip-path: polygon(0 0, 100% 0, 92% 100%, 0 100%);
+  transform-origin: left center;
+  animation: raid-ult-band 1.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.raid-ult strong {
+  font-size: clamp(40px, 10vmin, 84px);
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: 0.32em;
+  margin-right: -0.32em;
+  transform-origin: left center;
+  animation: raid-ult-name 1.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.raid-ult-sub {
+  font-size: clamp(13px, 2.4vmin, 18px);
+  letter-spacing: 0.4em;
+  margin-right: -0.4em;
+}
+.raid-ult.other {
+  top: calc(var(--r-top) + 196px);
+  transform: none;
+  padding: 4px 18px 6px 10px;
+  border-left: 3px solid var(--cls);
+}
+.raid-ult.other .raid-ult-band {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--cls) 55%, transparent), transparent);
+  clip-path: none;
+}
+.raid-ult.other strong {
+  font-size: 24px;
+  letter-spacing: 0.12em;
+  margin-right: 0;
+  animation: none;
+}
+.raid-ult.other .raid-ult-sub {
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  margin-right: 0;
+}
 .raid-toast {
   position: absolute;
   left: 50%;
@@ -1153,19 +1221,87 @@ button.raid-start {
 }
 .raid-spells li {
   display: grid;
-  grid-template-columns: 34px 1fr;
-  gap: 8px;
+  grid-template-columns: 64px 1fr;
+  gap: 10px;
   align-items: start;
 }
-.raid-spell-icon {
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
+/* 一招打得到哪裡的小圖（從上往下看，單位是公尺） */
+.raid-reach {
+  display: block;
+  width: 100%;
+  height: auto;
+  box-sizing: border-box;
   border-radius: 10px;
   border: 1px solid var(--cls);
   background: var(--surface);
-  font-size: 18px;
+}
+.raid-reach .ring {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text) 30%, transparent);
+  stroke-width: 0.4;
+}
+.raid-reach .boss {
+  fill: color-mix(in srgb, var(--text) 24%, transparent);
+  stroke: var(--text);
+  stroke-width: 0.6;
+}
+.raid-reach .core {
+  fill: var(--text);
+}
+.raid-reach .area {
+  fill: color-mix(in srgb, var(--cls) 36%, transparent);
+  stroke: var(--cls);
+  stroke-width: 0.9;
+}
+.raid-reach .limit {
+  fill: none;
+  stroke: var(--cls);
+  stroke-width: 0.7;
+  stroke-dasharray: 2.4 1.8;
+}
+.raid-reach .ray {
+  stroke: var(--cls);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.raid-reach .aim {
+  stroke: var(--cls);
+  stroke-width: 0.7;
+  stroke-dasharray: 1.2 1.6;
+}
+.raid-reach .hit {
+  fill: var(--cls);
+}
+.raid-reach .land {
+  fill: var(--surface);
+  stroke: var(--cls);
+  stroke-width: 1;
+}
+.raid-reach .me {
+  fill: var(--text-h);
+}
+.raid-spell-icon {
+  margin-right: 5px;
+  font-size: 15px;
+}
+/* 打多少、範圍多大：兩個小標籤 */
+.raid-spell-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 4px;
+}
+.raid-spell-stats > span {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--cls) 55%, var(--border));
+  background: color-mix(in srgb, var(--cls) 10%, var(--surface));
+  color: var(--text-h);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.raid-card p.raid-reach-note {
+  font-size: 12px;
 }
 .raid-spells strong {
   color: var(--text-h);
@@ -1390,6 +1526,9 @@ button.raid-class:disabled {
   gap: 6px;
   font-size: 14px;
 }
+.raid-range small {
+  font-size: 12px;
+}
 .raid-range input {
   width: 100%;
   min-height: 40px;
@@ -1596,6 +1735,42 @@ button.raid-btn.on {
     opacity: 0;
   }
 }
+@keyframes raid-ult {
+  0% {
+    opacity: 0;
+  }
+  6% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes raid-ult-band {
+  0% {
+    transform: scaleX(0);
+  }
+  14% {
+    transform: scaleX(1);
+  }
+}
+@keyframes raid-ult-name {
+  0% {
+    opacity: 0;
+    transform: scale(1.35);
+    letter-spacing: 0.9em;
+    margin-right: -0.9em;
+  }
+  16% {
+    opacity: 1;
+    transform: scale(1);
+    letter-spacing: 0.32em;
+    margin-right: -0.32em;
+  }
+}
 @keyframes raid-pulse {
   from {
     opacity: 1;
@@ -1621,6 +1796,9 @@ button.raid-btn.on {
   .raid-countdown,
   .raid-intro,
   .raid-banner,
+  .raid-ult,
+  .raid-ult-band,
+  .raid-ult strong,
   .raid-alert,
   .raid-slot.ult.ready,
   .raid-party > li.down,
@@ -1696,6 +1874,9 @@ button.raid-btn.on {
     font-size: 11px;
   }
   /* 隊伍縮小，排在巨像那一塊的下面 */
+  .raid-ult.other {
+    top: calc(var(--r-top) + 268px);
+  }
   .raid-party {
     top: calc(var(--r-top) + 158px);
     width: 96px;

@@ -17,9 +17,11 @@ import {
   LinearFilter,
   Mesh,
   MeshBasicMaterial,
+  type Object3D,
   OctahedronGeometry,
   OrthographicCamera,
   PlaneGeometry,
+  Quaternion,
   Scene,
   ShaderMaterial,
   SphereGeometry,
@@ -38,7 +40,7 @@ import type { Boss } from './boss'
 import { Beam, rand, type Fx, type Trail } from './fx'
 import { clamp, type Add, type Field, type FieldKind, type Zone } from './online'
 import type { Post } from './post'
-import { CORE_Y, type AttackKind } from './spec'
+import { ARENA, CORE_Y, HEAD_Y, INFERNO_DELAY, INFERNO_EVERY, SWORD_EVERY, SWORDS_TIME, TEMPEST_EVERY, TEMPEST_HUSH, type AttackKind } from './spec'
 import { DUST, FIRE, FROST, HEAL, ICE, LIGHT, LOOK, ROCK, RUIN, SHARD, SMOKE, STEAM, STORM, VOID, WARD, type Look, type Palette, type Twister, type Vfx } from './vfx'
 import { ISLAND, TELE_SPAN } from './world'
 
@@ -181,6 +183,18 @@ export class Tele {
     const shape = new Shape(this.quad, mode, color)
     this.scene.add(shape.mesh)
     return shape
+  }
+
+  /**
+   * 先把畫進這張貼圖的著色器編好（`RaidGame.warm`）：要對著同一張貼圖編，編出來的版本才會一樣。
+   * 預告區留一份藏起來的樣本：最後一個預告收掉時著色器才不會跟著被刪，下一個又要當場重編
+   */
+  warm(renderer: WebGLRenderer) {
+    this.shape(0, 0xffffff).mesh.visible = false
+    const before = renderer.getRenderTarget()
+    renderer.setRenderTarget(this.target)
+    renderer.compile(this.scene, this.camera)
+    renderer.setRenderTarget(before)
   }
 
   /** 把別人做的東西也畫進這張貼圖（vfx.ts 的法陣） */
@@ -381,10 +395,12 @@ function lanceGeometry(): BufferGeometry {
     shard(out, 0, 0, -9.5, x ? 2.8 : 0.42, y ? 2.8 : 0.42, 1.7, 2.9)
   }
   shard(out, 0, 0, -18, 1.25, 1.25, 2.4, 2)
-  // 槍桿：六角柱（兩頭藏在別的零件裡，不用蓋）
-  const z0 = -18.5
-  const z1 = 0.5
-  const r = 0.62
+  // 槍桿（兩頭藏在別的零件裡，不用蓋）
+  shaft(out, 0.62, -18.5, 0.5)
+  return faceted(out)
+}
+/** 一根六角柱，從 `z0` 到 `z1`（兩頭沒有蓋） */
+function shaft(out: number[], r: number, z0: number, z1: number) {
   for (let i = 0; i < 6; i++) {
     const a0 = (i / 6) * Math.PI * 2
     const a1 = ((i + 1) / 6) * Math.PI * 2
@@ -394,10 +410,30 @@ function lanceGeometry(): BufferGeometry {
     const y1 = Math.sin(a1) * r
     out.push(x0, y0, z0, x1, y1, z0, x1, y1, z1, x0, y0, z0, x1, y1, z1, x0, y0, z1)
   }
+}
+function faceted(out: number[]): BufferGeometry {
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new BufferAttribute(new Float32Array(out), 3))
   geometry.computeVertexNormals()
   return geometry
+}
+/** 永冬的冰劍：劍尖、柄尾在模型裡的 z（劍尖朝 +z，護手在原點） */
+const SWORD_TIP = 7.2
+const SWORD_TAIL = -3.4
+/** 冰劍：一片扁的劍身（中間一道凸起的脊）、兩端往前翹的護手、六角的握柄、柄尾一顆冰晶。全部是切面 */
+function swordGeometry(): BufferGeometry {
+  const out: number[] = []
+  // 劍身：扁的、往劍尖收；中間的脊窄一點、厚一點，從哪一邊看都有切面
+  shard(out, 0, 0, 1.5, 0.95, 0.2, SWORD_TIP - 1.5, 1.6)
+  shard(out, 0, 0, 1.1, 0.3, 0.42, 4.7, 1.2)
+  // 護手：一片橫的菱形，兩端各一支往前翹的小刃，正中間一顆厚的
+  shard(out, 0, 0, 0, 2.2, 0.36, 0.6, 0.6)
+  for (const k of [-1, 1]) shard(out, k * 1.9, 0, 0.5, 0.34, 0.3, 1.5, 0.6)
+  shard(out, 0, 0, 0, 0.5, 0.62, 0.9, 0.7)
+  // 握柄、柄尾
+  shaft(out, 0.24, -2.5, -0.2)
+  shard(out, 0, 0, -2.8, 0.52, 0.52, 0.6, -SWORD_TAIL - 2.8)
+  return faceted(out)
 }
 type LanceUniforms = { uShow: { value: number }; uTime: { value: number } }
 const barVertex = /* glsl */ `
@@ -427,6 +463,7 @@ class Kit {
   readonly orb = new SphereGeometry(1, 20, 14)
   readonly bar = new PlaneGeometry(2.6, 0.3)
   readonly spear = lanceGeometry()
+  readonly blade = swordGeometry()
   /** 燒紅的石頭、包在外面的火（玩家的隕火是橘的，巨像的流星偏紅） */
   readonly hot = new MeshBasicMaterial({ color: new Color(0.5, 0.09, 0.03) })
   private readonly vfx: Vfx
@@ -484,6 +521,27 @@ class Kit {
     return mesh
   }
 
+  /** 永冬的冰劍（劍尖朝 +z）：和光槍同一種畫法，換成冰的顏色；材質每一把自己一份，用完要丟 */
+  sword(): Mesh {
+    const mesh = new Mesh(
+      this.blade,
+      new ShaderMaterial({
+        vertexShader: lanceVertex,
+        fragmentShader: lanceFragment,
+        uniforms: {
+          uSpan: { value: new Vector2(SWORD_TAIL, SWORD_TIP) },
+          uHot: { value: FROST.hot.clone().multiplyScalar(0.8) },
+          uMid: { value: FROST.mid.clone().multiplyScalar(0.9) },
+          uDeep: { value: FROST.dark.clone().multiplyScalar(0.6) },
+          uShow: { value: 0 },
+          uTime: { value: 0 },
+        },
+      }),
+    )
+    mesh.frustumCulled = false
+    return mesh
+  }
+
   domeMesh(color: number, glow = 1.8): Mesh {
     const mesh = new Mesh(
       this.dome,
@@ -521,11 +579,23 @@ class Kit {
   }
 
   dispose() {
-    for (const g of [this.dome, this.tube, this.rock, this.gem, this.orb, this.bar, this.spear]) g.dispose()
+    for (const g of [this.dome, this.tube, this.rock, this.gem, this.orb, this.bar, this.spear, this.blade]) g.dispose()
     this.hot.dispose()
     this.halo.dispose()
     for (const shell of this.shells.values()) this.vfx.release(shell)
   }
+}
+
+/** 星屑頭上的血條 */
+function healthBar(color: number): ShaderMaterial {
+  return new ShaderMaterial({
+    vertexShader: barVertex,
+    fragmentShader: barFragment,
+    uniforms: { uColor: { value: new Color(color).multiplyScalar(1.6) }, uFill: { value: 1 } },
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  })
 }
 
 function setAlpha(mesh: Mesh, alpha: number, time: number) {
@@ -596,12 +666,65 @@ const LANCE_RINGS = [
   [7.6, 3.4],
 ]
 /** 貫穿之後還插在巨像身上多久（秒），然後花多久從槍尾燒到槍尖 */
-const LANCE_STAY = 0.5
-const LANCE_BURN = 0.95
+const LANCE_STAY = 2.3
+const LANCE_BURN = 1.2
+/** 插著的那段時間，傷口每隔多久往外盪一圈光（秒） */
+const LANCE_PULSE = 0.55
 /** 從背後噴出去的那一道光：芯是白金色的 */
 const WHITE_GOLD: Palette = { ...LIGHT, mid: LIGHT.hot }
 /** 被光槍吸過去的光：不往下掉的一絲 */
 const DRAWN: Look = { ...LOOK.streak, gravity: 0, drag: 0, stretch: 0.06 }
+/**
+ * 焚天：巨像頭上一層一層疊上去的法陣，由下往上、越上面越大（高度、半徑、幾邊形）。
+ * 施放後 `INFERNO_FIRST` 秒亮第一層，之後每 `INFERNO_STEP` 秒一層；疊完之後最上面那顆火球越脹越大，
+ * 然後火柱花 `INFERNO_FALL` 秒從 `INFERNO_SKY` 砸到地上：到地上的那一刻就是伺服器扣血的那一刻（`INFERNO_DELAY`）
+ */
+const INFERNO_RINGS = [
+  [19, 5.4, 3],
+  [21.2, 7, 6],
+  [23.4, 8.6, 4],
+  [25.6, 10.2, 6],
+  [27.8, 12, 5],
+  [30, 13.8, 8],
+]
+const INFERNO_FIRST = 0.2
+const INFERNO_STEP = 0.32
+const INFERNO_FALL = 0.16
+const INFERNO_SKY = 64
+/** 最上面那顆火球在多高 */
+const INFERNO_ORB = 32.5
+/** 砸下來的火柱多粗（公尺）、花幾秒收成之後一直燒著的那一根細的 */
+const INFERNO_WIDE = 5.6
+const INFERNO_THIN = 1.7
+const INFERNO_NARROW = 1.3
+/** 圍著巨像轉的火龍：幾條、離中心多遠 */
+const INFERNO_COILS = 3
+const INFERNO_COIL_R = 10
+/** 火牆有多高：鏡頭很低，牆太高會把巨像整個擋住 */
+const INFERNO_WALL = 4.2
+/** 場上另外幾處著火的地方（整個場地都燒起來） */
+const INFERNO_PATCHES = 14
+/** 火柱的芯、最外面那圈暗紅的火 */
+const EMBER_FIRE: Palette = { ...FIRE, hot: FIRE.mid, mid: FIRE.dark }
+/**
+ * 永冬最後的冰劍：伺服器算幾下（每一下左右各一把同時插進去，最後一下是從天上直直插下來的巨劍）。
+ * 每一把在插進去之前 `SWORD_SHOW` 毫秒出現在離目標 `SWORD_HOVER` 公尺的地方、往後拉 `SWORD_PULL` 公尺蓄力，最後 `SWORD_FLY` 毫秒刺進去；
+ * 插進去的那一刻就是伺服器扣血的那一刻。暴風雪收掉之後，插滿冰劍的樣子再留 `SWORD_REST` 毫秒才一起碎掉
+ */
+const SWORDS = Math.round(SWORDS_TIME / SWORD_EVERY)
+const SWORD_SHOW = 460
+const SWORD_HOVER = 15
+const SWORD_PULL = 1.5
+const SWORD_FLY = 90
+const GIANT_SHOW = 950
+const GIANT_HOVER = 25
+const GIANT_FLY = 130
+const GIANT_SIZE = 2.7
+const SWORD_REST = 700
+/** 萬雷：最後那一道之前，電光聚在巨像頭上多高的地方 */
+const TEMPEST_ORB = 40
+/** 萬雷最後那一道留下來的光柱一開始多粗（公尺） */
+const LAST_BEAM = 4
 /** 離得越遠，畫面的反應越小（0～1） */
 const nearness = (fx: Fx, at: Vector3, reach: number) => 1 / (1 + at.distanceTo(fx.listener) / reach)
 
@@ -1162,6 +1285,34 @@ type FieldVis = {
   tick: number
   tick2: number
   tick3: number
+  tick4: number
+  /** 照伺服器的時間排好的演出做到第幾下了（焚天的法陣、之後每半秒的那一燒；萬雷的第幾道雷） */
+  step: number
+  /** 演到哪一段：焚天 0 疊法陣、1 火柱正在砸下來、2 燒；萬雷 1 是最後那一道之前的蓄力開始了 */
+  stage: number
+  /** 焚天從天上灌下來的那一道火、圍著巨像轉的火龍 */
+  beam: Beam | null
+  coils: Trail[]
+  /** 永冬的冰劍（先排好每一把從哪裡來、什麼時候插進去，要出現的時候才做出來） */
+  blades: Blade[]
+}
+
+/** 永冬的一把冰劍 */
+type Blade = {
+  /** 伺服器在哪一刻算這一把的傷害（毫秒） */
+  at: number
+  /** 飛的方向、插進去之後劍尖在哪 */
+  dir: Vector3
+  to: Vector3
+  quat: Quaternion
+  size: number
+  big: boolean
+  /** 做出來之後才有：整把劍（原點在劍尖，插進去之後繞著劍尖顫） */
+  node: Group | null
+  u: LanceUniforms | null
+  struck: boolean
+  /** 插進去之後過了幾秒 */
+  after: number
 }
 
 /** 聖裁的那一根光槍：槍尖要到哪、朝哪個方向飛，演到哪了 */
@@ -1181,12 +1332,16 @@ type Lance = {
   due: boolean
   struck: boolean
   after: number
+  /** 插著的時候傷口盪出第幾圈光了、最後燒完的那一下演過了沒有 */
+  pulses: number
+  spent: boolean
 }
 
 const FIELD_COLOR: Record<FieldKind, number> = {
   meteor: 0xff8a30,
   fire: 0xff6a20,
   tornado: 0xff5a14,
+  inferno: 0xff4a10,
   dome: 0x40c4ff,
   blizzard: 0x58c8ff,
   tempest: 0x9460ff,
@@ -1195,7 +1350,7 @@ const FIELD_COLOR: Record<FieldKind, number> = {
   dew: 0x9ff0ff,
 }
 
-/** 玩家放在場上的東西（天隕、火海、炎龍捲、結界、暴風雪、雷暴、癒光陣、聖裁的光槍）和星露 */
+/** 玩家放在場上的東西（天隕、火海、炎龍捲、焚天、結界、暴風雪、雷暴、癒光陣、聖裁的光槍）和星露 */
 export class Fields {
   /** 某個座位的人站在哪（聖裁的法陣門開在他右手邊的天上）；不知道就回傳 null */
   origin: ((seat: number, out: Vector3) => Vector3 | null) | null = null
@@ -1246,7 +1401,7 @@ export class Fields {
     shape.mesh.scale.setScalar(field.k === 'dew' ? 1.6 : field.r)
     if (falling) shape.u.uA.value.set(0.2 / field.r, field.r * 2.4, 0, 0)
     else shape.u.uA.value.x = Math.round(field.r * 2.2)
-    const v: FieldVis = { field, kind: field.k, shape, meshes: [], faller: null, ribbon: null, twister: null, lance: null, alive: true, ended: false, fade: 0, tick: 0, tick2: 0, tick3: 0 }
+    const v: FieldVis = { field, kind: field.k, shape, meshes: [], faller: null, ribbon: null, twister: null, lance: null, alive: true, ended: false, fade: 0, tick: 0, tick2: 0, tick3: 0, tick4: 0, step: 0, stage: 0, beam: null, coils: [], blades: [] }
     const add = (mesh: Mesh) => {
       this.scene.add(mesh)
       v.meshes.push(mesh)
@@ -1264,6 +1419,22 @@ export class Fields {
     } else if (field.k === 'tornado') {
       // 炎龍捲：整根火漏斗在 vfx.ts，這裡只管它什麼時候開始、什麼時候收
       if (left > 0.4) v.twister = vfx.twister(x, z, r, TORNADO_HEIGHT, left, FIRE)
+    } else if (field.k === 'inferno') {
+      // 焚天：之後砸下來的那一道火先做好（藏著）
+      v.beam = new Beam(0xff4a00, 2.4, true, true)
+      this.scene.add(v.beam.group)
+      const wait = (field.t0 + INFERNO_DELAY - clock) / 1000
+      if (wait < 0) {
+        // 太晚才看到（重新整理、剛連上）：法陣和火柱不補了，直接從燒著的樣子開始
+        v.stage = 2
+        v.step = Math.floor(-wait / (INFERNO_EVERY / 1000))
+        this.ignite(v, clock)
+      } else if (fresh) {
+        // 地上一個大法陣把巨像圈起來，一條細細的光從天上指著牠
+        vfx.decal('sigil', x, z, r * 1.04, wait + 0.3, FIRE.hot, FIRE.mid, { sides: 8, spin: 0.7, reveal: 0.6, alpha: 0.9 })
+        vfx.decal('glow', x, z, r * 1.3, wait, FIRE.mid, FIRE.mid, { alpha: 0.35 })
+        vfx.pillar(tmpA.set(x, 0, z), { r0: 0.2, r1: 0.4, h0: INFERNO_SKY, h1: INFERNO_SKY, life: wait, pal: FIRE, pow: 2.6, rag: 0.3, ends: [0, 0.3], alpha: 0.5, fadeIn: 0.5, fadePow: 0.6 })
+      }
     } else if (field.k === 'dome') {
       const dome = add(this.kit.domeMesh(color, 1.7))
       dome.position.set(x, 0, z)
@@ -1303,7 +1474,40 @@ export class Fields {
       vfx.sigil(tmpA.set(x, 39, z), DOWN, 16, left + 0.4, STORM, { sides: 3, spin: -1.4, reveal: 0.6 })
       vfx.decal('sigil', x, z, r * 1.05, left + 0.3, STORM.hot, STORM.mid, { sides: 6, spin: -0.6, reveal: 0.6, alpha: 0.8 })
     }
+    if (field.k === 'blizzard') this.planSwords(v)
+    if (field.k === 'tempest') {
+      // 萬雷最後那一道留下來的光柱（劈下去之前藏著）
+      v.beam = new Beam(0xa070ff, 2.6, true, true)
+      this.scene.add(v.beam.group)
+    }
     return v
+  }
+
+  /**
+   * 用到時才做出來、用完連材質一起丟掉的東西各一份樣本（光槍和冰劍、結界、光幕、星露和星屑的水晶、星屑的血條、隕石、光束）。
+   * `RaidGame.warm` 開場把它們藏在場景裡先編好著色器，而且一直留著：最後一個用某個著色器的材質丟掉時 three.js 會連著色器一起刪，
+   * 下一次用到又要當場重編，那一格會停一兩百毫秒
+   */
+  samples(): Object3D[] {
+    const kit = this.kit
+    return [
+      kit.lance(),
+      kit.domeMesh(0xffffff),
+      kit.curtain(0xffffff),
+      new Mesh(kit.orb, jewel(new Color(0xffffff), 0.4, 1.5, 5.5)),
+      new Mesh(kit.bar, healthBar(0xffffff)),
+      kit.meteor(FIRE, 1, FORWARD),
+      new Beam(0xffffff).group,
+    ]
+  }
+
+  /** 這個座位放的永冬正演到最後的冰劍（鏡頭再往後拉一次，看得到整把巨劍插下來） */
+  climax(seat: number, clock: number): boolean {
+    for (const v of this.live.values()) {
+      const f = v.field
+      if (v.kind === 'blizzard' && f.seat === seat && clock > f.t1 - SWORDS_TIME - 600 && clock < f.t1 + SWORD_REST + 200) return true
+    }
+    return false
   }
 
   /** 天隕砸下來的那一下：一朵蕈狀雲（vfx.ts 的 `nuke`），整個場地跟著震 */
@@ -1358,7 +1562,7 @@ export class Fields {
     this.scene.add(beam.group)
     v.faller = node
     v.meshes.push(mesh)
-    v.lance = { to, dir, mesh, u: (mesh.material as ShaderMaterial).uniforms as LanceUniforms, beam, d: LANCE_GATE, rings: 0, loosed: false, due: false, struck: false, after: 0 }
+    v.lance = { to, dir, mesh, u: (mesh.material as ShaderMaterial).uniforms as LanceUniforms, beam, d: LANCE_GATE, rings: 0, loosed: false, due: false, struck: false, after: 0, pulses: 0, spent: false }
     if (left < 0.25) return
     // 法陣門：兩層反方向轉的大法陣，中間一團光；往巨像的方向兩道越來越小的法陣，一條細光從門指到核心
     const gate = tmpC.copy(to).addScaledVector(back, LANCE_GATE)
@@ -1430,9 +1634,16 @@ export class Fields {
     for (const k of [1, -1]) {
       vfx.pillar(core, { r0: 0.8, r1: 1.7, h0: 11, h1: 19, life: 0.5, pal: LIGHT, pow: 2.2, rag: 0.2, ends: [0, 0.6], fadeIn: 0.03, fadePow: 1.6, alpha: 0.8, dir: new Vector3().copy(side).multiplyScalar(k) })
     }
-    // 往外推的兩圈牆（矮的：推過鏡頭的時候不能把巨像整個擋住）
-    vfx.wave(ground, 3, 38, 0.85, LIGHT, { height: 3.4, alpha: 0.6 })
-    vfx.later(0.13, () => vfx.wave(ground, 2, 26, 0.75, LIGHT, { height: 2.2, alpha: 0.4 }))
+    // 往外推的衝擊波：兩圈貼地推出去的光牆（不能太高：推過鏡頭的時候不能把巨像整個擋住）、一顆往外脹的光殼，
+    // 和槍垂直的一圈光環、地上一圈光一路擴到場地邊緣
+    vfx.wave(ground, 3, 50, 1.15, LIGHT, { height: 3.6, alpha: 0.55 })
+    vfx.later(0.14, () => vfx.wave(ground, 2, 36, 0.95, LIGHT, { height: 2.4, alpha: 0.35 }))
+    vfx.shock(ground, { r0: 4, r1: 32, life: 0.95, pal: LIGHT, rim: 1.8, dome: true, tile: 6, alpha: 0.3, ease: 3.2 })
+    // 和槍垂直的那一圈只擴到巨像周圍：擴太大會從鏡頭旁邊掃過去，一道很亮的弧糊在畫面上
+    fx.ring(core, 3, 22, 0.7, 0xffe9a8, { normal: dir, width: 0.5, glow: 3.2 })
+    fx.ring(ground, 3, 66, 1.3, 0xffd070, { width: 0.5, glow: 3 })
+    this.audio.shockwave(core.distanceTo(fx.listener))
+    post.afterglow(0xffd890, 0.1 * near, 1.4)
     vfx.decal('crack', f.x, f.z, 15, 12, LIGHT.mid, LIGHT.dark, { sides: 9, heat: 1.6 })
     vfx.decal('sigil', f.x, f.z, 15, 2.2, LIGHT.hot, LIGHT.mid, { sides: 4, spin: 2, reveal: 0.1, alpha: 0.9 })
     vfx.sparks(core, 44, 28, LIGHT, 0.3, 0.4)
@@ -1445,7 +1656,7 @@ export class Fields {
     for (let i = 0; i < feathers; i++) {
       vfx.sprite(LOOK.petal, core.x + rand(-3, 3), core.y + rand(-3, 4), core.z + rand(-3, 3), rand(-9, 9), rand(2, 12), rand(-9, 9), rand(0.34, 0.6), 0.2, rand(1, 1.9), LIGHT.hot, LIGHT.mid, Math.random() * 0.2)
     }
-    post.ripple(core, 50, 0.8, 1)
+    post.ripple(core, 72, 1.1, 1)
     post.jolt(0.9 * near, 0.7 * near, core)
     if (!(near > 0.4 && post.impact(0xffe9a8))) post.glare(0xffe9a8, 0.34 * near)
     if (near > 0.3) fx.freeze(0.09)
@@ -1470,6 +1681,9 @@ export class Fields {
     }
     v.faller?.removeFromParent()
     v.lance?.beam.dispose()
+    v.beam?.dispose()
+    for (const c of v.coils) c.end()
+    for (const b of v.blades) b.node?.removeFromParent()
     v.ribbon?.end()
     v.twister?.end()
     this.live.delete(v.field.id)
@@ -1493,10 +1707,23 @@ export class Fields {
       vfx.flames(at, 20, 2.2, FIRE, f.r * 0.5, 9, 1)
       vfx.smoke(tmpB.set(f.x, 8, f.z), 8, 3, SMOKE, f.r * 0.6, 3)
       this.audio.boom(at.distanceTo(fx.listener), 1.4)
+    } else if (v.kind === 'inferno') {
+      // 焚天燒完：火牆往外倒、熄掉，剩一團往上冒的黑煙
+      this.quench(v)
+      const at = tmpA.set(f.x, 0.2, f.z)
+      vfx.wave(at, f.r * 0.9, f.r * 2.3, 0.8, FIRE, { height: 5, alpha: 0.5 })
+      vfx.flames(at, 22, 2.4, FIRE, f.r * 0.8, 9, 1)
+      vfx.smoke(tmpB.set(f.x, 6, f.z), 12, 4, SMOKE, f.r * 0.7, 4)
+      fx.ring(at, f.r, f.r * 2.6, 0.8, 0xff8a30, { width: 0.3, glow: 2.6 })
+      this.audio.gust(at.distanceTo(fx.listener))
+    } else if (v.kind === 'tempest') {
+      // 萬雷：伺服器在收掉的這一刻算最後那一道
+      this.lastBolt(v, boss)
     } else if (v.kind === 'blizzard') {
-      // 永冬結束：圍著巨像的冰晶一起碎掉，一圈寒氣往外推
+      // 永冬結束：插在巨像身上的冰劍、圍著牠的冰晶一起碎掉，一圈寒氣往外推
       const at = tmpA.copy(boss ? boss.core : tmpB.set(f.x, 9, f.z))
       const near = nearness(fx, at, 34)
+      this.shatter(v)
       vfx.frost(at, 6.5, { ground: false, spikes: 26, hold: 0.5, shake: 0.6 })
       vfx.wave(tmpB.set(f.x, 0.2, f.z), 5, f.r * 2.2, 0.8, FROST, { height: 6 })
       vfx.shock(tmpB, { r0: f.r * 0.5, r1: f.r * 1.5, life: 0.6, pal: FROST, rim: 1.5, dome: true, tile: 6, hold: true, alpha: 0.5 })
@@ -1516,12 +1743,689 @@ export class Fields {
     }
   }
 
+  /** 聖裁的光槍插著的時候，傷口一下一下往外盪光（第 `n` 下，越來越弱） */
+  private pulse(v: FieldVis, l: Lance, n: number, boss: Boss | null) {
+    const fx = this.fx
+    const vfx = this.vfx
+    const f = v.field
+    const k = Math.max(0.35, 1 - n * 0.16)
+    const ground = tmpB.set(f.x, 0.3, f.z)
+    vfx.wave(ground, 2, 34 * k, 0.8, LIGHT, { height: 3 * k, alpha: 0.5 })
+    fx.ring(ground, 1.5, 30 * k, 0.7, 0xffc848, { width: 0.34, glow: 3 })
+    fx.ring(l.to, 1, 20 * k, 0.55, 0xffe9a8, { normal: l.dir, width: 0.45, glow: 3.2 })
+    vfx.blast(l.to, 2.4 * k, LIGHT, { ground: false, smoke: false, pillar: false })
+    vfx.pop(l.to, 8 * k, LIGHT, 0.3)
+    vfx.sparks(l.to, Math.round(20 * k), 18, LIGHT, 0.28, 0.4)
+    fx.flash(l.to, 12 * k, 0xffd890, 0.22, 2.4, 0.5)
+    this.post.ripple(l.to, 30 * k, 0.5, 0.6 * k)
+    fx.shake(0.25 * k, l.to)
+    boss?.flash(0.5 * k)
+    boss?.jolt(0.3 * k, l.dir.x, l.dir.z)
+    this.audio.shockwave(l.to.distanceTo(fx.listener), 0.5 * k)
+  }
+
+  /** 聖裁的光槍燒完的那一下：巨像身上最後炸開一朵聖光，一道光柱、一圈光往外推 */
+  private spend(v: FieldVis, l: Lance, boss: Boss | null) {
+    l.spent = true
+    const fx = this.fx
+    const vfx = this.vfx
+    const f = v.field
+    const at = tmpB.copy(l.to)
+    const near = nearness(fx, at, 34)
+    vfx.holy(tmpA.set(f.x, 0, f.z), 3, { height: 70, life: 0.9, sigil: false })
+    vfx.blast(at, 3.4, LIGHT, { ground: false, smoke: false, pillar: false })
+    vfx.wave(tmpA.set(f.x, 0.3, f.z), 2, 44, 0.9, LIGHT, { height: 3.6, alpha: 0.6 })
+    fx.ring(at, 1, 26, 0.6, 0xffe9a8, { normal: l.dir, width: 0.5, glow: 3.2 })
+    const feathers = Math.round(30 * fx.density)
+    for (let i = 0; i < feathers; i++) {
+      vfx.sprite(LOOK.petal, at.x + rand(-3, 3), at.y + rand(-3, 4), at.z + rand(-3, 3), rand(-10, 10), rand(2, 13), rand(-10, 10), rand(0.34, 0.6), 0.2, rand(1.1, 2), LIGHT.hot, LIGHT.mid, Math.random() * 0.15)
+    }
+    this.post.glare(0xffe9a8, 0.18 * near)
+    this.post.ripple(at, 44, 0.7, 0.9)
+    fx.shake(0.5, at)
+    boss?.flash(0.8)
+    this.audio.shockwave(at.distanceTo(fx.listener), 0.8)
+    this.audio.boom(at.distanceTo(fx.listener), 1.6)
+  }
+
+  /**
+   * 焚天（照伺服器的時間演）：巨像頭上的法陣一層一層疊上去（`stage` 0），疊完最上面一顆火球越脹越大；
+   * 火柱從天上砸下來、一路穿過那幾層法陣（1），砸到地上的那一刻伺服器扣血（`slam`，之後是 2）：一圈火牆把巨像圍起來，
+   * 三條火龍繞著牠轉，圈裡的火舌、火柱一直竄，牠身上一直燒，整個場地到處著火、畫面邊緣燒起來；伺服器每半秒燒一下，牠身上就炸一團火
+   */
+  private inferno(v: FieldVis, clock: number, time: number, boss: Boss | null) {
+    const fx = this.fx
+    const vfx = this.vfx
+    const post = this.post
+    const f = v.field
+    const s = (clock - f.t0) / 1000
+    const slam = INFERNO_DELAY / 1000
+    const centre = tmpC.set(f.x, CORE_Y, f.z)
+    const near = nearness(fx, centre, 40)
+    const d = centre.distanceTo(fx.listener)
+    // 整個場地都燒起來：站得再遠也看得到（越近越強）
+    const around = clamp(1.2 - Math.hypot(fx.listener.x - f.x, fx.listener.z - f.z) / 40, 0.45, 1)
+    if (v.stage === 0) {
+      const rings = INFERNO_RINGS.length
+      while (v.step < rings && s >= INFERNO_FIRST + v.step * INFERNO_STEP) {
+        const i = v.step++
+        // 太晚才看到的那幾層不補演
+        if (s - (INFERNO_FIRST + i * INFERNO_STEP) > 0.4) continue
+        const [y, radius, sides] = INFERNO_RINGS[i]
+        const below = i ? INFERNO_RINGS[i - 1][0] : HEAD_Y
+        const left = slam - s + 0.1
+        const c = tmpA.set(f.x, y, f.z)
+        vfx.sigil(c, DOWN, radius, left, FIRE, { sides, spin: (i % 2 ? -1 : 1) * (0.8 + i * 0.22), reveal: 0.2 })
+        fx.ring(c, radius * 0.3, radius * 1.25, 0.42, 0xffa040, { normal: DOWN, width: 0.32, glow: 3 })
+        fx.flash(c, radius * 1.8, 0xff8a30, 0.3, 2.4, 0.5)
+        vfx.sparks(c, 14 + i * 3, 9 + i * 2, FIRE, 0.24, 0.1)
+        // 把這一層和下面那一層（第一層是巨像的頭）接起來的一段火
+        vfx.pillar(tmpB.set(f.x, below, f.z), { r0: 0.5 + i * 0.18, r1: 0.8 + i * 0.25, h0: y - below, h1: y - below, life: left, pal: FIRE, pow: 1.5, rag: 0.9, cut: 0.42, tile: [2, 1], scroll: [0.7, 3.4], ends: [0.15, 0.15], alpha: 0.7, fadeIn: 0.15, fadePow: 0.8 })
+        fx.shake(0.1 + i * 0.04, c)
+        post.ripple(c, radius * 2.2, 0.4, 0.4)
+        boss?.flash(0.2 + i * 0.05)
+        this.audio.stack(i, d)
+        if (i === rings - 1) this.audio.charge(d, Math.max(0.2, slam - s))
+      }
+      // 地上的法陣往上冒火星；火繞著疊起來的那一柱往上捲；已經亮起來的每一層，圓周上都在燒
+      const top = v.step > 0 ? INFERNO_RINGS[v.step - 1][0] : HEAD_Y
+      const every = 0.02 / Math.max(0.45, fx.density)
+      while (v.tick > every) {
+        v.tick -= every
+        for (let i = 0; i < v.step; i++) {
+          const [ry, rr] = INFERNO_RINGS[i]
+          const c = Math.random() * 6.283
+          const spin = (i % 2 ? -1 : 1) * rr * 1.2
+          vfx.sprite(LOOK.flame, f.x + Math.cos(c) * rr, ry, f.z + Math.sin(c) * rr, -Math.sin(c) * spin, rand(1, 3), Math.cos(c) * spin, rand(0.9, 1.4) + rr * 0.06, 0.4, rand(0.25, 0.4), FIRE.hot, FIRE.mid)
+        }
+        const a = Math.random() * 6.283
+        const r = rand(3, f.r)
+        vfx.sprite(LOOK.ember, f.x + Math.cos(a) * r, 0.3, f.z + Math.sin(a) * r, rand(-0.5, 0.5), rand(6, 14), rand(-0.5, 0.5), 0.26, 0.1, rand(0.9, 1.6), FIRE.spark, FIRE.mid)
+        const b = time * 5 + Math.random() * 6.283
+        const h = rand(HEAD_Y, top)
+        const w = 2.5 + (h - HEAD_Y) * 0.25
+        vfx.sprite(LOOK.flame, f.x + Math.cos(b) * w, h, f.z + Math.sin(b) * w, -Math.sin(b) * 6, rand(4, 8), Math.cos(b) * 6, rand(1, 1.6), 0.5, rand(0.3, 0.5), FIRE.hot, FIRE.mid)
+      }
+      // 疊完了：最上面那顆火球越脹越大，四周的火被吸進去
+      const full = INFERNO_FIRST + (INFERNO_RINGS.length - 1) * INFERNO_STEP
+      if (s > full && v.tick2 > 0.03) {
+        v.tick2 = 0
+        const k = clamp((s - full) / (slam - INFERNO_FALL - full), 0, 1)
+        vfx.sprite(LOOK.flare, f.x, INFERNO_ORB, f.z, 0, 0, 0, 5 + k * 12, 4 + k * 10, 0.1, FIRE.hot, FIRE.mid)
+        for (let i = 0; i < 3; i++) {
+          const a = Math.random() * 6.283
+          const e = rand(-0.6, 0.8)
+          const r = rand(9, 16)
+          const sx = Math.cos(a) * Math.cos(e) * r
+          const sy = Math.sin(e) * r
+          const sz = Math.sin(a) * Math.cos(e) * r
+          const life = rand(0.18, 0.3)
+          vfx.sprite(SUCK, f.x + sx, INFERNO_ORB + sy, f.z + sz, -sx / life, -sy / life, -sz / life, 0.4, 0.12, life, FIRE.spark, FIRE.mid)
+        }
+        fx.light(tmpA.set(f.x, INFERNO_ORB, f.z), 0xff6a20, 200 + k * 400, 0.12, 40)
+      }
+      fx.rumble = Math.max(fx.rumble, (0.06 + 0.3 * clamp(s / slam, 0, 1)) * near)
+      post.dim = Math.max(post.dim, 0.4 * clamp(s * 2, 0, 1) * v.fade)
+      post.tone(1.14, 0.94, 0.78, 0.8 * near * v.fade)
+      post.heat = Math.max(post.heat, 0.3 * clamp(s / slam, 0, 1) * around)
+      if (s >= slam - INFERNO_FALL) {
+        v.stage = 1
+        v.step = INFERNO_RINGS.length - 1
+      }
+    }
+    if (v.stage === 1) {
+      // 火柱從天上砸下來，一路穿過那幾層法陣：穿過一層炸一層
+      const k = clamp((s - (slam - INFERNO_FALL)) / INFERNO_FALL, 0, 1)
+      const tip = INFERNO_SKY * (1 - k * k)
+      v.beam?.set(tmpA.set(f.x, INFERNO_SKY, f.z), tmpB.set(f.x, tip, f.z), INFERNO_WIDE * 0.7, 1, time)
+      while (v.step >= 0 && tip <= INFERNO_RINGS[v.step][0]) {
+        const [y, radius] = INFERNO_RINGS[v.step--]
+        const c = tmpA.set(f.x, y, f.z)
+        fx.ring(c, radius * 0.5, radius * 2.2, 0.36, 0xffd070, { normal: DOWN, width: 0.42, glow: 3.2 })
+        vfx.pop(c, radius * 0.9, FIRE, 0.26)
+        vfx.sparks(c, 16, 22, FIRE, 0.28, 0)
+      }
+      fx.rumble = Math.max(fx.rumble, 0.5 * near)
+      if (s >= slam) this.slam(v, clock, boss)
+    }
+    if (v.stage !== 2) return
+
+    const since = s - slam
+    // 最後半秒整片火慢慢小下去
+    const live = clamp((f.t1 - clock) / 500, 0, 1) * v.fade
+    // 伺服器每半秒燒一下
+    while (f.t0 + INFERNO_DELAY + INFERNO_EVERY * (v.step + 1) < f.t1 && clock >= f.t0 + INFERNO_DELAY + INFERNO_EVERY * (v.step + 1)) {
+      const k = ++v.step
+      if (clock - (f.t0 + INFERNO_DELAY + INFERNO_EVERY * k) < 300) this.burn(v, boss)
+    }
+    // 從天上灌下來的那一道火：砸下來時最粗，很快收成一根細的，一直燒到最後
+    const narrow = clamp(since / INFERNO_NARROW, 0, 1)
+    const width = INFERNO_THIN + (INFERNO_WIDE - INFERNO_THIN) * (1 - narrow) ** 2
+    v.beam?.set(tmpA.set(f.x, INFERNO_SKY, f.z), tmpB.set(f.x, 0, f.z), width * (1 + 0.1 * Math.sin(time * 11)), live, time)
+    // 圈裡的火海（越靠近火牆越高）、巨像身上一直往上竄的火
+    const every = 0.012 / Math.max(0.45, fx.density)
+    while (v.tick > every) {
+      v.tick -= every
+      if (live < 0.02) {
+        v.tick = 0
+        break
+      }
+      const a = Math.random() * 6.283
+      const r = rand(7, f.r)
+      const x = f.x + Math.cos(a) * r
+      const z = f.z + Math.sin(a) * r
+      const k = (r - 7) / (f.r - 7)
+      // 站在火圈裡：鏡頭旁邊幾公尺不畫，不然一團火糊在鏡頭上、看不到地上的預告
+      if (Math.hypot(x - fx.eye.x, z - fx.eye.z) < 5) continue
+      vfx.sprite(LOOK.flame, x, 0.1, z, rand(-0.4, 0.4), rand(2, 5), rand(-0.4, 0.4), (1.3 + k * 1.2) * live, (2.2 + k * 1.8) * live, rand(0.45, 0.8), FIRE.hot, FIRE.mid)
+      if (Math.random() < 0.3) fx.spark(x, 0.2, z, rand(-0.6, 0.6), rand(3, 8), rand(-0.6, 0.6), Math.random() < 0.3 ? 0xffd070 : 0xff5a1a, rand(0.5, 1.2), rand(0.4, 0.9), -1.5, 1, 2)
+      if (boss && Math.random() < 0.5) {
+        const p = boss.randomPoint(tmpA)
+        vfx.sprite(LOOK.flame, p.x, p.y, p.z, rand(-1, 1), rand(3, 7), rand(-1, 1), rand(1.4, 2.2) * live, 0.6, rand(0.35, 0.6), FIRE.hot, FIRE.mid)
+      }
+    }
+    if (v.tick2 > 0.42 && live > 0.3) {
+      v.tick2 = 0
+      // 火牆：一圈尖齒狀的火圍著巨像（矮的：鏡頭很低，太高會把牠擋住），裡面貼著牠的腳再一圈高一點的
+      vfx.pillar(tmpA.set(f.x, 0, f.z), { r0: f.r * 0.98, r1: f.r * 1.02, h0: INFERNO_WALL, h1: INFERNO_WALL * 1.25, life: 1, pal: FIRE, pow: 0.4, rag: 1, cut: 0.45, tile: [16, 0.7], scroll: [0.3, 2.4], top: 1.05, ends: [0, 0.12], alpha: 0.95, fadeIn: 0.25, fadePow: 1, crisp: 1, occlude: 0.65, teeth: 1 })
+      vfx.pillar(tmpA, { r0: 7.4, r1: 7.8, h0: 6.5, h1: 8.5, life: 1, pal: FIRE, pow: 0.4, rag: 1, cut: 0.48, tile: [9, 0.8], scroll: [-0.4, 2.8], top: 0.9, ends: [0, 0.15], alpha: 0.85, fadeIn: 0.25, fadePow: 1, crisp: 1, occlude: 0.6, teeth: 1 })
+      // 黑煙往上冒（暗的煙讓火看起來更亮，不會整片糊成白的）
+      for (let i = 0; i < 2; i++) {
+        const a = Math.random() * 6.283
+        const r = rand(2, f.r)
+        vfx.sprite(LOOK.smoke, f.x + Math.cos(a) * r, rand(15, 22), f.z + Math.sin(a) * r, rand(-1, 1), rand(2, 4), rand(-1, 1), 6, 13, rand(1.8, 2.6), SMOKE.hot, SMOKE.dark)
+      }
+      fx.light(tmpA.set(f.x, 4, f.z), 0xff5a10, 300 * live, 0.5, 46)
+    }
+    if (v.tick3 > 0.2 && live > 0.5) {
+      // 圈裡一根一根往上噴的火柱
+      v.tick3 = 0
+      const a = Math.random() * 6.283
+      const r = rand(8, f.r - 1)
+      const p = tmpA.set(f.x + Math.cos(a) * r, 0, f.z + Math.sin(a) * r)
+      vfx.pillar(p, { r0: 0.7, r1: 1.4, h0: 3, h1: rand(9, 15), life: 0.65, pal: FIRE, pow: 1, rag: 1, cut: 0.4, tile: [2, 1], scroll: [0.3, 3], top: 0.5, ends: [0.02, 0.5], occlude: 0.9, crisp: 1 })
+      vfx.flames(p.setY(0.4), 6, 1.5, FIRE, 0.8, 8, 1)
+    }
+    // 三條火龍繞著巨像轉，忽高忽低
+    for (let i = 0; i < v.coils.length; i++) {
+      const a = since * 2.4 + (i * Math.PI * 2) / INFERNO_COILS
+      const r = INFERNO_COIL_R * (0.85 + 0.15 * Math.sin(since * 1.9 + i * 2))
+      const p = tmpA.set(f.x + Math.cos(a) * r, 3 + 6 * (1 + Math.sin(since * 1.4 + i * 2.1)), f.z + Math.sin(a) * r)
+      v.coils[i].move(p)
+      if (Math.random() < 1.4 * fx.density * live) vfx.sprite(LOOK.flame, p.x + rand(-0.6, 0.6), p.y + rand(-0.6, 0.6), p.z + rand(-0.6, 0.6), rand(-1, 1), rand(0, 2), rand(-1, 1), rand(2, 3.2), 0.8, rand(0.3, 0.5), FIRE.hot, FIRE.mid)
+    }
+    // 整個場地到處著火：固定幾處（照編號排好位置）一直冒火；離鏡頭太近的不畫，不然一團火糊在鏡頭上
+    if (v.tick4 > 0.04) {
+      v.tick4 = 0
+      for (let n = 0; n < 4; n++) {
+        const p = this.patch(f, Math.floor(Math.random() * INFERNO_PATCHES), tmpA)
+        if (Math.hypot(p.x - fx.eye.x, p.z - fx.eye.z) < 7) continue
+        vfx.sprite(LOOK.flame, p.x + rand(-1.6, 1.6), 0.1, p.z + rand(-1.6, 1.6), rand(-0.3, 0.3), rand(1.5, 3.5), rand(-0.3, 0.3), rand(1.3, 2) * live, rand(2.2, 3.2) * live, rand(0.5, 0.9), FIRE.hot, FIRE.mid)
+        if (Math.random() < 0.3) vfx.sprite(LOOK.ember, p.x, 0.5, p.z, rand(-1, 1), rand(3, 7), rand(-1, 1), 0.22, 0.1, rand(0.8, 1.4), FIRE.spark, FIRE.mid)
+      }
+    }
+    // 畫面：砸下來的那一下邊緣的火最大，之後一直燒著；整個畫面偏暖、周圍壓暗、地面一直抖
+    const spike = Math.max(0, 1 - since / 0.9)
+    post.heat = Math.max(post.heat, (0.62 + 0.38 * spike) * around * live)
+    post.dim = Math.max(post.dim, 0.3 * live)
+    post.tone(1.18, 0.9, 0.7, 0.85 * nearness(fx, centre, 50) * live)
+    fx.rumble = Math.max(fx.rumble, (0.14 + 0.3 * spike) * near * live)
+  }
+
+  /** 焚天燒起來時場上第 `j` 處著火的地方（照編號排好，每一格算出來的都一樣） */
+  private patch(f: Field, j: number, out: Vector3): Vector3 {
+    const a = j * 2.399 + f.id
+    const r = 15 + ((j * 0.618 + f.id * 0.31) % 1) * (ARENA - 18)
+    return out.set(f.x + Math.cos(a) * r, 0, f.z + Math.sin(a) * r)
+  }
+
+  /** 焚天的火柱砸到地上（伺服器扣血的那一刻）：一顆貼地的火球炸開、兩道火牆往外推，整個畫面重重一震 */
+  private slam(v: FieldVis, clock: number, boss: Boss | null) {
+    const fx = this.fx
+    const vfx = this.vfx
+    const post = this.post
+    const f = v.field
+    const ground = new Vector3(f.x, 0.2, f.z)
+    const core = new Vector3(f.x, CORE_Y, f.z)
+    const near = nearness(fx, core, 34)
+    const d = core.distanceTo(fx.listener)
+    // 砸下來的那一柱：外面一層往下灌的火、裡面白熱的芯
+    vfx.pillar(tmpB.set(f.x, 0, f.z), { r0: INFERNO_WIDE * 0.9, r1: INFERNO_WIDE * 1.6, h0: INFERNO_SKY, h1: INFERNO_SKY, life: 0.9, pal: FIRE, pow: 1, rag: 1, cut: 0.42, tile: [4, 3], scroll: [0.5, -8], ends: [0, 0.25], fadeIn: 0.02, fadePow: 1.6, crisp: 1, occlude: 0.85 })
+    vfx.pillar(tmpB, { r0: INFERNO_WIDE * 0.4, r1: INFERNO_WIDE * 0.6, h0: INFERNO_SKY, h1: INFERNO_SKY, life: 0.6, pal: WHITE_FIRE, pow: 2, rag: 0.4, scroll: [0, -12], ends: [0, 0.3], fadeIn: 0.02, fadePow: 1.4, alpha: 0.8 })
+    // 貼地的火球、兩道火牆
+    vfx.shock(ground, { r0: 4, r1: f.r * 1.15, life: 1, pal: FIRE, fill: 1, dome: true, squash: 0.62, tile: 3, rise: 0.8, d0: 0.1, d1: 1.2, bump: 0.6, ease: 5 })
+    vfx.wave(ground, 5, 46, 1.1, FIRE, { height: 6 })
+    vfx.later(0.14, () => vfx.wave(ground, 4, 32, 0.9, EMBER_FIRE, { height: 4, alpha: 0.5 }))
+    fx.flash(core, 34, 0xffffff, 0.09, 6)
+    fx.flash(core, 50, 0xff8a30, 0.5, 2.4, 0.4)
+    vfx.sprite(LOOK.flare, core.x, core.y, core.z, 0, 0, 0, 28, 42, 0.24, FIRE.hot, FIRE.mid)
+    vfx.sprite(LOOK.burst, core.x, core.y, core.z, 0, 0, 0, 20, 38, 0.34, FIRE.hot, FIRE.mid)
+    vfx.decal('scorch', f.x, f.z, f.r * 1.5, 14, FIRE.mid, FIRE.dark, { heat: 1.8 })
+    vfx.decal('crack', f.x, f.z, f.r * 1.3, 12, FIRE.mid, FIRE.dark, { sides: 12, heat: 2 })
+    fx.debris(ground, 40, 24, { size: 1.6 })
+    fx.burst(ground, 90, FIRE.glow, { speed: 30, size: 0.4, life: 1.3, gravity: 9, drag: 1.2, up: 7 })
+    vfx.sparks(core, 60, 30, FIRE, 0.36, 0.5)
+    vfx.flames(ground, 36, 3, FIRE, f.r * 0.7, 12, 0.7)
+    vfx.smoke(tmpB.set(f.x, 10, f.z), 12, 5, SMOKE, f.r * 0.6, 5, 0.3)
+    fx.ring(ground, 3, 60, 1.1, 0xff8a30, { width: 0.4, glow: 3 })
+    fx.ring(ground, 2, 36, 0.7, 0xffe0a0, { width: 0.26, glow: 3.4 })
+    fx.light(core, 0xff6a20, 900, 1, 80)
+    post.ripple(core, 64, 0.9, 1)
+    post.jolt(0.95 * near, 0.75 * near, core)
+    if (!(near > 0.35 && post.impact(0xffb060))) post.glare(0xff8a30, 0.32 * near)
+    post.afterglow(0xff6a20, 0.2 * near, 1.2)
+    if (near > 0.3) fx.freeze(0.11)
+    fx.shake(1.2, core)
+    fx.quake(0.8, 1.6, core)
+    boss?.flash(1)
+    boss?.jolt(1.2, rand(-1, 1), rand(-1, 1))
+    this.audio.inferno(d)
+    this.audio.boom(d, 2.8)
+    this.ignite(v, clock)
+  }
+
+  /** 焚天開始燒：火龍、地上的法陣和火光、場上那幾處著火的焦痕 */
+  private ignite(v: FieldVis, clock: number) {
+    const f = v.field
+    const vfx = this.vfx
+    const left = Math.max(0.3, (f.t1 - clock) / 1000)
+    v.stage = 2
+    for (let i = 0; i < INFERNO_COILS; i++) v.coils.push(this.fx.trail(3.6, 0xe0400a, 1.3, 0.55, 0))
+    vfx.decal('sigil', f.x, f.z, f.r * 1.02, left, FIRE.hot, FIRE.mid, { sides: 8, spin: -0.5, reveal: 0.3, alpha: 0.75 })
+    vfx.decal('glow', f.x, f.z, f.r * 1.5, left, FIRE.mid, FIRE.mid, { alpha: 0.5, pop: false })
+    for (let j = 0; j < INFERNO_PATCHES; j++) {
+      const p = this.patch(f, j, tmpA)
+      vfx.decal('scorch', p.x, p.z, rand(2, 3), left + 3, FIRE.mid, FIRE.dark, { heat: 1.4 })
+    }
+  }
+
+  /** 焚天每半秒燒一下（伺服器扣血的那一刻）：巨像身上炸一團火，地上一圈火光往外盪 */
+  private burn(v: FieldVis, boss: Boss | null) {
+    const fx = this.fx
+    const vfx = this.vfx
+    const f = v.field
+    const p = boss ? boss.randomPoint(tmpA) : tmpA.set(f.x, CORE_Y, f.z)
+    vfx.blast(p, 2.6, FIRE, { ground: false, smoke: false, pillar: false })
+    vfx.flames(p, 10, 2, FIRE, 1.4, 8, 0.8)
+    fx.ring(tmpB.set(f.x, 0.25, f.z), 3, f.r * 1.05, 0.5, 0xff7a20, { width: 0.3, glow: 2.6 })
+    boss?.flash(0.55)
+    boss?.jolt(0.2, rand(-1, 1), rand(-1, 1))
+    fx.shake(0.18, p)
+    this.audio.blaze(p.distanceTo(fx.listener))
+  }
+
+  /** 火龍收起來、灌下來的那道火藏起來（焚天燒完或被取消） */
+  private quench(v: FieldVis) {
+    for (const c of v.coils) c.end()
+    v.coils.length = 0
+    v.beam?.hide()
+    if (v.kind === 'inferno') v.stage = 3
+  }
+
+  /**
+   * 永冬最後的冰劍：每一把從哪裡來、什麼時候插進去，開始的時候就排好（照編號，每個人看到的一樣）。
+   * 大多從施法的人那一側來（他看得到劍插進去的那一面），最後一把是從天上直直插下來的巨劍
+   */
+  private planSwords(v: FieldVis) {
+    const f = v.field
+    let seed = (f.id * 7919 + 13) % 2147483647 || 1
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    const who = this.origin?.(f.seat, tmpA) ?? null
+    const face = who && Math.hypot(who.x - f.x, who.z - f.z) > 1 ? Math.atan2(who.z - f.z, who.x - f.x) : f.id * 2.4
+    for (let i = 0; i < SWORDS; i++) {
+      const big = i === SWORDS - 1
+      // 每一下左右各一把（最後那把巨劍只有一把）；越後面的越往上
+      for (const side of big ? [0] : [-1, 1]) {
+        const n = new Vector3()
+        if (big) n.set(rnd() * 0.3 - 0.15, 1, rnd() * 0.3 - 0.15).normalize()
+        else {
+          const a = face + side * (0.2 + rnd() * 1.8)
+          const e = -0.15 + rnd() * 0.5 + (i / SWORDS) * 0.45
+          n.set(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e))
+        }
+        const dir = n.clone().negate()
+        v.blades.push({
+          at: f.t1 - SWORDS_TIME + i * SWORD_EVERY,
+          dir,
+          to: n.clone().multiplyScalar(big ? 1.5 : 1 + rnd() * 1.2),
+          quat: new Quaternion().setFromUnitVectors(FORWARD, dir),
+          size: big ? GIANT_SIZE : 1.25 + rnd() * 0.35,
+          big,
+          node: null,
+          u: null,
+          struck: false,
+          after: 0,
+        })
+      }
+    }
+  }
+
+  /** 做出一把冰劍（原點在劍尖）；`dist` 是劍尖離插進去的地方多遠，大於 0 的話在那裡開一個小法陣讓劍從裡面長出來 */
+  private forge(v: FieldVis, b: Blade, dist: number, core: Vector3) {
+    const mesh = this.kit.sword()
+    mesh.scale.setScalar(b.size)
+    mesh.position.z = -SWORD_TIP * b.size
+    const node = new Group()
+    node.add(mesh)
+    this.scene.add(node)
+    v.meshes.push(mesh)
+    b.node = node
+    b.u = (mesh.material as ShaderMaterial).uniforms as LanceUniforms
+    if (dist <= 0) return
+    const guard = tmpB.copy(core).add(b.to).addScaledVector(b.dir, -dist - SWORD_TIP * b.size * 0.6)
+    const life = (b.big ? GIANT_SHOW : SWORD_SHOW) / 1000
+    this.vfx.sigil(guard, b.dir, (b.big ? 2.3 : 1.5) * b.size, life, FROST, { sides: 6, spin: b.big ? 2 : 5, reveal: 0.12 })
+    this.fx.ring(guard, 0.4, b.big ? 9 : 3.2, 0.3, 0xbff4ff, { normal: b.dir, width: 0.26, glow: 3 })
+    this.vfx.sparks(guard, b.big ? 24 : 6, b.big ? 14 : 7, FROST, 0.2, 0)
+    if (b.big) this.audio.charge(guard.distanceTo(this.fx.listener), life)
+  }
+
+  /** 永冬的冰劍：照排好的時間一把一把出現、往後拉、刺進去，插在巨像身上（跟著牠動）一直到暴風雪收掉 */
+  private swords(v: FieldVis, clock: number, dt: number, time: number, boss: Boss | null) {
+    const f = v.field
+    const vfx = this.vfx
+    const core = boss ? boss.core : tmpC.set(f.x, CORE_Y, f.z)
+    const glint = v.tick4 > 0.05
+    if (glint) v.tick4 = 0
+    for (const b of v.blades) {
+      const show = b.big ? GIANT_SHOW : SWORD_SHOW
+      const fly = b.big ? GIANT_FLY : SWORD_FLY
+      const hover = b.big ? GIANT_HOVER : SWORD_HOVER
+      const pull = SWORD_PULL * (b.big ? 2.4 : 1)
+      const u = clock - (b.at - show)
+      if (u < 0) continue
+      if (!b.node) {
+        // 太晚才看到（重新整理、剛連上）：已經插進去的直接插著，不演飛過去
+        this.forge(v, b, u < show ? hover : 0, core)
+        if (u >= show) b.struck = true
+      }
+      const node = b.node
+      const bu = b.u
+      if (!node || !bu) continue
+      const tip = tmpA.copy(core).add(b.to)
+      let dist = 0
+      let charge = 0
+      if (clock < b.at - fly) {
+        charge = clamp(u / (show - fly), 0, 1)
+        dist = hover + pull * charge * charge * (3 - 2 * charge)
+      } else if (clock < b.at) {
+        const k = (clock - (b.at - fly)) / fly
+        dist = (hover + pull) * (1 - k * k)
+      }
+      if (!b.struck && clock >= b.at) {
+        b.struck = true
+        this.stab(v, b, tip, boss)
+      }
+      node.position.copy(tip).addScaledVector(b.dir, -dist)
+      node.quaternion.copy(b.quat)
+      bu.uShow.value = clamp(u / (b.big ? 320 : 150), 0, 1)
+      bu.uTime.value = time
+      if (b.struck) {
+        // 插進去之後繞著劍尖顫；每插進一把新的，插著的全部跟著顫一下
+        b.after += dt
+        const w = Math.exp(-b.after * 6) * (b.big ? 0.03 : 0.08)
+        node.rotateX(Math.sin(b.after * 44) * w)
+        node.rotateY(Math.cos(b.after * 37) * w)
+      } else if (clock >= b.at - fly) {
+        // 飛出去：後面拖一道冰霧
+        const tail = tmpB.copy(node.position).addScaledVector(b.dir, -SWORD_TIP * b.size * 0.5)
+        for (let i = 0; i < 3; i++) {
+          const speed = rand(8, 20)
+          vfx.sprite(LOOK.streak, tail.x + rand(-0.5, 0.5), tail.y + rand(-0.5, 0.5), tail.z + rand(-0.5, 0.5), -b.dir.x * speed, -b.dir.y * speed, -b.dir.z * speed, 0.3 * b.size, 0.1, rand(0.2, 0.35), FROST.hot, FROST.mid)
+        }
+      } else {
+        // 蓄力：整把在抖，劍尖一點寒光越來越亮
+        node.position.addScaledVector(tmpB.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)), 0.06 * charge * (b.big ? 2 : 1))
+        if (glint) vfx.sprite(LOOK.flare, node.position.x, node.position.y, node.position.z, 0, 0, 0, (0.8 + charge * 1.6) * b.size, 0.4, 0.12, FROST.hot, FROST.mid)
+      }
+    }
+  }
+
+  /** 一把冰劍插進巨像（伺服器扣血的那一刻）：插進去的地方炸開一叢冰晶，一聲「鏘」；最後那把巨劍是整個畫面重重一震 */
+  private stab(v: FieldVis, b: Blade, tip: Vector3, boss: Boss | null) {
+    const fx = this.fx
+    const vfx = this.vfx
+    const post = this.post
+    const f = v.field
+    const back = new Vector3().copy(b.dir).negate()
+    const entry = new Vector3().copy(tip).addScaledVector(back, b.big ? 4 : 2.4)
+    const d = entry.distanceTo(fx.listener)
+    const near = nearness(fx, entry, 30)
+    for (const o of v.blades) if (o !== b && o.struck) o.after = Math.min(o.after, 0.1)
+    const spray = Math.round((b.big ? 40 : 12) * fx.density)
+    for (let i = 0; i < spray; i++) {
+      const speed = rand(8, b.big ? 30 : 18)
+      vfx.sprite(LOOK.shard, entry.x, entry.y, entry.z, back.x * speed + rand(-6, 6), back.y * speed + rand(-2, 8), back.z * speed + rand(-6, 6), rand(0.2, 0.42) * (b.big ? 1.6 : 1), 0.08, rand(0.4, 0.8), FROST.hot, FROST.mid)
+    }
+    if (!b.big) {
+      vfx.frost(entry, 1.5, { normal: back, ground: false, spikes: 5, hold: 0.6 })
+      fx.ring(entry, 0.6, 4.6, 0.26, 0xbff4ff, { normal: back, width: 0.3, glow: 3 })
+      fx.flash(entry, 6, 0x9fe6ff, 0.14, 2.6, 0.5)
+      fx.shake(0.22, entry)
+      post.jolt(0.14 * near, 0.1 * near, entry)
+      boss?.flash(0.45)
+      boss?.jolt(0.3, b.dir.x, b.dir.z)
+      this.audio.sword(d)
+      return
+    }
+    const ground = new Vector3(f.x, 0.2, f.z)
+    vfx.frost(entry, 5.5, { normal: back, ground: false, spikes: 28, hold: 1 })
+    vfx.spikeRing(ICE, f.x, f.z, 9.5, 18, 9, 1.8, { wave: 0.25, hold: 0.9, lean: 0.5 })
+    vfx.wave(ground, 4, 40, 0.9, FROST, { height: 6 })
+    vfx.shock(ground, { r0: 4, r1: 22, life: 0.7, pal: FROST, rim: 1.6, dome: true, tile: 6, alpha: 0.5 })
+    fx.debris(ground, 24, 16, { color: 0xcfeeff, size: 1.3 })
+    fx.ring(entry, 1, 22, 0.6, 0xbff4ff, { normal: back, width: 0.5, glow: 3 })
+    fx.flash(entry, 26, 0xffffff, 0.08, 5)
+    fx.flash(entry, 34, 0x58c8ff, 0.45, 2.4, 0.4)
+    post.ripple(entry, 50, 0.8, 1)
+    post.jolt(0.85 * near, 0.65 * near, entry)
+    if (!(near > 0.35 && post.impact(0x9fe6ff))) post.glare(0x9fe6ff, 0.3 * near)
+    if (near > 0.3) fx.freeze(0.12)
+    fx.shake(1.1, entry)
+    fx.quake(0.7, 1.3, entry)
+    boss?.flash(1)
+    boss?.jolt(1.2, rand(-1, 1), rand(-1, 1))
+    this.audio.sword(d, true)
+    this.audio.boom(d, 2.4)
+  }
+
+  /** 暴風雪收掉：插在巨像身上的冰劍全部碎掉 */
+  private shatter(v: FieldVis) {
+    const fx = this.fx
+    const vfx = this.vfx
+    for (const b of v.blades) {
+      if (!b.node) continue
+      const c = tmpB.copy(b.node.position).addScaledVector(b.dir, -SWORD_TIP * b.size * 0.5)
+      const n = Math.round((b.big ? 40 : 10) * fx.density)
+      for (let i = 0; i < n; i++) {
+        const along = rand(-0.5, 0.5) * SWORD_TIP * b.size
+        vfx.sprite(LOOK.shard, c.x + b.dir.x * along, c.y + b.dir.y * along, c.z + b.dir.z * along, rand(-9, 9), rand(-2, 10), rand(-9, 9), rand(0.2, 0.45) * (b.big ? 1.5 : 1), 0.08, rand(0.5, 1), FROST.hot, FROST.mid)
+      }
+      fx.flash(c, 3 * b.size, 0x9fe6ff, 0.18, 2.4)
+      fx.debris(c, b.big ? 16 : 3, 8, { color: 0xcfeeff, size: 0.7 * b.size })
+      b.node.removeFromParent()
+      b.node = null
+    }
+  }
+
+  /**
+   * 萬雷（照伺服器的時間演）：每 0.25 秒一道雷劈在巨像身上，一道比一道大；最後半秒天上的電全部往巨像頭上聚、越來越暗（`stage` 1），
+   * 收掉的那一刻劈下最大的一道（`lastBolt`），之後留一根慢慢散掉的光柱，地上、牠身上的電還在亂竄（2）
+   */
+  private tempest(v: FieldVis, clock: number, time: number, boss: Boss | null) {
+    const fx = this.fx
+    const vfx = this.vfx
+    const post = this.post
+    const f = v.field
+    // 天上的烏雲、雲裡的閃電
+    if (v.tick2 > 0.1 && v.alive && v.stage < 2) {
+      v.tick2 = 0
+      const a = Math.random() * Math.PI * 2
+      const r = Math.sqrt(Math.random()) * 26
+      vfx.sprite(LOOK.smoke, f.x + Math.cos(a) * r, rand(44, 50), f.z + Math.sin(a) * r, -Math.sin(a) * 3, 0.6, Math.cos(a) * 3, 11, 17, rand(1.4, 2), CLOUD.hot, CLOUD.dark)
+      if (Math.random() < 0.5) fx.bolt(tmpA.set(f.x + Math.cos(a) * r, 43, f.z + Math.sin(a) * r), tmpB.set(f.x + rand(-20, 20), rand(40, 44), f.z + rand(-20, 20)), 0xc8a8ff, { width: 0.12, life: 0.18, jag: 1.6, glow: 3.2 })
+    }
+    post.dim = Math.max(post.dim, (v.stage === 1 ? 0.68 : 0.5) * v.fade)
+    post.tone(0.84, 0.8, 1.1, v.fade)
+    const count = Math.round((f.t1 - f.t0 - TEMPEST_HUSH) / TEMPEST_EVERY)
+    while (v.step < count && clock >= f.t0 + TEMPEST_EVERY * (v.step + 1)) {
+      const k = v.step++
+      if (boss && clock - (f.t0 + TEMPEST_EVERY * (k + 1)) < 300) this.strike(v, k / Math.max(1, count - 1), boss)
+    }
+    if (v.stage === 0 && v.step >= count && clock >= f.t1 - TEMPEST_HUSH && clock < f.t1) {
+      // 最後那一道之前停一下：一條細細的光從那團電指著巨像的頭
+      v.stage = 1
+      const orb = tmpA.set(f.x, TEMPEST_ORB, f.z)
+      this.audio.charge(orb.distanceTo(fx.listener), Math.max(0.15, (f.t1 - clock) / 1000))
+      vfx.pillar(tmpB.set(f.x, HEAD_Y, f.z), { r0: 0.25, r1: 0.5, h0: TEMPEST_ORB - HEAD_Y, h1: TEMPEST_ORB - HEAD_Y, life: TEMPEST_HUSH / 1000, pal: STORM, pow: 2.4, rag: 0.6, ends: [0.1, 0.1], alpha: 0.6, fadeIn: 0.7, fadePow: 0.5 })
+    }
+    if (v.stage === 1 && v.tick3 > 0.03) {
+      // 天上的電全部往巨像頭上那一團聚，地上的電往牠腳下爬
+      v.tick3 = 0
+      const k = clamp(1 - (f.t1 - clock) / TEMPEST_HUSH, 0, 1)
+      const orb = tmpA.set(f.x, TEMPEST_ORB, f.z)
+      vfx.sprite(LOOK.zap, orb.x, orb.y, orb.z, 0, 0, 0, 4 + k * 12, 3 + k * 10, 0.08, STORM.hot, STORM.mid)
+      vfx.sprite(LOOK.flare, orb.x, orb.y, orb.z, 0, 0, 0, 6 + k * 10, 5 + k * 8, 0.1, STORM.hot, STORM.mid)
+      const a = Math.random() * 6.283
+      const r = rand(14, 26)
+      fx.bolt(tmpB.set(f.x + Math.cos(a) * r, rand(TEMPEST_ORB + 2, TEMPEST_ORB + 8), f.z + Math.sin(a) * r), orb, 0xc8a8ff, { width: 0.16 + 0.22 * k, life: 0.12, jag: 1.5, glow: 3.4, fork: 1 })
+      const b = Math.random() * 6.283
+      const far = rand(14, 22)
+      fx.bolt(tmpB.set(f.x + Math.cos(b) * far, 0.25, f.z + Math.sin(b) * far), tmpC.set(f.x + Math.cos(b) * 6, 0.25, f.z + Math.sin(b) * 6), STORM.hex, { width: 0.12, life: 0.14, jag: 0.9, glow: 3 })
+      for (let i = 0; i < 3; i++) {
+        const c = Math.random() * 6.283
+        const e = rand(-0.8, 0.6)
+        const rr = rand(8, 14)
+        const sx = Math.cos(c) * Math.cos(e) * rr
+        const sy = Math.sin(e) * rr
+        const sz = Math.sin(c) * Math.cos(e) * rr
+        const life = rand(0.14, 0.24)
+        vfx.sprite(SUCK, orb.x + sx, orb.y + sy, orb.z + sz, -sx / life, -sy / life, -sz / life, 0.4, 0.12, life, STORM.spark, STORM.mid)
+      }
+      if (v.tick2 > 0.09) {
+        v.tick2 = 0
+        fx.ring(orb, 16 - k * 6, 1, 0.22, 0xc8a8ff, { normal: DOWN, width: 0.3, glow: 3 })
+      }
+      if (boss) {
+        const p = boss.randomPoint(tmpB)
+        fx.bolt(p, boss.randomPoint(tmpC), 0xd9c4ff, { width: 0.1 + 0.1 * k, life: 0.1, jag: 0.8, glow: 3.2 })
+      }
+      boss?.flash(0.15 + 0.3 * k)
+      fx.rumble = Math.max(fx.rumble, (0.15 + 0.4 * k) * nearness(fx, orb, 40))
+    }
+    if (v.stage < 2 && clock >= f.t1) this.lastBolt(v, boss)
+    if (v.stage !== 2) return
+    // 劈完之後：光柱慢慢散掉，巨像身上、地上的電還在亂竄
+    const t = v.tick4
+    const fade = clamp(1 - t / 1.7, 0, 1)
+    v.beam?.set(tmpA.set(f.x, TEMPEST_ORB + 12, f.z), tmpB.set(f.x, 0, f.z), LAST_BEAM * (0.35 + 0.65 * fade ** 0.6), fade ** 0.8, time)
+    if (t < 1.4 && v.tick3 > 0.05) {
+      v.tick3 = 0
+      if (boss) {
+        const p = boss.randomPoint(tmpA)
+        fx.bolt(p, tmpB.copy(p).add(tmpC.set(rand(-3, 3), rand(-3, 3), rand(-3, 3))), STORM.hex, { width: 0.12, life: 0.12, jag: 0.8, glow: 3.2 })
+      }
+      const a = Math.random() * 6.283
+      const r0 = rand(4, 10)
+      const b = a + rand(-0.4, 0.4)
+      const r1 = r0 + rand(5, 12)
+      fx.bolt(tmpA.set(f.x + Math.cos(a) * r0, 0.25, f.z + Math.sin(a) * r0), tmpB.set(f.x + Math.cos(b) * r1, 0.25, f.z + Math.sin(b) * r1), STORM.hex, { width: 0.14, life: 0.16, jag: 0.9, glow: 3 })
+      vfx.sparks(tmpB, 4, 8, STORM, 0.2, 0.4)
+    }
+  }
+
+  /** 萬雷照時間劈下來的一道（`k` 0～1：第幾道，越後面越大） */
+  private strike(v: FieldVis, k: number, boss: Boss) {
+    const fx = this.fx
+    const vfx = this.vfx
+    const f = v.field
+    const to = boss.randomPoint(tmpA)
+    const from = tmpB.set(to.x + rand(-9, 9), 50, to.z + rand(-9, 9))
+    vfx.thunder(to, 2.1 + k * 1.2 + rand(0, 0.3), { from, shake: 0.26 + k * 0.14, scar: false })
+    // 一道岔出去打在地上
+    const a = Math.random() * Math.PI * 2
+    const r = rand(9.5, f.r)
+    vfx.thunder(tmpC.set(f.x + Math.cos(a) * r, 0.1, f.z + Math.sin(a) * r), 1.1 + k * 0.4, { from })
+    boss.flash(0.6)
+    boss.jolt(0.22 + k * 0.1, rand(-1, 1), rand(-1, 1))
+    this.audio.thunder(to.distanceTo(fx.listener))
+  }
+
+  /** 萬雷最後那一道：從聚在巨像頭上的那團電直直劈穿牠、劈進地裡；很粗，閃很久，整個場地都在跳電 */
+  private lastBolt(v: FieldVis, boss: Boss | null) {
+    if (v.stage >= 2) return
+    v.stage = 2
+    v.tick4 = 0
+    const fx = this.fx
+    const vfx = this.vfx
+    const post = this.post
+    const f = v.field
+    const x = boss ? boss.core.x : f.x
+    const z = boss ? boss.core.z : f.z
+    const sky = new Vector3(f.x, TEMPEST_ORB, f.z)
+    const head = new Vector3(x, HEAD_Y + 1.5, z)
+    const ground = new Vector3(x, 0.1, z)
+    const near = nearness(fx, head, 40)
+    const d = head.distanceTo(fx.listener)
+    // 主幹：粗的是那根光柱（`v.beam`）；閃電本身不能太粗，光暈會把整個畫面糊成一片淡紫（量過：關掉閃電平均亮度從 142 掉到 107）。
+    // 劈進地裡的那一段（落點的電球、牆、裂痕、往外爬的電弧）是 megabolt
+    for (let i = 0; i < 2; i++) fx.bolt(sky, head, STORM.hex, { width: 0.8 - i * 0.2, life: 0.6, jag: 2.6, fork: 5, glow: 2.8 })
+    fx.bolt(sky, head, 0xffffff, { width: 0.3, life: 0.4, jag: 1.4, glow: 3.2 })
+    vfx.megabolt(ground, 3.4, { from: sky })
+    v.beam?.set(tmpA.set(f.x, TEMPEST_ORB + 12, f.z), tmpB.set(x, 0, z), LAST_BEAM, 1, 0)
+    // 閃光收斂在巨像身上（整個畫面亮一下由 afterglow 管，慢慢退）：大團的疊加光會把整個畫面洗成一片淡紫
+    fx.flash(head, 18, 0xffffff, 0.08, 5)
+    vfx.sprite(LOOK.zap, head.x, head.y, head.z, 0, 0, 0, 12, 22, 0.4, STORM.hot, STORM.mid)
+    vfx.pop(head, 12, STORM, 0.4)
+    // 往外推的兩道牆、一圈電光的殼、地上一圈光
+    vfx.wave(ground, 4, 52, 1.05, STORM, { height: 6.5 })
+    vfx.later(0.16, () => vfx.wave(ground, 3, 36, 0.85, STORM, { height: 4, alpha: 0.5 }))
+    vfx.shock(ground, { r0: 5, r1: 26, life: 0.8, pal: STORM, rim: 1.6, dome: true, tile: 5, alpha: 0.45, ease: 4 })
+    fx.ring(ground, 3, 66, 1.2, 0xc8a8ff, { width: 0.5, glow: 3 })
+    // 電沿著地面往四面八方爬出去，爬一秒多
+    const start = Math.random() * 6.283
+    for (let i = 0; i < 16; i++) {
+      const a = start + i * 2.39
+      vfx.later(0.05 + i * 0.07, () => {
+        const r0 = rand(6, 12)
+        const r1 = r0 + rand(10, 22)
+        const b = a + rand(-0.3, 0.3)
+        const to = new Vector3(ground.x + Math.cos(b) * r1, 0.25, ground.z + Math.sin(b) * r1)
+        fx.bolt(new Vector3(ground.x + Math.cos(a) * r0, 0.25, ground.z + Math.sin(a) * r0), to, STORM.hex, { width: 0.28, life: 0.3, jag: 1, fork: 2, glow: 3.2 })
+        vfx.sprite(LOOK.zap, to.x, 0.6, to.z, 0, 0, 0, 2.4, 4.4, 0.24, STORM.hot, STORM.mid)
+      })
+    }
+    // 同一道雷再閃兩下（隔 0.4 秒以上：閃光不會太密）
+    for (const t of [0.45, 0.95]) {
+      vfx.later(t, () => {
+        fx.bolt(sky, head, STORM.hex, { width: 0.6, life: 0.32, jag: 2.4, fork: 3, glow: 3 })
+        fx.bolt(sky, head, 0xffffff, { width: 0.22, life: 0.2, jag: 1.2, glow: 3.2 })
+        fx.flash(head, 24, 0xb48cff, 0.3, 2.4, 0.3)
+        fx.shake(0.35, head)
+        this.audio.thunder(d)
+      })
+    }
+    post.ripple(head, 72, 1.1, 1)
+    post.jolt(near, 0.8 * near, head)
+    if (!(near > 0.35 && post.impact(0xc8a8ff))) post.glare(0xc8a8ff, 0.32 * near)
+    post.afterglow(0x8a60ff, 0.18 * (0.4 + 0.6 * near), 2)
+    if (near > 0.25) fx.freeze(0.13)
+    fx.shake(1.3, head)
+    fx.quake(0.9, 2.2, head)
+    boss?.flash(1)
+    boss?.jolt(1.4, rand(-1, 1), rand(-1, 1))
+    this.audio.crash(d)
+    this.audio.boom(d, 2.8)
+  }
+
   update(clock: number, dt: number, time: number, boss: Boss | null) {
     const fx = this.fx
     const vfx = this.vfx
     for (const v of [...this.live.values()]) {
       const f = v.field
-      const gone = !v.alive || clock > f.t1 + 200
+      // 永冬照時間收掉之後，插滿冰劍的樣子再留一下才碎
+      const resting = v.kind === 'blizzard' && clock > f.t1 - 400 && clock < f.t1 + SWORD_REST
+      const gone = !resting && (!v.alive || clock > f.t1 + 200)
       if (gone && !v.ended) {
         v.ended = true
         // 換一局、重新整理時整批不見的不演（那時候 t1 還沒到）
@@ -1529,6 +2433,7 @@ export class Fields {
         else {
           v.twister?.end()
           v.twister = null
+          this.quench(v)
         }
       }
       // 聖裁的光槍貫穿之後還插在巨像身上一下子，再從槍尾燒到槍尖（半路被取消的照平常的速度收掉）
@@ -1536,7 +2441,9 @@ export class Fields {
       if (l?.struck) {
         l.after += dt
         v.fade = clamp(1 - (l.after - LANCE_STAY) / LANCE_BURN, 0, 1)
-      } else if (!(gone && l?.due)) v.fade += ((gone ? 0 : 1) - v.fade) * (1 - Math.exp(-dt * (gone ? 9 : 6)))
+        if (!l.spent && v.fade < 0.04) this.spend(v, l, boss)
+      } else if (v.kind === 'tempest' && v.stage === 2) v.fade = clamp(1.4 - v.tick4 / 1.3, 0, 1)
+      else if (!(gone && l?.due)) v.fade += ((gone ? 0 : 1) - v.fade) * (1 - Math.exp(-dt * (gone ? 9 : 6)))
       if (gone && v.fade < 0.03) {
         this.remove(v)
         continue
@@ -1547,6 +2454,7 @@ export class Fields {
       v.tick += dt
       v.tick2 += dt
       v.tick3 += dt
+      v.tick4 += dt
       switch (v.kind) {
         case 'meteor': {
           const span = Math.max(1, f.t1 - f.t0)
@@ -1610,6 +2518,9 @@ export class Fields {
           const rear = LANCE_TIP - length * show
           if (show > 0.02 && rear < 0) l.beam.set(tmpA.copy(centre).addScaledVector(dir, rear), tmpB.copy(centre).addScaledVector(dir, 1.2), 1.35 + shot * 0.5, clamp(show * 4, 0, 1) * (l.struck ? 0.5 + 0.5 * v.fade : 1), time)
           else l.beam.hide()
+          if (l.struck) {
+            while (l.after < LANCE_STAY && l.pulses < Math.floor(l.after / LANCE_PULSE)) this.pulse(v, l, ++l.pulses, boss)
+          }
           if (l.struck || !v.alive) {
             // 燒到哪，那裡就撒星芒和羽毛；還插著的時候，傷口那裡一直噴光
             const at = tmpB.copy(centre).addScaledVector(dir, rear)
@@ -1714,6 +2625,10 @@ export class Fields {
           }
           break
         }
+        case 'inferno': {
+          this.inferno(v, clock, time, boss)
+          break
+        }
         case 'tornado': {
           // 火漏斗本身在 vfx.ts；這裡是風聲、地面的震動、捲到巨像時身上竄出來的火
           const at = tmpA.set(f.x, 2, f.z)
@@ -1750,49 +2665,53 @@ export class Fields {
           break
         }
         case 'blizzard': {
-          // 繞著 boss 轉的風雪：雪花、橫著飛的雪絲、一層一層的雪幕；冰晶不時在巨像身上炸開
-          const n = Math.ceil(6 * fx.density)
-          const speed = 13
-          for (let i = 0; i < n; i++) {
-            const a = Math.random() * Math.PI * 2
-            const r = rand(4, f.r)
-            fx.spark(f.x + Math.cos(a) * r, rand(0.3, 17), f.z + Math.sin(a) * r, -Math.sin(a) * speed, rand(-2, 0.5), Math.cos(a) * speed, Math.random() < 0.5 ? 0xffffff : 0x9fe6ff, rand(0.18, 0.4), rand(0.5, 1), 0, 0.4, 1.7 * v.fade)
-          }
-          const every = 0.012 / Math.max(0.45, fx.density)
-          while (v.tick > every) {
-            v.tick -= every
-            const a = Math.random() * Math.PI * 2
-            const r = rand(6, f.r + 2)
-            const w = 24 - r * 0.6
-            vfx.sprite(SNOW, f.x + Math.cos(a) * r, rand(0.5, 21), f.z + Math.sin(a) * r, -Math.sin(a) * w, rand(-4, 0), Math.cos(a) * w, rand(0.22, 0.4), 0.1, rand(0.4, 0.8), FROST.hot, FROST.mid)
-            if (Math.random() < 0.05) vfx.sprite(LOOK.mist, f.x + Math.cos(a) * r, rand(0.5, 10), f.z + Math.sin(a) * r, -Math.sin(a) * 9, 0, Math.cos(a) * 9, 2.6, 5, rand(0.9, 1.4), FROST.hot, FROST.mid)
-            if (Math.random() < 0.12) vfx.sprite(LOOK.shard, f.x + Math.cos(a) * r, rand(8, 20), f.z + Math.sin(a) * r, -Math.sin(a) * 12, rand(-9, -4), Math.cos(a) * 12, rand(0.3, 0.6), 0.2, rand(0.7, 1.1), FROST.hot, FROST.mid)
-          }
-          if (v.tick2 > 0.4 && v.alive) {
-            v.tick2 = 0
-            // 兩層反方向捲的雪牆
-            vfx.pillar(tmpA.set(f.x, 0, f.z), { r0: f.r * 0.95, r1: f.r * 1.08, h0: 22, h1: 27, life: 1.1, pal: SNOWALL, pow: 0.5, rag: 1, cut: 0.52, tile: [3, 1], scroll: [1.1, 0.3], top: 1.4, ends: [0.03, 0.7], alpha: 0.4 * v.fade, fadeIn: 0.3, fadePow: 1 })
-            vfx.pillar(tmpA, { r0: f.r * 0.5, r1: f.r * 0.62, h0: 16, h1: 22, life: 1.1, pal: SNOWALL, pow: 0.5, rag: 1, cut: 0.56, tile: [2, 1], scroll: [-1.5, 0.5], top: 1.7, ends: [0.03, 0.7], alpha: 0.28 * v.fade, fadeIn: 0.3, fadePow: 1 })
-            if (boss) {
-              const at = boss.randomPoint(tmpA)
-              vfx.frost(at, 2.4, { ground: false, spikes: 9, hold: 0.7 })
-              boss.flash(0.3)
+          this.swords(v, clock, dt, time, boss)
+          // 收掉之後（插滿冰劍的樣子留著的那一下）風雪就停了
+          if (clock < f.t1) {
+            // 繞著 boss 轉的風雪：雪花、橫著飛的雪絲、一層一層的雪幕；冰晶不時在巨像身上炸開
+            const n = Math.ceil(6 * fx.density)
+            const speed = 13
+            for (let i = 0; i < n; i++) {
+              const a = Math.random() * Math.PI * 2
+              const r = rand(4, f.r)
+              fx.spark(f.x + Math.cos(a) * r, rand(0.3, 17), f.z + Math.sin(a) * r, -Math.sin(a) * speed, rand(-2, 0.5), Math.cos(a) * speed, Math.random() < 0.5 ? 0xffffff : 0x9fe6ff, rand(0.18, 0.4), rand(0.5, 1), 0, 0.4, 1.7 * v.fade)
             }
-            // 地上不停竄出一叢一叢的冰晶
-            const a = Math.random() * Math.PI * 2
-            const r = rand(5.5, f.r - 1)
-            vfx.frost(tmpB.set(f.x + Math.cos(a) * r, 0.1, f.z + Math.sin(a) * r), rand(1.9, 2.7), { ground: true, spikes: 7, hold: 1.3 })
-            // 天上掉下來的冰錐：插進地裡、碎掉
-            const b2 = Math.random() * Math.PI * 2
-            const r2 = rand(9, f.r + 3)
-            const ix = f.x + Math.cos(b2) * r2
-            const iz = f.z + Math.sin(b2) * r2
-            vfx.spike(ICE, tmpC.set(ix, 17, iz), DOWN, 17, 1.5, 0, 0.16, 0.3)
-            vfx.later(0.15, () => {
-              const hit = new Vector3(ix, 0.1, iz)
-              vfx.frost(hit, 3, { ground: true, spikes: 10, hold: 0.9 })
-              fx.debris(hit, 5, 8, { color: 0xcfeeff, size: 0.9 })
-            })
+            const every = 0.012 / Math.max(0.45, fx.density)
+            while (v.tick > every) {
+              v.tick -= every
+              const a = Math.random() * Math.PI * 2
+              const r = rand(6, f.r + 2)
+              const w = 24 - r * 0.6
+              vfx.sprite(SNOW, f.x + Math.cos(a) * r, rand(0.5, 21), f.z + Math.sin(a) * r, -Math.sin(a) * w, rand(-4, 0), Math.cos(a) * w, rand(0.22, 0.4), 0.1, rand(0.4, 0.8), FROST.hot, FROST.mid)
+              if (Math.random() < 0.05) vfx.sprite(LOOK.mist, f.x + Math.cos(a) * r, rand(0.5, 10), f.z + Math.sin(a) * r, -Math.sin(a) * 9, 0, Math.cos(a) * 9, 2.6, 5, rand(0.9, 1.4), FROST.hot, FROST.mid)
+              if (Math.random() < 0.12) vfx.sprite(LOOK.shard, f.x + Math.cos(a) * r, rand(8, 20), f.z + Math.sin(a) * r, -Math.sin(a) * 12, rand(-9, -4), Math.cos(a) * 12, rand(0.3, 0.6), 0.2, rand(0.7, 1.1), FROST.hot, FROST.mid)
+            }
+            if (v.tick2 > 0.4 && v.alive) {
+              v.tick2 = 0
+              // 兩層反方向捲的雪牆
+              vfx.pillar(tmpA.set(f.x, 0, f.z), { r0: f.r * 0.95, r1: f.r * 1.08, h0: 22, h1: 27, life: 1.1, pal: SNOWALL, pow: 0.5, rag: 1, cut: 0.52, tile: [3, 1], scroll: [1.1, 0.3], top: 1.4, ends: [0.03, 0.7], alpha: 0.4 * v.fade, fadeIn: 0.3, fadePow: 1 })
+              vfx.pillar(tmpA, { r0: f.r * 0.5, r1: f.r * 0.62, h0: 16, h1: 22, life: 1.1, pal: SNOWALL, pow: 0.5, rag: 1, cut: 0.56, tile: [2, 1], scroll: [-1.5, 0.5], top: 1.7, ends: [0.03, 0.7], alpha: 0.28 * v.fade, fadeIn: 0.3, fadePow: 1 })
+              if (boss) {
+                const at = boss.randomPoint(tmpA)
+                vfx.frost(at, 2.4, { ground: false, spikes: 9, hold: 0.7 })
+                boss.flash(0.3)
+              }
+              // 地上不停竄出一叢一叢的冰晶
+              const a = Math.random() * Math.PI * 2
+              const r = rand(5.5, f.r - 1)
+              vfx.frost(tmpB.set(f.x + Math.cos(a) * r, 0.1, f.z + Math.sin(a) * r), rand(1.9, 2.7), { ground: true, spikes: 7, hold: 1.3 })
+              // 天上掉下來的冰錐：插進地裡、碎掉
+              const b2 = Math.random() * Math.PI * 2
+              const r2 = rand(9, f.r + 3)
+              const ix = f.x + Math.cos(b2) * r2
+              const iz = f.z + Math.sin(b2) * r2
+              vfx.spike(ICE, tmpC.set(ix, 17, iz), DOWN, 17, 1.5, 0, 0.16, 0.3)
+              vfx.later(0.15, () => {
+                const hit = new Vector3(ix, 0.1, iz)
+                vfx.frost(hit, 3, { ground: true, spikes: 10, hold: 0.9 })
+                fx.debris(hit, 5, 8, { color: 0xcfeeff, size: 0.9 })
+              })
+            }
           }
           this.post.dim = Math.max(this.post.dim, 0.42 * v.fade)
           this.post.tone(0.78, 0.92, 1.12, v.fade)
@@ -1802,47 +2721,7 @@ export class Fields {
           break
         }
         case 'tempest': {
-          // 天上的烏雲
-          if (v.tick2 > 0.1 && v.alive) {
-            v.tick2 = 0
-            const a = Math.random() * Math.PI * 2
-            const r = Math.sqrt(Math.random()) * 26
-            vfx.sprite(LOOK.smoke, f.x + Math.cos(a) * r, rand(44, 50), f.z + Math.sin(a) * r, -Math.sin(a) * 3, 0.6, Math.cos(a) * 3, 11, 17, rand(1.4, 2), CLOUD.hot, CLOUD.dark)
-            // 雲裡的閃電
-            if (Math.random() < 0.5) fx.bolt(tmpA.set(f.x + Math.cos(a) * r, 43, f.z + Math.sin(a) * r), tmpB.set(f.x + rand(-20, 20), rand(40, 44), f.z + rand(-20, 20)), 0xc8a8ff, { width: 0.12, life: 0.18, jag: 1.6, glow: 3.2 })
-          }
-          this.post.dim = Math.max(this.post.dim, 0.5 * v.fade)
-          this.post.tone(0.84, 0.8, 1.1, v.fade)
-          // 每 0.25 秒一道巨雷劈在 boss 身上，最後一道最大
-          if (v.tick3 > 0.25 && boss && v.alive) {
-            v.tick3 = 0
-            const final = clock > f.t1 - 330
-            const to = boss.randomPoint(tmpA)
-            const size = final ? 4.6 : rand(2.1, 3)
-            tmpB.set(to.x + rand(-9, 9), 50, to.z + rand(-9, 9))
-            if (final) {
-              vfx.megabolt(to, size, { from: tmpB })
-              fx.shake(0.9, to)
-            } else vfx.thunder(to, size, { from: tmpB, shake: 0.28, scar: false })
-            // 一道岔出去打在地上
-            const a = Math.random() * Math.PI * 2
-            const r = rand(9.5, f.r)
-            vfx.thunder(tmpC.set(f.x + Math.cos(a) * r, 0.1, f.z + Math.sin(a) * r), final ? 1.8 : 1.1, { from: tmpB })
-            boss.flash(final ? 1 : 0.6)
-            boss.jolt(final ? 0.9 : 0.22, rand(-1, 1), rand(-1, 1))
-            this.audio.thunder(to.distanceTo(fx.listener))
-            if (final) {
-              const near = nearness(fx, to, 40)
-              vfx.wave(tmpC.set(to.x, 0.2, to.z), 2, 30, 0.7, STORM, { height: 6.5 })
-              vfx.megabolt(tmpC.set(to.x + rand(-4, 4), 0.1, to.z + rand(-4, 4)), 3)
-              vfx.pop(to, 13, STORM, 0.4)
-              this.post.jolt(0.7 * near, 0.55 * near, to)
-              if (!(near > 0.4 && this.post.impact(0xc8a8ff))) this.post.glare(0xc8a8ff, 0.3)
-              fx.freeze(0.09)
-              fx.quake(0.6, 1.1)
-              this.audio.boom(to.distanceTo(fx.listener), 2.4)
-            }
-          }
+          this.tempest(v, clock, time, boss)
           break
         }
         case 'heal': {
@@ -1961,17 +2840,7 @@ export class Adds {
     const core = new Mesh(this.kit.gem, new MeshBasicMaterial({ color: 0x1a0a22 }))
     core.scale.setScalar(0.55)
     crystal.add(core)
-    const bar = new Mesh(
-      this.kit.bar,
-      new ShaderMaterial({
-        vertexShader: barVertex,
-        fragmentShader: barFragment,
-        uniforms: { uColor: { value: new Color(this.color).multiplyScalar(1.6) }, uFill: { value: 1 } },
-        transparent: true,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    )
+    const bar = new Mesh(this.kit.bar, healthBar(this.color))
     bar.position.y = 4.6
     bar.renderOrder = 9
     group.add(crystal, bar)

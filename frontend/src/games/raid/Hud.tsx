@@ -163,15 +163,14 @@ export function Hud({
           const ult = i === 3
           const left = f.cd[i]
           const ready = left <= 0
-          const active = ult && f.channel > 0
-          cls(slot, `sc${i}`, `raid-slot${ready ? ' ready' : ''}${ult ? ' ult' : ''}${active ? ' active' : ''}`)
+          cls(slot, `sc${i}`, `raid-slot${ready ? ' ready' : ''}${ult ? ' ult' : ''}`)
           text(slot.querySelector('.raid-slot-icon'), `si${i}`, spells[i].icon)
           text(slot.querySelector('.raid-slot-name'), `sn${i}`, spells[i].name)
-          // 遮罩：冷卻還剩多少（焚天引導中是還剩多久）
-          const k = active ? f.channel : f.cdMax[i] > 0 ? left / f.cdMax[i] : 0
+          // 遮罩：冷卻還剩多少
+          const k = f.cdMax[i] > 0 ? left / f.cdMax[i] : 0
           put(`sk${i}`, Math.max(0, Math.min(1, k)).toFixed(2), (v) => slot.style.setProperty('--k', v))
           // 左鍵那一招一秒左右就好，只轉遮罩、不跳數字
-          text(slot.querySelector('.raid-slot-cd'), `scd${i}`, i > 0 && !active && left > 0.05 ? (left >= 10 ? String(Math.ceil(left)) : left.toFixed(1)) : '')
+          text(slot.querySelector('.raid-slot-cd'), `scd${i}`, i > 0 && left > 0.05 ? (left >= 10 ? String(Math.ceil(left)) : left.toFixed(1)) : '')
         }
       }
 
