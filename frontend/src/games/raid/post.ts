@@ -486,6 +486,15 @@ export class Post {
     for (const r of this.ripples) if (r.age < r.life) r.age += dt
   }
 
+  /** 先把場景的著色器編好（`RaidGame.warm`）：場景是畫進這張貼圖、不是直接畫到畫面上，對著同一張編，編出來的版本才會一樣 */
+  warm(scene: Scene, camera: Camera) {
+    const renderer = this.renderer
+    const before = renderer.getRenderTarget()
+    renderer.setRenderTarget(this.target)
+    renderer.compile(scene, camera)
+    renderer.setRenderTarget(before)
+  }
+
   /** `time` 是秒（顆粒每一格不一樣） */
   render(scene: Scene, camera: Camera, time: number) {
     const { renderer, target } = this
