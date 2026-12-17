@@ -88,6 +88,8 @@ const STAGGER_LOCK: f64 = 6000.0;
 const DASHES: f64 = 3.0;
 const DASH_RECHARGE: f64 = 2000.0;
 const DASH_IFRAME: f64 = 350.0;
+/** 放大招的那一下無敵多久：和衝刺一樣躲得掉地上的招式（`iframe_until`），「蝕」照樣躲不掉 */
+const ULT_IFRAME: f64 = 1000.0;
 /// 救人：離多近、按住多久
 const REVIVE_REACH: f64 = 3.2;
 const REVIVE_TIME: f64 = 3000.0;
@@ -1451,6 +1453,9 @@ impl Raid {
         let class = h.class;
         let spec = class.spell(slot);
         h.cast_at[slot] = clock;
+        if slot == 3 {
+            h.iframe_until = h.iframe_until.max(clock + ULT_IFRAME);
+        }
         if spec.hits > 0 {
             h.casts.push_back(CastRec { id, slot, at: clock, hits: spec.hits });
             while h.casts.len() > 40 {
@@ -3360,6 +3365,21 @@ mod tests {
             assert_eq!(g.heroes[0].hp, if k < 3 { 100.0 } else { 90.0 }, "dash {k}");
             t += 400.0;
         }
+    }
+
+    #[test]
+    fn the_ultimate_dodges_hits_for_a_moment() {
+        let (mut g, seats, mut rng) = game(mixed(1, 0), Difficulty::Normal);
+        act(&mut g, &seats, &mut rng, 0, 0.0, state(10.0, 10.0, 0.0, 1));
+        assert!(was_cast(&act(&mut g, &seats, &mut rng, 0, 100.0, cast(3, 1))));
+        // 放下去之後一秒內打不到
+        circle(&mut g, 10.0, 10.0, 5.0, 1000.0, 10.0);
+        tick(&mut g, &seats, &mut rng, 1000.0);
+        assert_eq!(g.heroes[0].hp, 100.0);
+        // 過了就打得到
+        circle(&mut g, 10.0, 10.0, 5.0, 1200.0, 10.0);
+        tick(&mut g, &seats, &mut rng, 1200.0);
+        assert_eq!(g.heroes[0].hp, 90.0);
     }
 
     #[test]

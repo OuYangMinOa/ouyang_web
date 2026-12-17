@@ -1739,7 +1739,8 @@ export class RaidGame {
     spots.length = 0
     this.seats.forEach((s, seat) => {
       const b = s.body
-      s.rig.update(vdt, this.time, b, s.down, s.shield > 0)
+      // 打中時的定格不停角色：身體照真實的時間在走，動作停下來的話看起來像卡住、在地上滑
+      s.rig.update(dt, this.time, b, s.down, s.shield > 0)
       spots.push(b)
       const ring = s.ring
       ring.mesh.position.set(b.x, 0, b.z)
