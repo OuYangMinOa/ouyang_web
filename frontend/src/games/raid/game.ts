@@ -34,11 +34,11 @@ import { Post } from './post'
 import { HeroRig } from './rig'
 import {
   ARENA,
-  BEAM_TIME,
   BLINK,
   BOSS_BLOCK,
   CLASS_IDS,
   CLASSES,
+  INFERNO_DELAY,
   MARK,
   MOVE,
   PART,
@@ -68,6 +68,8 @@ export type GameEvent =
   | { type: 'toast'; text: string }
   /** 畫面中間的大字（癱瘓、換階段） */
   | { type: 'banner'; title: string; sub: string; tone: 'danger' | 'good' }
+  /** 有人放了大招：招式的名字橫過畫面（`who` 是隊友的名字，自己放的是 null） */
+  | { type: 'ult'; cls: ClassId; name: string; who: string | null }
   /** 手把按了選單鍵 */
   | { type: 'pad' }
   /** 觀戰時鏡頭跟著誰 */
@@ -106,8 +108,6 @@ export type HudFrame = {
   cd: number[]
   cdMax: number[]
   dashes: number
-  /** 焚天還剩多少（0～1） */
-  channel: number
   /** 剛打中的閃一下（0～1）、是不是爆擊 */
   hit: number
   crit: boolean
@@ -205,8 +205,13 @@ const ULT_MORE = 5
 const ULT_FOV = 8
 const ULT_BACK = 1
 const ULT_CALM = 0.35
-/** 各流派的大招鏡頭拉遠幾秒：演到最大的那一下（焚天燒完、萬雷最後一道、聖裁貫穿），再加上回來的時間 */
-const ULT_VIEW: Record<ClassId, number> = { pyro: BEAM_TIME + ULT_BACK, cryo: 3.2, storm: 4, lumen: 3.2 }
+/**
+ * 各流派的大招鏡頭拉遠幾秒：演到最大的那一下之後再看一下子（焚天的火柱砸下來、萬雷最後一道、聖裁貫穿後光槍還插著），加上回來的時間。
+ * 永冬最大的那一段在最後（冰劍），到時候再拉一次（`Fields.climax`）
+ */
+const ULT_VIEW: Record<ClassId, number> = { pyro: INFERNO_DELAY / 1000 + 1.8 + ULT_BACK, cryo: 3.2, storm: 4.9, lumen: 4.6 }
+/** 焚天：法陣疊上去的這段時間施法的人一直浮著（浮起來的動作本身 1.1 秒） */
+const INFERNO_HOLD = INFERNO_DELAY / 1000 - 1.1
 const SHOULDER = 0.95
 const EYE = 1.72
 
@@ -288,7 +293,6 @@ export class RaidGame {
   private act = 0
   private readonly demoFields: Field[] = []
   private demoId = 0
-  private beamSeat = -1
   private showT = 0
   private countN = 99
 
@@ -337,7 +341,6 @@ export class RaidGame {
   /** 第四招上一格好了沒有（剛好的那一刻響一聲） */
   private ultReady = true
   private aimT = 0
-  private channelT = 0
   private reviveSeat = -1
   private couldRevive = false
   private hitT = 0
@@ -393,7 +396,6 @@ export class RaidGame {
     cd: [0, 0, 0, 0],
     cdMax: [0, 0, 0, 0],
     dashes: MOVE.dashes,
-    channel: 0,
     hit: 0,
     crit: false,
     aimOn: 0,
@@ -466,22 +468,6 @@ export class RaidGame {
     this.spells = new Spells(this.scene, this.fx, this.vfx, this.post, this.audio, {
       boss: () => (this.deadT < 0 ? this.boss : null),
       adds: this.adds,
-      tip: (seat, out) => {
-        const s = this.seats[seat]
-        return s && !s.down ? s.rig.tip(out) : null
-      },
-      aim: (seat, out) => {
-        const s = this.seats[seat]
-        if (!s) return null
-        if (seat === this.me && this.mode === 'battle') {
-          // 自己的照準星對著的那一點
-          const tip = s.rig.tip(this.v5)
-          return out.copy(this.aimPoint).sub(tip).normalize()
-        }
-        const b = s.body
-        const cp = Math.cos(b.aimPitch)
-        return out.set(Math.sin(b.aimYaw) * cp, Math.sin(b.aimPitch), Math.cos(b.aimYaw) * cp)
-      },
     })
     this.spells.onHit = (id, part, add) => {
       const hit: HitReport = { id }
@@ -676,7 +662,6 @@ export class RaidGame {
     this.ultT = this.ultK = this.dimT = this.moodT = 0
     this.demoFields.length = 0
     this.actT = 2.5
-    this.beamSeat = -1
     this.staggerHint = 0
     this.lastAtk = 0
     this.view = null
@@ -777,7 +762,6 @@ export class RaidGame {
     this.castId = Math.floor(Math.random() * 1e6) * 100
     this.queued = -1
     this.aimT = 0
-    this.channelT = 0
     this.sendT = 0
     this.hitSendT = 0
     this.pingT = PING_FIRST
@@ -909,7 +893,6 @@ export class RaidGame {
         if (!s) break
         s.down = true
         s.revive = 0
-        this.spells.stop(e.seat)
         const at = s.rig.chest(this.v1)
         this.fx.burst(at, 30, 0xff5a4a, { speed: 6, life: 0.9, up: 2 })
         this.fx.ring(this.v2.set(s.body.x, 0.2, s.body.z), 0.4, 3.5, 0.6, 0xff5a4a, { width: 0.25 })
@@ -919,7 +902,6 @@ export class RaidGame {
         if (e.seat === this.me) {
           this.audio.down()
           this.dashT = 0
-          this.channelT = 0
         } else {
           this.emit({ type: 'toast', text: `${this.nameOf(e.seat)} 倒下了！靠過去按住${this.touch ? '「救人」' : ' F '}救他` })
         }
@@ -995,7 +977,6 @@ export class RaidGame {
   private onSwap(seat: number, s: Seat) {
     const cls = s.cls
     const pal = PAL[cls]
-    this.spells.stop(seat)
     const at = s.rig.chest(this.v1)
     this.fx.explode(at, CLASSES[cls].color, 1.4, { sparks: 30 })
     this.vfx.pop(at, 2.8, pal, 0.4)
@@ -1006,7 +987,6 @@ export class RaidGame {
     if (seat !== this.me) return
     this.readyAt = [0, 0, 0, 0]
     this.ultReady = true
-    this.channelT = 0
     this.queued = -1
     this.tally.first = -1
     this.tally.total = this.tally.top = 0
@@ -1244,9 +1224,7 @@ export class RaidGame {
     })
     this.perform(me, s.cls, slot, id, o, dir, p, true)
     this.aimT = slot === 0 ? 0.6 : 0.9
-    if (s.cls === 'pyro' && slot === 3) {
-      this.channelT = BEAM_TIME
-    } else if (s.cls === 'storm' && slot === 1 && p) {
+    if (s.cls === 'storm' && slot === 1 && p) {
       b.x = p.x
       b.z = p.z
       this.camTarget.x = b.x
@@ -1278,7 +1256,7 @@ export class RaidGame {
     const pal = PAL[cls]
     const big = slot === 3
     const far = local ? 0 : o.distanceTo(fx.listener)
-    s.rig.cast(spell.pose, cls === 'pyro' && big ? BEAM_TIME : 0)
+    s.rig.cast(spell.pose, cls === 'pyro' && big ? INFERNO_HOLD : 0)
     s.rig.flare = slot === 0 ? 2 : 2.8
     this.audio.cast(cls, slot, far)
     const bx = s.body.x
@@ -1302,7 +1280,8 @@ export class RaidGame {
       vfx.glints(chest, 10, 3.6, pal, 1)
       vfx.sparks(chest, 22, 14, pal, 0.24, 0.6)
       post.ripple(chest, 12, 0.5, 0.6)
-      this.darken(local ? 0.62 : 0.3, cls === 'pyro' ? 1.4 : 1.1)
+      this.darken(local ? 0.62 : 0.3, cls === 'pyro' ? INFERNO_DELAY / 1000 : 1.1)
+      if (this.mode === 'battle') this.emit({ type: 'ult', cls, name: CLASSES[cls].spells[3].name, who: local ? null : this.nameOf(seat) })
       if (local) {
         fx.shake(0.45)
         fx.recoil(0.3, 0.5)
@@ -1352,7 +1331,18 @@ export class RaidGame {
             fx.recoil(0.3, 0.4)
             post.jolt(0.3, 0.26)
           }
-        } else if (slot === 3) spells.channel(seat, id, local, BEAM_TIME)
+        } else if (slot === 3) {
+          // 焚天：法杖往巨像頭上射一道火，整個場地染紅、開始抖。
+          // 一層一層疊上去的法陣、砸下來的火柱、之後的火海由 zones.ts 照伺服器的時間畫，每個人看到的才會同步
+          const top = this.v4.set(0, 18, 0)
+          fx.bolt(o, top, def.color, { width: 0.3, life: 0.45, jag: 0.8, fork: 2, glow: 3.2 })
+          fx.bolt(o, top, 0xffe0a0, { width: 0.1, life: 0.25, jag: 0.4, glow: 3.4 })
+          fx.flash(top, 12, def.color, 0.5, 2.4, 0.4)
+          vfx.sparks(top, 26, 16, FIRE, 0.26, 0.3)
+          fx.quake(0.3, INFERNO_DELAY / 1000)
+          this.moodT = INFERNO_DELAY / 1000 + 0.4
+          this.moodTo.setRGB(1.14, 0.94, 0.78)
+        }
         break
       case 'cryo':
         if (slot === 0) spells.shoot('lance', o, dir, spell.speed ?? 75, id, local)
@@ -1771,7 +1761,7 @@ export class RaidGame {
     this.hazards.update(clock, vdt, this.time, this.deadT < 0 ? this.boss : null)
     this.fields.update(clock, vdt, this.time, this.deadT < 0 ? this.boss : null)
     this.adds.update(clock, vdt, this.time, this.camera, this.deadT < 0 ? this.boss : null)
-    this.spells.update(vdt, this.time)
+    this.spells.update(vdt)
 
     // 鏡頭的震動：幾個頻率疊起來的平滑晃動（位置和角度都晃），比每一格亂跳的自然
     const cam = this.camera
@@ -1811,7 +1801,10 @@ export class RaidGame {
     post.hurt = Math.max(0, post.hurt - dt * 1.6)
     post.flash = Math.max(0, post.flash - dt * 1.8)
     post.frost *= Math.exp(-dt * 2.2)
+    post.heat *= Math.exp(-dt * 2.2)
     this.ultT = Math.max(0, this.ultT - dt)
+    // 自己的永冬演到最後的冰劍：鏡頭再拉遠一次
+    if (this.mode === 'battle' && this.me !== null && this.fields.climax(this.me, clock)) this.ultT = Math.max(this.ultT, ULT_BACK + 0.05)
     this.dimT = Math.max(0, this.dimT - dt)
     if (this.moodT > 0) {
       this.moodT -= dt
@@ -1826,7 +1819,7 @@ export class RaidGame {
     post.render(this.scene, cam, this.time)
 
     this.audio.tick()
-    this.audio.beam(Math.max(this.hazards.humming, this.channelT > 0 ? 0.8 : 0))
+    this.audio.beam(this.hazards.humming)
     this.updateNumbers(dt)
     this.fillHud(clock, view)
     this.draw(this.frameData)
@@ -1855,7 +1848,7 @@ export class RaidGame {
     if (this.demoT <= 0 && this.seats.length) {
       this.demoT = rand(0.5, 1.1)
       const seat = Math.floor(Math.random() * this.seats.length)
-      if (seat !== this.beamSeat) this.demoCast(seat, 0)
+      this.demoCast(seat, 0)
     }
     // 每隔幾秒輪流演一場大招
     this.actT -= dt
@@ -1863,7 +1856,6 @@ export class RaidGame {
       this.actT = this.demoAct(this.act, clock)
       this.act = (this.act + 1) % 10
     }
-    if (this.beamSeat >= 0 && !this.spells.channeling(this.beamSeat)) this.beamSeat = -1
     // 自己模擬的場地：隕石砸下來變火海，時間到的拿掉
     const fields = this.demoFields
     for (let i = fields.length - 1; i >= 0; i--) {
@@ -1931,8 +1923,8 @@ export class RaidGame {
       case 6:
         // 炎術士：焚天
         this.demoCast(0, 3)
-        this.beamSeat = 0
-        return 4
+        this.demoField('inferno', 0, 0, 0, 13, clock, INFERNO_DELAY + 5000)
+        return 8
       case 7: {
         // 霜語者：霜壁結界，接著永冬
         const b = at(1)
@@ -1946,7 +1938,7 @@ export class RaidGame {
         // 聖詠者：聖裁
         this.demoCast(3, 3)
         this.demoField('verdict', 3, 0, 0, 12, clock, 1200)
-        return 3.2
+        return 4.6
       default: {
         // 炎術士：炎龍捲捲在巨像另一邊的腳邊
         const b = at(0)
@@ -2369,10 +2361,7 @@ export class RaidGame {
       this.couldRevive = this.reviveSeat >= 0
       this.emit({ type: 'revive', can: this.couldRevive })
     }
-    b.reviving = this.reviveSeat >= 0 && c.revive && b.grounded && this.channelT <= 0
-    this.channelT = Math.max(0, this.channelT - dt)
-    const channeling = this.channelT > 0 && this.spells.channeling(me)
-    if (!channeling) this.channelT = 0
+    b.reviving = this.reviveSeat >= 0 && c.revive && b.grounded
 
     // 跳、衝刺、技能
     this.dashes = Math.min(MOVE.dashes, this.dashes + dt / MOVE.dashRecharge)
@@ -2414,7 +2403,7 @@ export class RaidGame {
     }
 
     // 移動
-    const speed = !able || b.reviving ? 0 : channeling ? MOVE.castSpeed : MOVE.speed
+    const speed = !able || b.reviving ? 0 : MOVE.speed
     if (this.dashT > 0 && able) {
       this.dashT -= dt
       b.vx = this.dashDir.x * MOVE.dash
@@ -2474,7 +2463,7 @@ export class RaidGame {
 
     // 身體的方向：施法時朝準星，不然朝移動的方向
     this.aimT = Math.max(0, this.aimT - dt)
-    const aiming = able && (this.aimT > 0 || channeling)
+    const aiming = able && this.aimT > 0
     b.aiming = aiming
     const moving = Math.hypot(b.vx, b.vz) > 0.6
     const goal = aiming ? this.camYaw : moving ? Math.atan2(b.vx, b.vz) : b.yaw
@@ -2488,11 +2477,11 @@ export class RaidGame {
     const near = s.down ? this.zoom + 3 : this.zoom
     const pull = (Math.max(near + ULT_MORE, ULT_DIST) - near) * this.ultK * (fx.calm ? ULT_CALM : 1)
     this.follow(dt, b, near + pull, s.down ? 0 : this.width < this.height ? SHOULDER * 0.45 : SHOULDER, this.zoom - CAM_DIST + pull)
-    this.fov = FOV + (this.dashT > 0 ? 9 : 0) + (channeling ? -4 : 0) + (fx.calm ? 0 : ULT_FOV * this.ultK)
+    this.fov = FOV + (this.dashT > 0 ? 9 : 0) + (fx.calm ? 0 : ULT_FOV * this.ultK)
     this.solveAim()
 
     // 施法
-    const canCast = able && this.phase === 'battle' && clock >= 0 && !b.reviving && !channeling
+    const canCast = able && this.phase === 'battle' && clock >= 0 && !b.reviving
     if (canCast) {
       if (c.fire) {
         this.cast(0, clock)
@@ -2689,7 +2678,6 @@ export class RaidGame {
         this.emit({ type: 'toast', text: `${spells[3].name}好了！${this.touch ? '' : '按 R 施放'}` })
       }
       this.ultReady = ready
-      f.channel = this.channelT / BEAM_TIME
       f.hit = this.hitT
       f.crit = this.hitCrit
       f.aimOn = this.aimOn
@@ -2703,7 +2691,6 @@ export class RaidGame {
       f.reviveSeat = -1
       f.hit = 0
       f.aimOn = 0
-      f.channel = 0
     }
     const b = view.boss
     const fb = f.boss

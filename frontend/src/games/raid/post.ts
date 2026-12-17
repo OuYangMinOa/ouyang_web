@@ -150,6 +150,8 @@ const gradeFragment = /* glsl */ `
   uniform float uSplit;
   uniform float uDim;
   uniform float uFrost;
+  uniform float uHeat;
+  uniform float uHeatT;
   uniform vec4 uImpact;
   uniform sampler2D tMeter;
   #include <tonemapping_pars_fragment>
@@ -218,6 +220,19 @@ const gradeFragment = /* glsl */ `
       float rim = smoothstep( 0.72 - uFrost * 0.3, 0.86, sqrt( r2 ) * 1.25 + ( ice - 0.5 ) * 0.4 );
       c = mix( c, vec3( 0.62, 0.84, 1.0 ) * ( 0.6 + 0.5 * ice ), rim * min( 1.0, uFrost * 1.4 ) * 0.7 );
     }
+    // 焚天：火舌從畫面下緣往上竄，兩邊高、中間矮（不擋住角色和準星）；邊緣銳利、根部黃、尖端紅。
+    // 顏色在色調映射之後才疊上去，不會被洗成粉白
+    if ( uHeat > 0.002 ) {
+      vec2 hv = vUv * vec2( uAspect, 1.0 );
+      float n = texture2D( uNoise, vec2( hv.x * 1.7, hv.y * 0.5 - uHeatT * 0.8 ) ).r * 0.62 + texture2D( uNoise, vec2( hv.x * 3.6 + 0.37, hv.y * 1.1 - uHeatT * 1.5 ) ).g * 0.38;
+      float side = abs( vUv.x * 2.0 - 1.0 );
+      float reach = uHeat * ( 0.1 + 0.26 * side * side ) * ( 0.35 + 1.3 * n );
+      float body = reach - vUv.y;
+      float fire = smoothstep( 0.0, 0.012, body );
+      vec3 flame = mix( vec3( 0.72, 0.07, 0.02 ), vec3( 1.0, 0.42, 0.05 ), smoothstep( 0.0, 0.05, body ) );
+      flame = mix( flame, vec3( 1.0, 0.8, 0.32 ), smoothstep( 0.05, 0.16, body ) );
+      c = mix( c, flame, fire * min( 1.0, uHeat * 2.0 ) * 0.92 );
+    }
     float n = fract( sin( dot( gl_FragCoord.xy + fract( uTime ) * 61.0, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
     c += ( n - 0.5 ) * 0.012;
     gl_FragColor = sRGBTransferOETF( vec4( max( c, 0.0 ), 1.0 ) );
@@ -246,6 +261,10 @@ export class Post {
   private readonly ripples: Ripple[] = []
   private readonly rippleValue: Vector4[] = []
   private readonly glareColor = new Color(0, 0, 0)
+  /** 留比較久的那一層閃光、它每秒退多快；`glareSum` 是兩層加起來（畫面和測光用的都是這個） */
+  private readonly linger = new Color(0, 0, 0)
+  private lingerRate = 3
+  private readonly glareSum = new Color(0, 0, 0)
   private readonly impactColor = new Color(1, 1, 1)
   /** 整個畫面的色調（大招把天色染掉）：現在的、這一格有人要的 */
   private readonly mood = new Color(1, 1, 1)
@@ -275,9 +294,10 @@ export class Post {
   blur = 0
   split = 0
   boost = 0
-  /** 周圍暗下來（0～1）、畫面邊緣結霜（0～1）：要的人每一格自己設 */
+  /** 周圍暗下來（0～1）、畫面邊緣結霜（0～1）、畫面邊緣燒起來（0～1）：要的人每一格自己設 */
   dim = 0
   frost = 0
+  heat = 0
 
   constructor(renderer: WebGLRenderer) {
     this.renderer = renderer
@@ -319,7 +339,7 @@ export class Post {
         uHurt: { value: 0 },
         uGrey: { value: 0 },
         uFlash: { value: 0 },
-        uGlare: { value: this.glareColor },
+        uGlare: { value: this.glareSum },
         uTint: { value: this.mood },
         uRipple: { value: this.rippleValue },
         uBlur: { value: 0 },
@@ -327,6 +347,8 @@ export class Post {
         uSplit: { value: 0 },
         uDim: { value: 0 },
         uFrost: { value: 0 },
+        uHeat: { value: 0 },
+        uHeatT: { value: 0 },
         uImpact: { value: new Vector4() },
         tMeter: { value: this.meters[0].texture },
       },
@@ -402,6 +424,14 @@ export class Post {
     this.glareColor.b = Math.min(0.7, this.glareColor.b + c.b * k)
   }
 
+  /** 一道留比較久的閃光：整個畫面染上 `color`，花 `seconds` 秒慢慢退（萬雷最後那一道、聖裁貫穿之後） */
+  afterglow(color: number, amount: number, seconds: number) {
+    const k = amount * (this.calm ? 0.3 : this.quiet ? 0.4 : 1)
+    const c = this.impactColor.setHex(color)
+    this.linger.setRGB(Math.min(0.5, c.r * k), Math.min(0.5, c.g * k), Math.min(0.5, c.b * k))
+    this.lingerRate = 2.6 / Math.max(0.1, seconds)
+  }
+
   /**
    * 整個畫面染成某個色調（永冬的冷藍、萬雷的暗紫）：`r g b` 是每個顏色乘上多少，`amount` 0～1。
    * 要的人每一格都要呼叫；沒人呼叫就慢慢回到原本的顏色
@@ -447,6 +477,7 @@ export class Post {
     this.glareColor.r *= fade
     this.glareColor.g *= fade
     this.glareColor.b *= fade
+    this.linger.multiplyScalar(Math.exp(-dt * this.lingerRate))
     this.impactLeft = Math.max(0, this.impactLeft - dt)
     this.impactWait = Math.max(0, this.impactWait - dt)
     this.flashWait = Math.max(0, this.flashWait - dt)
@@ -459,6 +490,7 @@ export class Post {
   render(scene: Scene, camera: Camera, time: number) {
     const { renderer, target } = this
     this.eye.setFromMatrixPosition(camera.matrixWorld)
+    this.glareSum.copy(this.glareColor).add(this.linger)
     renderer.setRenderTarget(target)
     renderer.render(scene, camera)
     if (this.glow) {
@@ -479,6 +511,9 @@ export class Post {
     u.uSplit.value = this.split
     u.uDim.value = this.dim
     u.uFrost.value = this.frost
+    // 系統設定了「減少動態效果」：火小一點、不會往上竄；選單預覽也小一點
+    u.uHeat.value = this.heat * (this.calm || this.quiet ? 0.5 : 1)
+    u.uHeatT.value = this.calm ? 0 : time
     // 黑白格：前一半反白（2）、後一半正常（1）
     ;(u.uImpact.value as Vector4).w = this.impactLeft > 0 ? (this.impactLeft > 0.042 ? 2 : 1) : 0
     for (let i = 0; i < RIPPLES; i++) {
@@ -525,7 +560,7 @@ export class Post {
     this.meterFresh = false
     m.uExposure.value = renderer.toneMappingExposure
     m.uDim.value = this.dim
-    const g = this.glareColor
+    const g = this.glareSum
     m.uAdd.value = this.flash * 0.86 + g.r * 0.2126 + g.g * 0.7152 + g.b * 0.0722
     m.uTint.value = this.mood.r * 0.2126 + this.mood.g * 0.7152 + this.mood.b * 0.0722
     renderer.setRenderTarget(to)
