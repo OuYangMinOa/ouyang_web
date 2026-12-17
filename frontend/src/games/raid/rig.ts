@@ -2840,9 +2840,11 @@ export class HeroRig {
           break
         }
         case 'float': {
-          // 浮起來、雙手張開，腳尖朝下垂著
+          // 浮起來、雙手張開，腳尖朝下垂著。邊走邊放的話只有上半身這樣、腳照常走：
+          // 不然整個人定在空中往前滑，看起來像卡住
           const rising = holding ? Math.min(1, this.poseT / 0.3) : out
-          lift += 0.55 * rising + Math.sin(time * 3) * 0.04
+          const still = 1 - run
+          lift += (0.55 * rising + Math.sin(time * 3) * 0.04) * still
           armRx = -1.95 * rising
           armRz = -0.3 * rising
           foreR = -0.25
@@ -2850,7 +2852,7 @@ export class HeroRig {
           armLz = 1.75 * rising
           armLx = -0.25 * rising
           foreL = -0.2
-          hang = Math.max(hang, rising)
+          hang = Math.max(hang, rising * still)
           airLz = 0.12
           airLy = -0.5
           airRz = -0.05

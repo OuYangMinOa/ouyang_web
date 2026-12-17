@@ -933,25 +933,24 @@ button.raid-icon.on {
 .raid-banner.danger strong {
   color: var(--r-on-hurt);
 }
-/* 大招的字卡：一條那個流派顏色的光帶橫過畫面，中間是招式的名字。
-   自己放的放在準星下面（上半個畫面是大招本身：法陣、天上的雷、門；鏡頭拉遠了，角色在更下面）；
-   隊友放的是左邊隊伍名單下面一張小卡，像戰報一樣，不擋住自己的角色和腳下的預告 */
+/* 大招的字卡：一條那個流派顏色的光帶，上面是招式的名字。
+   放在左邊中段：畫面中間是巨像和大招本身，鏡頭拉遠之後自己的角色在中下方，放中間會整個蓋住角色（看起來像人卡住、不見了）；
+   隊友放的是隊伍名單下面一張小卡，像戰報一樣 */
 .raid-ult {
   position: absolute;
-  left: 50%;
-  top: 63%;
-  transform: translate(-50%, -50%);
+  left: var(--r-left);
+  top: 46%;
+  transform: translateY(-50%);
   z-index: 5;
   display: grid;
-  justify-items: center;
+  justify-items: start;
   gap: 2px;
-  width: min(640px, 96vw);
-  padding: 8px 0 10px;
+  padding: 8px 56px 10px 16px;
   color: var(--r-ink);
   text-shadow:
     0 0 18px var(--cls),
     0 3px 12px var(--r-ink-shadow);
-  text-align: center;
+  text-align: left;
   pointer-events: none;
   white-space: nowrap;
   animation: raid-ult 1.7s ease-out both;
@@ -962,13 +961,11 @@ button.raid-icon.on {
   z-index: -1;
   background: linear-gradient(
     90deg,
-    transparent,
-    color-mix(in srgb, var(--cls) 50%, transparent) 20%,
-    color-mix(in srgb, var(--cls) 68%, transparent) 50%,
-    color-mix(in srgb, var(--cls) 50%, transparent) 80%,
+    color-mix(in srgb, var(--cls) 70%, transparent),
+    color-mix(in srgb, var(--cls) 45%, transparent) 55%,
     transparent
   );
-  clip-path: polygon(3% 0, 100% 0, 97% 100%, 0 100%);
+  clip-path: polygon(0 0, 100% 0, 92% 100%, 0 100%);
   transform-origin: left center;
   animation: raid-ult-band 1.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
@@ -978,6 +975,7 @@ button.raid-icon.on {
   line-height: 1.05;
   letter-spacing: 0.32em;
   margin-right: -0.32em;
+  transform-origin: left center;
   animation: raid-ult-name 1.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 .raid-ult-sub {
@@ -986,14 +984,10 @@ button.raid-icon.on {
   margin-right: -0.4em;
 }
 .raid-ult.other {
-  left: var(--r-left);
   top: calc(var(--r-top) + 196px);
   transform: none;
-  width: auto;
-  justify-items: start;
   padding: 4px 18px 6px 10px;
   border-left: 3px solid var(--cls);
-  text-align: left;
 }
 .raid-ult.other .raid-ult-band {
   background: linear-gradient(90deg, color-mix(in srgb, var(--cls) 55%, transparent), transparent);
