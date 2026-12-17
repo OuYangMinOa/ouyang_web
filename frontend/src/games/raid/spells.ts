@@ -177,6 +177,15 @@ export class Spells {
     if (local) this.onHit?.(id, part >= 0 ? part : null, add >= 0 ? add : null)
   }
 
+  /** 每一種彈先做一個放進備用的池子，回傳給 `RaidGame.warm` 開場先編好著色器（不然第一發會停一下） */
+  samples(): Group[] {
+    return (['fire', 'lance', 'glacier', 'spear'] as const).map((kind) => {
+      const node = this.build(kind)
+      this.free[kind].push(node)
+      return node
+    })
+  }
+
   /** 一發彈的樣子：整個朝 +z 飛 */
   private build(kind: ShotKind): Group {
     const node = new Group()

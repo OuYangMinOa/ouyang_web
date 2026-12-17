@@ -17,6 +17,7 @@ import {
   LinearFilter,
   Mesh,
   MeshBasicMaterial,
+  type Object3D,
   OctahedronGeometry,
   OrthographicCamera,
   PlaneGeometry,
@@ -182,6 +183,18 @@ export class Tele {
     const shape = new Shape(this.quad, mode, color)
     this.scene.add(shape.mesh)
     return shape
+  }
+
+  /**
+   * 先把畫進這張貼圖的著色器編好（`RaidGame.warm`）：要對著同一張貼圖編，編出來的版本才會一樣。
+   * 預告區留一份藏起來的樣本：最後一個預告收掉時著色器才不會跟著被刪，下一個又要當場重編
+   */
+  warm(renderer: WebGLRenderer) {
+    this.shape(0, 0xffffff).mesh.visible = false
+    const before = renderer.getRenderTarget()
+    renderer.setRenderTarget(this.target)
+    renderer.compile(this.scene, this.camera)
+    renderer.setRenderTarget(before)
   }
 
   /** 把別人做的東西也畫進這張貼圖（vfx.ts 的法陣） */
@@ -571,6 +584,18 @@ class Kit {
     this.halo.dispose()
     for (const shell of this.shells.values()) this.vfx.release(shell)
   }
+}
+
+/** 星屑頭上的血條 */
+function healthBar(color: number): ShaderMaterial {
+  return new ShaderMaterial({
+    vertexShader: barVertex,
+    fragmentShader: barFragment,
+    uniforms: { uColor: { value: new Color(color).multiplyScalar(1.6) }, uFill: { value: 1 } },
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  })
 }
 
 function setAlpha(mesh: Mesh, alpha: number, time: number) {
@@ -1456,6 +1481,24 @@ export class Fields {
       this.scene.add(v.beam.group)
     }
     return v
+  }
+
+  /**
+   * 用到時才做出來、用完連材質一起丟掉的東西各一份樣本（光槍和冰劍、結界、光幕、星露和星屑的水晶、星屑的血條、隕石、光束）。
+   * `RaidGame.warm` 開場把它們藏在場景裡先編好著色器，而且一直留著：最後一個用某個著色器的材質丟掉時 three.js 會連著色器一起刪，
+   * 下一次用到又要當場重編，那一格會停一兩百毫秒
+   */
+  samples(): Object3D[] {
+    const kit = this.kit
+    return [
+      kit.lance(),
+      kit.domeMesh(0xffffff),
+      kit.curtain(0xffffff),
+      new Mesh(kit.orb, jewel(new Color(0xffffff), 0.4, 1.5, 5.5)),
+      new Mesh(kit.bar, healthBar(0xffffff)),
+      kit.meteor(FIRE, 1, FORWARD),
+      new Beam(0xffffff).group,
+    ]
   }
 
   /** 這個座位放的永冬正演到最後的冰劍（鏡頭再往後拉一次，看得到整把巨劍插下來） */
@@ -2797,17 +2840,7 @@ export class Adds {
     const core = new Mesh(this.kit.gem, new MeshBasicMaterial({ color: 0x1a0a22 }))
     core.scale.setScalar(0.55)
     crystal.add(core)
-    const bar = new Mesh(
-      this.kit.bar,
-      new ShaderMaterial({
-        vertexShader: barVertex,
-        fragmentShader: barFragment,
-        uniforms: { uColor: { value: new Color(this.color).multiplyScalar(1.6) }, uFill: { value: 1 } },
-        transparent: true,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    )
+    const bar = new Mesh(this.kit.bar, healthBar(this.color))
     bar.position.y = 4.6
     bar.renderOrder = 9
     group.add(crystal, bar)

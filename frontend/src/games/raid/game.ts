@@ -3,7 +3,7 @@
 // 自己的角色在這裡照輸入跑（移動、跳、衝刺、施法），每秒送 20 次狀態給伺服器；
 // 別人的角色照收到的狀態推算；boss、地上的預告、場上的東西都照伺服器給的比賽時間畫。
 // 三種畫面：選單背景（四個流派對著巨像放法術）、選流派（自己的角色特寫）、對戰。
-import { Color, NoToneMapping, PCFShadowMap, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
+import { Color, Group, NoToneMapping, PCFShadowMap, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
 import { RaidAudio } from './audio'
 import { Boss, type BossInput } from './boss'
 import { Fx, rand } from './fx'
@@ -476,12 +476,31 @@ export class RaidGame {
       this.pendingHits.push(hit)
     }
     this.applyQuality()
+    this.warm()
 
     this.input.attach(renderer.domElement)
     this.observer = new ResizeObserver(() => this.resize())
     this.observer.observe(host)
     this.preview()
     this.raf = requestAnimationFrame(this.frame)
+  }
+
+  /**
+   * 開場先把特效的著色器編好：第一次用到某個特效時才編的話，那一格會停一兩百毫秒（第一次放大招最明顯，一次用到好幾種）。
+   * 效果池裡的東西本來就在場景裡（藏著）；用到時才做的各拿一份樣本藏在場景裡一直留著（`Fields.samples`、`Spells.samples`）。
+   * 場景是畫進後處理的貼圖、預告畫進預告貼圖，所以也對著那兩張編（`Post.warm`、`Tele.warm`），編出來的版本才會一樣
+   */
+  private warm() {
+    const keep = new Group()
+    keep.visible = false
+    keep.add(...this.fields.samples())
+    this.scene.add(keep)
+    const shots = this.spells.samples()
+    keep.add(...shots)
+    this.post.warm(this.scene, this.camera)
+    this.tele.warm(this.renderer)
+    // 彈的材質大家共用、一直都在：樣本編完放回備用的池子就好
+    for (const node of shots) node.removeFromParent()
   }
 
   // ───────────────────────── 設定 ─────────────────────────
