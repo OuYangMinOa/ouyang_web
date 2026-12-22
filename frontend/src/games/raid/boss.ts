@@ -178,6 +178,8 @@ export type BossInput = {
   awake: number
   /** 被打倒後過了幾秒（還活著是 -1） */
   dead: number
+  /** 吼叫（開打、換階段）：負的是雙手往胸口收、正的是兩手甩開、仰頭（-1～1）；正在出招的話招式優先 */
+  roar: number
   chilled: boolean
 }
 
@@ -185,6 +187,8 @@ const ease = (t: number) => {
   t = clamp(t, 0, 1)
   return t * t * (3 - 2 * t)
 }
+/** 被打倒之後撐幾秒才整個炸開（game.ts 的 `deathFx` 照這個時間炸） */
+export const FALL_TIME = 2.2
 const X = new Vector3(1, 0, 0)
 const Y = new Vector3(0, 1, 0)
 const DOWN = new Vector3(0, -1, 0)
@@ -237,6 +241,8 @@ export class Boss {
   private staggerK = 0
   private wardK = 0
   private flashK = 0
+  /** 吼叫、垂死掙扎時兩手甩開、仰頭多少 */
+  private roarK = 0
   /** 環失控亂轉多少（「蝕」蓄力時）、最後一圈長出來多少 */
   private wildK = 0
   private lastRing = 0
@@ -363,6 +369,28 @@ export class Boss {
     u.uTime.value = time
   }
 
+  /** 馬上面向 `yaw`、手擺到那個方向（開場、重新整理：不要讓人看到牠從背後轉過來） */
+  face(yaw: number) {
+    this.yaw = this.hipYaw = yaw
+    for (const h of this.hands) {
+      this.local(h.side * 8.4, 2.5, 5.6, h.pos)
+      h.yaw = h.goalYaw = yaw
+    }
+  }
+
+  /** 整尊連手一起轉過去面向 `yaw`，姿勢不變：換鏡頭的那一格用，看的人不會發現 */
+  turn(yaw: number) {
+    const by = wrapAngle(yaw - this.yaw)
+    this.yaw = wrapAngle(this.yaw + by)
+    this.hipYaw = wrapAngle(this.hipYaw + by)
+    for (const h of this.hands) {
+      h.pos.applyAxisAngle(Y, by)
+      h.goal.applyAxisAngle(Y, by)
+      h.yaw += by
+      h.goalYaw += by
+    }
+  }
+
   /** 被打中時核心閃一下 */
   flash(amount = 1) {
     this.flashK = Math.min(1, this.flashK + amount)
@@ -476,8 +504,11 @@ export class Boss {
       else if (atk.kind === 'beam') charge = clamp(tau / 1500, 0, 1) * (tau < 1500 ? 1 : 0.6)
       else charge = clamp(tau / 900, 0, 1) * 0.45
     }
-    const shake = dead && s.dead < 2.2 ? s.dead / 2.2 : 0
-    this.wildK += ((atk?.kind === 'nova' ? Math.min(1, charge * 1.6) : shake) - this.wildK) * (1 - Math.exp(-dt * 2.5))
+    const dying = dead && s.dead < FALL_TIME
+    const shake = dying ? s.dead / FALL_TIME : 0
+    const cry = dying ? ease(s.dead / 0.4) : atk || s.staggered || dead ? 0 : Math.max(0, s.roar)
+    this.roarK += (cry - this.roarK) * (1 - Math.exp(-dt * 9))
+    this.wildK += ((atk?.kind === 'nova' ? Math.min(1, charge * 1.6) : Math.max(shake, this.roarK * 0.6)) - this.wildK) * (1 - Math.exp(-dt * 2.5))
 
     // 身體：浮著、微微上下；沉睡時沉下去，癱瘓時垂下來
     const bob = Math.sin(time * 0.9) * 0.22 * awake * (1 - st)
@@ -492,38 +523,44 @@ export class Boss {
     this.torso.rotation.z = -this.joltX * jolt * 0.045
     this.core.copy(this.torso.position)
 
-    const speed = (0.35 + s.phase * 0.2 + charge * (atk?.kind === 'nova' ? 5 : 1.6) + shake * 6) * awake * (1 - st * 0.93) * (s.chilled ? 0.6 : 1)
+    const speed = (0.35 + s.phase * 0.2 + charge * (atk?.kind === 'nova' ? 5 : 1.6) + shake * 6 + this.roarK * 2.5) * awake * (1 - st * 0.93) * (s.chilled ? 0.6 : 1)
     this.spin += dt * speed
     if (!this.broken) this.pose(time, awake, st, charge, jolt, bob, atk?.kind === 'meteors' ? ease(tau / 700) : 0, k)
     this.headPos.copy(this.head.position).applyQuaternion(this.torso.quaternion).add(this.torso.position)
 
     // 顏色和光
     const flicker = st > 0.5 ? 0.55 + 0.45 * Math.sin(time * 31) * Math.sin(time * 17) : 1
-    const dying = dead ? Math.max(0, 1 - Math.max(0, s.dead - 2.2) / 0.6) : 1
-    const level = (0.25 + 0.75 * awake) * flicker * dying
+    const left = dead ? Math.max(0, 1 - Math.max(0, s.dead - FALL_TIME) / 0.6) : 1
+    const level = (0.25 + 0.75 * awake) * flicker * left
+    // 沉睡時眼睛是暗的、身上的紋路只剩一點餘光；醒來的第一件事是眼睛亮起來（剛亮的時候特別亮）
+    const lids = ease((awake - 0.16) / 0.07)
+    const flare = lids * Math.max(0, 1 - Math.max(0, awake - 0.23) / 0.3) * (awake < 1 ? 1 : 0)
+    const lit = 0.25 + 0.75 * ease((awake - 0.16) / 0.5)
     const skin = this.model.skin
     skin.time.value = time
     skin.energy.value.copy(this.energy)
-    skin.power.value = (this.etch + charge * 2.4 + shake * 3 + this.flashK * 0.5) * level
-    skin.eye.value = (3.4 + charge * 4) * level * (1 - st * 0.8)
+    skin.power.value = (this.etch + charge * 2.4 + shake * 3 + this.roarK * 0.9 + this.flashK * 0.5) * level * lit
+    skin.eye.value = (3.4 + charge * 4 + this.roarK * 2.5 + flare * 7) * level * lids * (1 - st * 0.8)
     skin.rim.value.copy(this.energy).multiplyScalar(0.22 + charge * 0.4 + this.flashK * 0.22)
     skin.fill.value.copy(this.fill).multiplyScalar(this.fillPower)
 
     const power = 1.4 + this.openK * 0.35 + charge * 0.7 + this.flashK * 0.6 + Math.sin(time * 3) * 0.15
     this.shine(this.star, 1, power * level, time)
     if (s.chilled) (this.star.material.uniforms.uColor.value as Color).lerp(this.color.setRGB(0.4, 1.1, 1.7), 0.35)
-    this.star.scale.setScalar((1 + Math.sin(time * 3) * 0.04 + charge * 0.22 + this.openK * 0.2) * dying)
+    // 炸開前的一瞬間核心往裡面縮
+    const pinch = dead ? 1 - 0.45 * ease((s.dead - FALL_TIME + 0.45) / 0.45) : 1
+    this.star.scale.setScalar((1 + Math.sin(time * 3) * 0.04 + charge * 0.22 + this.openK * 0.2) * left * pinch)
     this.star.rotation.set(time * 0.3, time * 0.45, 0)
     this.shine(this.column, 1.4, (0.55 + charge * 0.8 + shake) * level, time)
     this.light.color.copy(this.energy)
     this.light.intensity = (26 + this.openK * 50 + charge * 70 + this.flashK * 24) * level
     this.light.position.copy(this.core)
 
-    this.wardK += ((s.immune && awake > 0.9 && !dead ? 1 : 0) - this.wardK) * (1 - Math.exp(-dt * 4))
+    this.wardK += ((s.immune && s.clock >= 0 && !dead ? 1 : 0) - this.wardK) * (1 - Math.exp(-dt * 4))
     this.ward.visible = this.wardK > 0.02
     if (this.ward.visible) this.shine(this.ward, 1.6, this.wardK, time)
 
-    if (dead && s.dead >= 2.2 && !this.broken) this.shatter()
+    if (dead && !dying && !this.broken) this.shatter()
     this.updatePieces(dt)
     this.updateHands(dt, time, s, atk, tau, awake, dead)
     this.updateSpheres(s.exposed && !dead, dead)
@@ -532,17 +569,18 @@ export class Boss {
   /** 身上的零件：花瓣、環、日冕、肩、下襬、頭 */
   private pose(time: number, awake: number, st: number, charge: number, jolt: number, bob: number, lookUp: number, k: number) {
     const open = this.openK
+    const roar = this.roarK
     const turnX = (node: Object3D, rest: Quaternion, a: number) => node.quaternion.copy(rest).multiply(this.quat.setFromAxisAngle(X, a))
 
     this.hips.position.y = HIPS - (1 - awake) * 0.7 - st * 0.4 + bob * 0.5
     this.hips.rotation.y = this.hipYaw
     // 下襬：各飄各的；蓄力時被能量掀起來
-    for (const r of this.robes) turnX(r.node, r.rest, -0.035 * Math.sin(time * 0.9 + r.a * 2.3) * awake - charge * 0.14 - Math.abs(jolt) * 0.06 + (1 - awake) * 0.06 + st * 0.05)
+    for (const r of this.robes) turnX(r.node, r.rest, -0.035 * Math.sin(time * 0.9 + r.a * 2.3) * awake - charge * 0.14 - roar * 0.17 - Math.abs(jolt) * 0.06 + (1 - awake) * 0.06 + st * 0.05)
 
     // 花瓣：下面那一層往外翻、上面那一層掀起來，核心整顆露出來
     for (const p of this.petals) {
       const breath = 0.012 * Math.sin(time * 1.6 + p.a) * awake
-      turnX(p.node, p.rest, p.lower ? open * 1.1 + breath : -open * 0.72 - breath)
+      turnX(p.node, p.rest, p.lower ? open * 1.1 + breath + roar * 0.22 : -open * 0.72 - breath - roar * 0.16)
       const out = open * (p.lower ? 0.5 : 0.35)
       p.node.position.copy(p.pos)
       p.node.position.x += Math.sin(this.angleOf(p.pos)) * out
@@ -568,15 +606,15 @@ export class Boss {
     this.astrolabe.position.y = this.corona.position.y
     this.corona.rotation.z = this.spin * 0.16
     this.astrolabe.rotation.z = -this.spin * 0.3
-    this.corona.scale.setScalar(1 + charge * 0.08)
+    this.corona.scale.setScalar(1 + charge * 0.08 + roar * 0.12)
 
     for (const m of this.shoulders) {
       m.node.position.copy(m.pos)
       m.node.position.y += Math.sin(time * 1.1 + m.a) * 0.16 * awake - st * 0.9 - (1 - awake) * 0.6
       turnX(m.node, m.rest, Math.sin(time * 0.7 + m.a) * 0.04)
     }
-    // 頭：盯著人看；癱瘓、沉睡時垂下來，放流星時仰頭
-    const hx = 0.16 + (1 - awake) * 0.4 + st * 0.34 - lookUp * 0.5
+    // 頭：盯著人看；癱瘓、沉睡時垂下來，放流星、吼叫時仰頭
+    const hx = 0.16 + (1 - awake) * 0.4 + st * 0.34 - lookUp * 0.5 - roar * 0.62
     this.head.rotation.x += (hx - this.head.rotation.x) * k
     this.head.position.y = NECK + Math.sin(time * 1.3) * 0.1 * awake - st * 0.15 - (1 - awake) * 0.15
   }
@@ -606,7 +644,25 @@ export class Boss {
       h.goalCurl = 0.34 + Math.sin(time * 0.8 + i) * 0.08
       h.stiff = 5
 
-      if (dead) {
+      const cry = dead ? 1 : atk || s.staggered || awake < 1 ? 0 : s.roar
+      if (dead ? s.dead < FALL_TIME : cry > 0) {
+        // 吼叫、垂死掙扎：兩手往外甩開、手掌張開；快炸開的時候抖得越來越厲害
+        const tremble = dead ? 0.1 + (s.dead / FALL_TIME) * 0.35 : 0.08
+        const out = dead ? ease(s.dead / 0.7) : ease(cry * 1.4)
+        this.local(side * (8.6 + 3.4 * out) + (Math.random() - 0.5) * tremble, 7.4 + 6.2 * out + (Math.random() - 0.5) * tremble, 5.4 - 1.6 * out, h.goal)
+        h.goalYaw = this.yaw + side * 0.55
+        h.goalPitch = -1.25
+        h.goalRoll = side * 0.25
+        h.goalCurl = 0.28
+        h.stiff = dead ? 6 : 13
+      } else if (cry < 0) {
+        // 吼之前先往胸口收
+        this.local(side * 3.8, 10.2, 7.6, h.goal)
+        h.goalPitch = -0.7
+        h.goalRoll = side * 1.2
+        h.goalCurl = 0.95
+        h.stiff = 11
+      } else if (dead) {
         h.goal.set(h.pos.x, 0.95, h.pos.z)
         h.goalPitch = 0
         h.goalRoll = side * 0.2

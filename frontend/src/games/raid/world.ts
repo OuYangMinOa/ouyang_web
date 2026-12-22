@@ -458,6 +458,8 @@ export class World {
   /** 月亮現在的方向、顏色、光束多強（後製要用） */
   readonly moon = { dir: this.cur.moonDir, color: this.cur.moonColor, beams: 0 }
   private target = 0
+  /** 天色變得特別快（1 是最快，自己退掉） */
+  private rush = 0
   private envIndex = -1
   private readonly heroUniform = [new Vector3(), new Vector3(), new Vector3(), new Vector3()]
   private readonly tmp = new Color()
@@ -709,6 +711,11 @@ export class World {
     this.scene.environmentIntensity = 0.5
   }
 
+  /** 換階段吼的那一下：接下來一兩秒天色變得特別快 */
+  surge() {
+    this.rush = 1
+  }
+
   /** 換階段（1～3）；`instant` 是馬上換好（開局、重新整理） */
   setPhase(phase: number, instant = false) {
     this.target = Math.min(MOODS.length, Math.max(1, phase)) - 1
@@ -754,7 +761,8 @@ export class World {
    */
   update(dt: number, time: number, camera: Camera, heroes: { x: number; z: number }[], pulse: number, dread: number, scale: number, hush: number) {
     const c = this.cur
-    this.blend(1 - Math.exp(-dt * 0.9))
+    this.rush = Math.max(0, this.rush - dt / 1.6)
+    this.blend(1 - Math.exp(-dt * (0.9 + this.rush * 2.6)))
     if (Math.abs(c.eclipse - MOODS[this.target].eclipse) < 0.5) this.applyEnvironment()
 
     const lit = (1 - dread * 0.55) * (1 - hush * 0.22)

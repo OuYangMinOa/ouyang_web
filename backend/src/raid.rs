@@ -3024,7 +3024,8 @@ impl PartyGame for Raid {
             })
             .collect();
         let b = &self.boss;
-        let left = |until: f64| if until > clock { json!((until - clock).round()) } else { Value::Null };
+        // 倒數時的比賽時間是負的，「從來沒有」（0）不能算成還剩幾秒
+        let left = |until: f64| if until > clock.max(0.0) { json!((until - clock).round()) } else { Value::Null };
         json!({
             "game": self.game,
             "difficulty": self.options.difficulty,
