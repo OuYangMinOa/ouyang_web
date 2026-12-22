@@ -1,7 +1,10 @@
-// 自動畫質一開始用哪一檔：看顯示卡，不看處理器有幾核。
+// 跟顯示卡打交道的兩件事：自動畫質一開始用哪一檔（`guessQuality`）、先把著色器準備好（`prime`）。
+//
+// 畫質看顯示卡，不看處理器有幾核。
 // 很多筆電的處理器有十幾核、畫面卻是內顯在畫（內顯跑「高」一格要三、四十毫秒），反過來 iPhone 只報得出 4 核、顯示晶片卻很快。
 // 猜錯也沒關係：玩的時候太慢會自己一步一步降（`game.ts` 的 `measure`）。
 
+import type { Camera, InstancedBufferGeometry, InstancedMesh, Light, Mesh, Object3D, Scene, WebGLRenderer, WebGLRenderTarget } from 'three'
 import type { Quality } from './spec'
 
 /** 名字裡的型號（`pattern` 的第一組數字）；沒有是 0 */
@@ -68,4 +71,58 @@ export function guessQuality(gl: WebGLRenderingContext | WebGL2RenderingContext)
   const many = (navigator.hardwareConcurrency ?? 4) >= 8
   if (coarse) return many ? 'medium' : 'low'
   return many ? 'high' : 'medium'
+}
+
+/**
+ * 把 `scene` 的著色器都準備好：先編譯，再把每一樣東西（藏著的也算）真的畫一次，只畫角落的一個像素。
+ * 光編譯不夠：驅動要等到第一次真的拿它來畫，才編成顯示卡的機器碼，內顯一個就能停 0.1 秒，招式第一次出現會卡一下。
+ * 要對著之後真的會畫進去的那張 `target`，編出來的版本才會一樣
+ */
+export function prime(renderer: WebGLRenderer, scene: Scene, camera: Camera, target: WebGLRenderTarget) {
+  const undo: (() => void)[] = []
+  const before = renderer.getRenderTarget()
+  const scissor = target.scissor.clone()
+  const { scissorTest } = target
+  target.scissor.set(0, 0, 1, 1)
+  target.scissorTest = true
+  renderer.setRenderTarget(target)
+  renderer.compile(scene, camera)
+
+  // 燈的數目變了就是另一個版本的著色器：原本關著的燈不能跟著打開
+  const lit = new Set<Object3D>()
+  scene.traverseVisible((o) => {
+    if ((o as Light).isLight) lit.add(o)
+  })
+  scene.traverse((o) => {
+    const { visible, frustumCulled } = o
+    undo.push(() => {
+      o.visible = visible
+      o.frustumCulled = frustumCulled
+    })
+    o.visible = !(o as Light).isLight || lit.has(o)
+    o.frustumCulled = false
+    // 現在一份都沒有的（效果池、實例）也要畫到一份
+    const many = o as InstancedMesh
+    if (many.isInstancedMesh && many.count === 0) {
+      many.count = 1
+      undo.push(() => (many.count = 0))
+    }
+    const geometry = (o as Mesh).geometry as InstancedBufferGeometry | undefined
+    if (geometry?.isInstancedBufferGeometry && geometry.instanceCount === 0) {
+      geometry.instanceCount = 1
+      undo.push(() => (geometry.instanceCount = 0))
+    }
+    if (geometry?.drawRange.count === 0) {
+      const { start } = geometry.drawRange
+      geometry.setDrawRange(start, 3)
+      undo.push(() => geometry.setDrawRange(start, 0))
+    }
+  })
+  // 陰影圖也要跟著畫：還沒有陰影圖的時候，會用到它的材質會被顯示卡整筆擋掉
+  renderer.render(scene, camera)
+
+  for (const back of undo.reverse()) back()
+  target.scissor.copy(scissor)
+  target.scissorTest = scissorTest
+  renderer.setRenderTarget(before)
 }

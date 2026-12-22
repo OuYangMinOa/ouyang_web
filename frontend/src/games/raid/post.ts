@@ -30,6 +30,7 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { Contact } from './ao'
 import { noiseMap } from './fx'
+import { prime } from './gpu'
 import { Shafts } from './shafts'
 
 /** 超過這個亮度才暈開 */
@@ -637,13 +638,9 @@ export class Post {
     for (const r of this.ripples) if (r.age < r.life) r.age += dt
   }
 
-  /** 先把場景的著色器編好（`RaidGame.warm`）：場景是畫進這張貼圖、不是直接畫到畫面上，對著同一張編，編出來的版本才會一樣 */
+  /** 先把場景的著色器準備好（`RaidGame.warm`）：場景是畫進這張貼圖，不是直接畫到畫面上 */
   warm(scene: Scene, camera: Camera) {
-    const renderer = this.renderer
-    const before = renderer.getRenderTarget()
-    renderer.setRenderTarget(this.target)
-    renderer.compile(scene, camera)
-    renderer.setRenderTarget(before)
+    prime(this.renderer, scene, camera, this.target)
   }
 
   /** `time` 是秒（顆粒每一格不一樣） */

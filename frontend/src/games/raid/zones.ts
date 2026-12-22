@@ -43,6 +43,7 @@ import type { Post } from './post'
 import { ARENA, CORE_Y, HEAD_Y, INFERNO_DELAY, INFERNO_EVERY, SWORD_EVERY, SWORDS_TIME, TEMPEST_EVERY, TEMPEST_HUSH, type AttackKind } from './spec'
 import { DUST, FIRE, FROST, HEAL, ICE, LIGHT, LOOK, ROCK, RUIN, SHARD, SMOKE, STEAM, STORM, VOID, WARD, type Look, type Palette, type Twister, type Vfx } from './vfx'
 import { ISLAND, TELE_SPAN } from './floor'
+import { prime } from './gpu'
 
 const teleVertex = /* glsl */ `
   varying vec2 vP;
@@ -91,9 +92,11 @@ const teleFragment = /* glsl */ `
       // 往外擴的環：uA.x 現在的半徑、uA.y 半寬（都是相對最大半徑）；還沒開始時中心一塊閃動的預告
       float band = smoothstep( uA.y * 1.5, uA.y * 0.4, abs( d - uA.x ) );
       float warn = smoothstep( uB.x * 1.15, uB.x * 0.8, d ) * ( 0.2 + 0.5 * uProgress ) * ( 0.6 + 0.4 * sin( uTime * 12.0 ) );
-      cover = max( band * uB.y, smoothstep( uB.x * 1.15, uB.x * 0.95, d ) * ( 1.0 - uB.y ) );
+      // 線的兩側染一片紅：離得遠的時候線只剩一兩個像素，靠這一片才跳得出來
+      float side = exp( -abs( d - uA.x ) / ( uA.y * 2.4 ) ) * uB.y;
+      cover = max( max( band, side * 0.7 ) * uB.y, smoothstep( uB.x * 1.15, uB.x * 0.95, d ) * ( 1.0 - uB.y ) );
       hot = smoothstep( uA.y * 1.2, uA.y * 0.3, abs( d - uA.x ) ) * uB.y * 1.7;
-      a = band * 2.8 * uB.y + warn * ( 1.0 - uB.y );
+      a = band * 2.8 * uB.y + side * 1.1 + warn * ( 1.0 - uB.y );
     } else if ( uMode == 3 ) {
       // 長條（光束、光柱）：uA.x 是 0 預告、1 正在發射
       float across = abs( vP.x );
@@ -198,15 +201,12 @@ export class Tele {
   }
 
   /**
-   * 先把畫進這張貼圖的著色器編好（`RaidGame.warm`）：要對著同一張貼圖編，編出來的版本才會一樣。
+   * 先把畫進這張貼圖的著色器準備好（`RaidGame.warm`）。
    * 預告區留一份藏起來的樣本：最後一個預告收掉時著色器才不會跟著被刪，下一個又要當場重編
    */
   warm(renderer: WebGLRenderer) {
     this.shape(0, 0xffffff).mesh.visible = false
-    const before = renderer.getRenderTarget()
-    renderer.setRenderTarget(this.target)
-    renderer.compile(this.scene, this.camera)
-    renderer.setRenderTarget(before)
+    prime(renderer, this.scene, this.camera, this.target)
   }
 
   /** 把別人做的東西也畫進這張貼圖（vfx.ts 的法陣） */

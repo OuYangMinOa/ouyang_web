@@ -27,6 +27,7 @@ import {
   type Texture,
   type WebGLRenderer,
 } from 'three'
+import { prime } from './gpu'
 
 /** 光照圖涵蓋的範圍（公尺，正方形，中心在原點） */
 export const SPILL_SPAN = 120
@@ -225,12 +226,9 @@ export class Spill {
     this.put(x, Math.max(0.3, h * 0.5), z, r, x, Math.max(0.3, h * 0.5), z, 3, color, power)
   }
 
-  /** 先把著色器編好（`RaidGame.warm`）；要對著同一張貼圖編，編出來的版本才會一樣 */
+  /** 先把著色器準備好（`RaidGame.warm`） */
   warm(renderer: WebGLRenderer) {
-    const before = renderer.getRenderTarget()
-    renderer.setRenderTarget(this.target)
-    renderer.compile(this.scene, this.camera)
-    renderer.setRenderTarget(before)
+    prime(renderer, this.scene, this.camera, this.target)
   }
 
   /** 每一格：把這一格報上來的燈和小圖灑成光照圖（地板的倒影、主畫面之前呼叫） */
