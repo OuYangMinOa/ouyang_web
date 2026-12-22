@@ -10,16 +10,14 @@ import {
   CustomBlending,
   CylinderGeometry,
   DataTexture,
-  DodecahedronGeometry,
   DoubleSide,
   DynamicDrawUsage,
   Group,
-  InstancedMesh,
   LinearFilter,
   LinearMipmapLinearFilter,
+  MathUtils,
   Matrix4,
   Mesh,
-  MeshStandardMaterial,
   NormalBlending,
   OneFactor,
   OneMinusSrcAlphaFactor,
@@ -37,7 +35,7 @@ import {
   type Camera,
   type Scene,
 } from 'three'
-import { aired } from './air'
+import { Rocks } from './rock'
 import type { Spill } from './spill'
 
 const UP = new Vector3(0, 1, 0)
@@ -50,6 +48,12 @@ const tmpM = new Matrix4()
 const tmpS = new Vector3()
 
 export const rand = (lo: number, hi: number) => lo + Math.random() * (hi - lo)
+
+/**
+ * 實心的東西（碎石、岩刺）離鏡頭 `d` 公尺時剩幾成大：貼著鏡頭的會遮住一大塊畫面，
+ * 又不能像光那樣變淡，所以越近縮得越小，讓開
+ */
+export const clearOfLens = (d: number) => MathUtils.smoothstep(d, 1.2, 5)
 
 let noise: DataTexture | null = null
 
@@ -599,6 +603,8 @@ type Rock = {
   age: number
   life: number
   color: number
+  /** 石頭剛迸出來時縫裡還燒紅；冰和水晶的碎塊不會 */
+  hot: boolean
 }
 
 function glowTexture(): CanvasTexture {
@@ -672,7 +678,7 @@ export class Fx {
   private readonly trails: Trail[] = []
   private readonly strips = new Strips()
   private readonly rocks: Rock[] = []
-  private readonly rockMesh: InstancedMesh
+  private readonly stones: Rocks
   /** 一團柔和的光（別的地方做發光的小圖也用這張） */
   readonly texture = glowTexture()
   private readonly ringGeometry = new PlaneGeometry(2, 2)
@@ -723,13 +729,8 @@ export class Fx {
     }
     this.group.add(this.strips.mesh)
 
-    this.rockMesh = new InstancedMesh(new DodecahedronGeometry(1, 0), aired(new MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true })), ROCKS)
-    this.rockMesh.instanceMatrix.setUsage(DynamicDrawUsage)
-    this.rockMesh.setColorAt(0, tmpColor.setHex(0x6a6f82))
-    this.rockMesh.count = 0
-    this.rockMesh.frustumCulled = false
-    this.rockMesh.castShadow = true
-    this.group.add(this.rockMesh)
+    this.stones = new Rocks('chunk', ROCKS, noiseMap())
+    this.group.add(this.stones.mesh)
   }
 
   /** 一顆粒子；`color` 是 0xRRGGBB，`glow` 是亮度倍數 */
@@ -934,7 +935,8 @@ export class Fx {
         size: rand(0.12, 0.42) * size,
         age: 0,
         life: rand(1.2, 2.4),
-        color: o.color ?? 0x6a6f82,
+        color: o.color ?? 0x85838f,
+        hot: o.color === undefined,
       })
     }
   }
@@ -1144,7 +1146,6 @@ export class Fx {
   }
 
   private updateRocks(dt: number) {
-    let n = 0
     for (let i = this.rocks.length - 1; i >= 0; i--) {
       const r = this.rocks[i]
       r.age += dt
@@ -1165,17 +1166,13 @@ export class Fx {
       }
     }
     for (const r of this.rocks) {
-      const fade = Math.min(1, (r.life - r.age) / 0.35)
+      const fade = Math.min(1, (r.life - r.age) / 0.35) * clearOfLens(tmpA.set(r.x, r.y, r.z).distanceTo(this.eye))
+      if (fade < 0.02) continue
       tmpQ.setFromAxisAngle(r.axis, r.age * r.spin)
-      tmpM.compose(tmpA.set(r.x, r.y, r.z), tmpQ, tmpS.setScalar(r.size * fade))
-      this.rockMesh.setColorAt(n, tmpColor.setHex(r.color))
-      this.rockMesh.setMatrixAt(n++, tmpM)
+      tmpM.compose(tmpA, tmpQ, tmpS.setScalar(r.size * fade))
+      this.stones.put(tmpM, tmpColor.setHex(r.color), r.hot ? Math.max(0, 1 - r.age / 0.9) ** 2 : 0)
     }
-    this.rockMesh.count = n
-    if (n > 0) {
-      this.rockMesh.instanceMatrix.needsUpdate = true
-      if (this.rockMesh.instanceColor) this.rockMesh.instanceColor.needsUpdate = true
-    }
+    this.stones.done()
   }
 
   dispose() {
@@ -1186,8 +1183,7 @@ export class Fx {
     this.ringGeometry.dispose()
     this.texture.dispose()
     this.strips.dispose()
-    this.rockMesh.geometry.dispose()
-    ;(this.rockMesh.material as MeshStandardMaterial).dispose()
+    this.stones.dispose()
     this.group.removeFromParent()
   }
 }

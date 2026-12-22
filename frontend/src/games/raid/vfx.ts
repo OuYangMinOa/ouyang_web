@@ -17,7 +17,6 @@
 import {
   AddEquation,
   Color,
-  ConeGeometry,
   CustomBlending,
   CylinderGeometry,
   DoubleSide,
@@ -29,7 +28,6 @@ import {
   LatheGeometry,
   Matrix4,
   Mesh,
-  MeshStandardMaterial,
   OneFactor,
   OneMinusSrcAlphaFactor,
   PlaneGeometry,
@@ -41,11 +39,11 @@ import {
   type BufferGeometry,
   type Scene,
 } from 'three'
-import { noiseMap, rand, type Fx, type Trail } from './fx'
+import { clearOfLens, noiseMap, rand, type Fx, type Trail } from './fx'
 import type { Post } from './post'
-import { aired } from './air'
 import { TELE_SPAN } from './floor'
 import { NO_MIRROR } from './mirror'
+import { Rocks } from './rock'
 import { SPILL, SPILL_PARS, SPILL_POOL, SPILL_SIZE, SPILL_SPAN, spillMaterial, type Spill } from './spill'
 import type { Tele } from './zones'
 
@@ -1040,6 +1038,7 @@ const c3 = new Vector3()
 const q4 = new Quaternion()
 const m4 = new Matrix4()
 const s3 = new Vector3()
+const turn = new Quaternion()
 const tint = new Color()
 const glowNow = new Color()
 
@@ -1073,9 +1072,8 @@ export class Vfx {
   private readonly decals: Decal[] = []
   private readonly spikes: Spike[] = []
   private readonly ice: InstancedMesh
-  private readonly rock: InstancedMesh
+  private readonly rock: Rocks
   private readonly iceMaterial: ShaderMaterial
-  private readonly rockMaterial: MeshStandardMaterial
   private readonly queue: { at: number; run: () => void }[] = []
   /** 一直存在、要跟著時間動的材質（飛行中的火球） */
   private readonly orbs: ShaderMaterial[] = []
@@ -1228,23 +1226,14 @@ export class Vfx {
       },
       side: DoubleSide,
     })
-    this.ice = this.instanced(crystal, this.iceMaterial, ICE_MAX)
-    const cone = new ConeGeometry(0.5, 1, 5).toNonIndexed()
-    cone.translate(0, 0.5, 0)
-    cone.computeVertexNormals()
-    this.rockMaterial = aired(new MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, flatShading: true }))
-    this.rock = this.instanced(cone, this.rockMaterial, ROCK_MAX)
-    this.rock.castShadow = true
-  }
-
-  private instanced(geometry: BufferGeometry, material: ShaderMaterial | MeshStandardMaterial, count: number): InstancedMesh {
-    const mesh = new InstancedMesh(geometry, material, count)
-    mesh.instanceMatrix.setUsage(DynamicDrawUsage)
-    mesh.setColorAt(0, tint.setRGB(1, 1, 1))
-    mesh.count = 0
-    mesh.frustumCulled = false
-    this.group.add(mesh)
-    return mesh
+    this.ice = new InstancedMesh(crystal, this.iceMaterial, ICE_MAX)
+    this.ice.instanceMatrix.setUsage(DynamicDrawUsage)
+    this.ice.setColorAt(0, tint.setRGB(1, 1, 1))
+    this.ice.count = 0
+    this.ice.frustumCulled = false
+    this.group.add(this.ice)
+    this.rock = new Rocks('shard', ROCK_MAX, noiseMap())
+    this.group.add(this.rock.mesh)
   }
 
   /** 一塊火（火球、火柱）照出去的光是什麼顏色：寫進 `glowNow`，`hot` 是芯佔幾成 */
@@ -1425,7 +1414,7 @@ export class Vfx {
       x: pos.x,
       y: pos.y,
       z: pos.z,
-      quat: new Quaternion().setFromUnitVectors(UP, dir),
+      quat: new Quaternion().setFromUnitVectors(UP, dir).multiply(turn.setFromAxisAngle(UP, kind === ROCK ? Math.random() * 6.283 : 0)),
       len,
       wid,
       t0: this.time + delay,
@@ -2114,7 +2103,6 @@ export class Vfx {
 
   private updateSpikes(time: number) {
     let ice = 0
-    let rock = 0
     for (let i = this.spikes.length - 1; i >= 0; i--) {
       const s = this.spikes[i]
       const age = time - s.t0
@@ -2133,25 +2121,28 @@ export class Vfx {
       } else if (age > s.rise + s.hold) {
         e = 1 - (age - s.rise - s.hold) / s.fall
       }
-      m4.compose(a3.set(s.x, s.y, s.z), s.quat, s3.set(s.wid, s.len * Math.max(0.001, e), s.wid))
+      a3.set(s.x, s.y, s.z)
+      // 岩刺是實心的：剛好長在鏡頭前面的縮小讓開（量的是整根離鏡頭最近的地方）
+      if (s.kind !== ICE) {
+        b3.set(0, 1, 0).applyQuaternion(s.quat)
+        const along = Math.min(s.len, Math.max(0, s3.copy(this.fx.eye).sub(a3).dot(b3)))
+        const k = clearOfLens(b3.multiplyScalar(along).add(a3).distanceTo(this.fx.eye))
+        if (k < 0.02) continue
+        e *= k
+        s3.set(s.wid * k, s.len * Math.max(0.001, e), s.wid * k)
+      } else s3.set(s.wid, s.len * Math.max(0.001, e), s.wid)
+      m4.compose(a3, s.quat, s3)
       if (s.kind === ICE) {
         if (ice >= ICE_MAX) continue
         this.ice.setColorAt(ice, tint.setScalar(s.tint))
         this.ice.setMatrixAt(ice++, m4)
-      } else {
-        if (rock >= ROCK_MAX) continue
-        this.rock.setColorAt(rock, tint.setHex(0x55586e).multiplyScalar(s.tint))
-        this.rock.setMatrixAt(rock++, m4)
-      }
+      } else this.rock.put(m4, tint.setHex(0x7d7a88).multiplyScalar(s.tint), Math.max(0, 1 - age / 1.1) ** 1.5)
     }
-    for (const [mesh, n] of [
-      [this.ice, ice],
-      [this.rock, rock],
-    ] as const) {
-      mesh.count = n
-      if (!n) continue
-      mesh.instanceMatrix.needsUpdate = true
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    this.rock.done()
+    this.ice.count = ice
+    if (ice > 0) {
+      this.ice.instanceMatrix.needsUpdate = true
+      if (this.ice.instanceColor) this.ice.instanceColor.needsUpdate = true
     }
   }
 
@@ -2184,7 +2175,7 @@ export class Vfx {
     }
     this.spikes.length = 0
     this.queue.length = 0
-    this.ice.count = this.rock.count = 0
+    this.ice.count = this.rock.mesh.count = 0
   }
 
   /** 不再用的火球材質 */
@@ -2211,9 +2202,8 @@ export class Vfx {
     this.tube.dispose()
     this.plane.dispose()
     this.ice.geometry.dispose()
-    this.rock.geometry.dispose()
     this.iceMaterial.dispose()
-    this.rockMaterial.dispose()
+    this.rock.dispose()
     this.group.removeFromParent()
   }
 }
