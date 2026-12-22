@@ -92,8 +92,8 @@ const teleFragment = /* glsl */ `
       float band = smoothstep( uA.y * 1.5, uA.y * 0.4, abs( d - uA.x ) );
       float warn = smoothstep( uB.x * 1.15, uB.x * 0.8, d ) * ( 0.2 + 0.5 * uProgress ) * ( 0.6 + 0.4 * sin( uTime * 12.0 ) );
       cover = max( band * uB.y, smoothstep( uB.x * 1.15, uB.x * 0.95, d ) * ( 1.0 - uB.y ) );
-      hot = smoothstep( uA.y * 1.1, uA.y * 0.2, abs( d - uA.x ) ) * uB.y;
-      a = band * 2.0 * uB.y + warn * ( 1.0 - uB.y );
+      hot = smoothstep( uA.y * 1.2, uA.y * 0.3, abs( d - uA.x ) ) * uB.y * 1.7;
+      a = band * 2.8 * uB.y + warn * ( 1.0 - uB.y );
     } else if ( uMode == 3 ) {
       // 長條（光束、光柱）：uA.x 是 0 預告、1 正在發射
       float across = abs( vP.x );
@@ -102,7 +102,7 @@ const teleFragment = /* glsl */ `
       float dashes = 0.55 + 0.45 * sin( vP.y * 26.0 - uTime * 12.0 );
       cover = smoothstep( 1.0, 0.9, across ) * smoothstep( 1.0, 0.97, abs( vP.y ) );
       hot = smoothstep( 0.75, 0.15, across ) * uA.x * smoothstep( 1.0, 0.97, abs( vP.y ) );
-      a = mix( 0.14 + edge * 0.75 * dashes, core * 2.4, uA.x ) * smoothstep( 1.0, 0.97, abs( vP.y ) );
+      a = mix( 0.14 + edge * 0.75 * dashes, core * 3.0, uA.x ) * smoothstep( 1.0, 0.97, abs( vP.y ) );
     } else if ( uMode == 4 ) {
       // 蝕：整個場地都是危險的，除了安全結界（uA、uB 的 xy 是位置、z 是半徑）
       float safe = length( vP - uA.xy ) - uA.z;
@@ -959,6 +959,8 @@ export class Hazards {
           wall.visible = active
           wall.scale.set(r, 3.2, r)
           setAlpha(wall, fade * 0.9, time)
+          // 震波的紅光掃過地板：還沒推到腳下就看得到它過來了
+          if (active) fx.spill.ring(z.x, z.z, r, 1.6, this.danger, fade * 0.5)
           if (active && r > 0.5 && fade > 0.05) {
             // 震波的前緣：碎石從地裡竄出來又縮回去，火舌和塵土翻起來
             v.trail += dt
@@ -1011,8 +1013,8 @@ export class Hazards {
           const lens = boss ? tmpA.copy(boss.handPos(v.hand)).setY(2.3) : tmpA.set(z.x + Math.sin(yaw) * 8.6, 2.3, z.z + Math.cos(yaw) * 8.6)
           const end = tmpB.set(z.x + Math.sin(yaw) * z.len, 1.4, z.z + Math.cos(yaw) * z.len)
           const power = firing ? clamp(since / 150, 0, 1) * out : 0
-          v.beams[0].set(lens, end, firing ? z.w * 0.78 : 0.09, firing ? power : fadeIn * 0.5 * out, time)
-          if (boss) v.beams[1].set(boss.core, lens, firing ? 0.7 : 0.12, firing ? power : p * 0.6 * out, time)
+          v.beams[0].set(lens, end, firing ? z.w * 0.78 : 0.09, firing ? power : fadeIn * 0.5 * out, time, fx.spill)
+          if (boss) v.beams[1].set(boss.core, lens, firing ? 0.7 : 0.12, firing ? power : p * 0.6 * out, time, fx.spill)
           if (firing) {
             hum = Math.max(hum, power)
             fx.rumble = Math.max(fx.rumble, 0.2 * power * nearness(fx, lens, 24))
@@ -1072,7 +1074,7 @@ export class Hazards {
             ray.u.uAlpha.value = fadeIn * out
             const from = tmpA.set(z.x + sin * 7, 1.3, z.z + cos * 7)
             const to = tmpB.set(z.x + sin * z.len, 1.3, z.z + cos * z.len)
-            v.beams[i].set(from, to, firing ? z.w * 0.72 : 0.08, firing ? power : fadeIn * 0.45 * out, time)
+            v.beams[i].set(from, to, firing ? z.w * 0.72 : 0.08, firing ? power : fadeIn * 0.45 * out, time, fx.spill)
             if (firing && Math.random() < 0.7) {
               const t = Math.random()
               const x = from.x + (to.x - from.x) * t
@@ -1889,7 +1891,7 @@ export class Fields {
       // 火柱從天上砸下來，一路穿過那幾層法陣：穿過一層炸一層
       const k = clamp((s - (slam - INFERNO_FALL)) / INFERNO_FALL, 0, 1)
       const tip = INFERNO_SKY * (1 - k * k)
-      v.beam?.set(tmpA.set(f.x, INFERNO_SKY, f.z), tmpB.set(f.x, tip, f.z), INFERNO_WIDE * 0.7, 1, time)
+      v.beam?.set(tmpA.set(f.x, INFERNO_SKY, f.z), tmpB.set(f.x, tip, f.z), INFERNO_WIDE * 0.7, 1, time, fx.spill)
       while (v.step >= 0 && tip <= INFERNO_RINGS[v.step][0]) {
         const [y, radius] = INFERNO_RINGS[v.step--]
         const c = tmpA.set(f.x, y, f.z)
@@ -1913,7 +1915,7 @@ export class Fields {
     // 從天上灌下來的那一道火：砸下來時最粗，很快收成一根細的，一直燒到最後
     const narrow = clamp(since / INFERNO_NARROW, 0, 1)
     const width = INFERNO_THIN + (INFERNO_WIDE - INFERNO_THIN) * (1 - narrow) ** 2
-    v.beam?.set(tmpA.set(f.x, INFERNO_SKY, f.z), tmpB.set(f.x, 0, f.z), width * (1 + 0.1 * Math.sin(time * 11)), live, time)
+    v.beam?.set(tmpA.set(f.x, INFERNO_SKY, f.z), tmpB.set(f.x, 0, f.z), width * (1 + 0.1 * Math.sin(time * 11)), live, time, fx.spill)
     // 圈裡的火海（越靠近火牆越高）、巨像身上一直往上竄的火
     const every = 0.012 / Math.max(0.45, fx.density)
     while (v.tick > every) {
@@ -2330,7 +2332,7 @@ export class Fields {
     // 劈完之後：光柱慢慢散掉，巨像身上、地上的電還在亂竄
     const t = v.tick4
     const fade = clamp(1 - t / 1.7, 0, 1)
-    v.beam?.set(tmpA.set(f.x, TEMPEST_ORB + 12, f.z), tmpB.set(f.x, 0, f.z), LAST_BEAM * (0.35 + 0.65 * fade ** 0.6), fade ** 0.8, time)
+    v.beam?.set(tmpA.set(f.x, TEMPEST_ORB + 12, f.z), tmpB.set(f.x, 0, f.z), LAST_BEAM * (0.35 + 0.65 * fade ** 0.6), fade ** 0.8, time, fx.spill)
     if (t < 1.4 && v.tick3 > 0.05) {
       v.tick3 = 0
       if (boss) {
@@ -2384,7 +2386,7 @@ export class Fields {
     for (let i = 0; i < 2; i++) fx.bolt(sky, head, STORM.hex, { width: 0.8 - i * 0.2, life: 0.6, jag: 2.6, fork: 5, glow: 2.8 })
     fx.bolt(sky, head, 0xffffff, { width: 0.3, life: 0.4, jag: 1.4, glow: 3.2 })
     vfx.megabolt(ground, 3.4, { from: sky })
-    v.beam?.set(tmpA.set(f.x, TEMPEST_ORB + 12, f.z), tmpB.set(x, 0, z), LAST_BEAM, 1, 0)
+    v.beam?.set(tmpA.set(f.x, TEMPEST_ORB + 12, f.z), tmpB.set(x, 0, z), LAST_BEAM, 1, 0, fx.spill)
     // 閃光收斂在巨像身上（整個畫面亮一下由 afterglow 管，慢慢退）：大團的疊加光會把整個畫面洗成一片淡紫
     fx.flash(head, 18, 0xffffff, 0.08, 5)
     vfx.sprite(LOOK.zap, head.x, head.y, head.z, 0, 0, 0, 12, 22, 0.4, STORM.hot, STORM.mid)
@@ -2528,7 +2530,7 @@ export class Fields {
           if (!l.struck && clock >= f.t1 && (v.alive || l.due)) this.pierce(v, l, boss)
           // 槍桿外面那一層光：從還看得到的最後面到護手
           const rear = LANCE_TIP - length * show
-          if (show > 0.02 && rear < 0) l.beam.set(tmpA.copy(centre).addScaledVector(dir, rear), tmpB.copy(centre).addScaledVector(dir, 1.2), 1.35 + shot * 0.5, clamp(show * 4, 0, 1) * (l.struck ? 0.5 + 0.5 * v.fade : 1), time)
+          if (show > 0.02 && rear < 0) l.beam.set(tmpA.copy(centre).addScaledVector(dir, rear), tmpB.copy(centre).addScaledVector(dir, 1.2), 1.35 + shot * 0.5, clamp(show * 4, 0, 1) * (l.struck ? 0.5 + 0.5 * v.fade : 1), time, fx.spill)
           else l.beam.hide()
           if (l.struck) {
             while (l.after < LANCE_STAY && l.pulses < Math.floor(l.after / LANCE_PULSE)) this.pulse(v, l, ++l.pulses, boss)
@@ -2968,7 +2970,7 @@ export class Adds {
       v.shape.u.uTime.value = time
       v.shape.u.uProgress.value = 1 - left
       v.shape.u.uAlpha.value = born * 0.8
-      if (boss) v.tether.set(tmpA.set(a.x, v.crystal.position.y, a.z), boss.core, 0.1 + (1 - left) * 0.12, born * (0.25 + 0.35 * pulse), time)
+      if (boss) v.tether.set(tmpA.set(a.x, v.crystal.position.y, a.z), boss.core, 0.1 + (1 - left) * 0.12, born * (0.25 + 0.35 * pulse), time, this.fx.spill)
       if (Math.random() < 0.25) {
         this.fx.spark(a.x + rand(-1, 1), v.crystal.position.y + rand(-1.5, 1.5), a.z + rand(-1, 1), 0, rand(0.5, 2), 0, this.color, rand(0.15, 0.3), 0.8, 0, 0, 1.8)
       }

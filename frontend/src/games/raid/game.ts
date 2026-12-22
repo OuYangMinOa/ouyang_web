@@ -35,6 +35,7 @@ import {
 import { Post } from './post'
 import { NO_MIRROR } from './mirror'
 import { HeroRig, heroSamples } from './rig'
+import { Spill } from './spill'
 import {
   ARENA,
   BLINK,
@@ -173,6 +174,8 @@ const PRESETS: Record<Quality, { ratio: number; shadows: boolean; density: numbe
   medium: { ratio: 1.25, shadows: true, density: 0.8, samples: 2, rich: false },
   high: { ratio: 2, shadows: true, density: 1, samples: 4, rich: true },
 }
+/** 火光的光照圖一邊幾個像素（`spill.ts`） */
+const SPILL_SIZES: Record<Quality, number> = { low: 128, medium: 192, high: 256 }
 /** 換畫面時舊的角色、巨像留幾秒才收（見 `retire`） */
 const RETIRE = 2.5
 /** 巨像捏得多細 */
@@ -253,6 +256,7 @@ export class RaidGame {
   private readonly camera = new PerspectiveCamera(FOV, 1, 0.15, 4200)
   private readonly post: Post
   private readonly tele: Tele
+  private readonly spill: Spill
   private world: World
   private readonly fx: Fx
   private readonly vfx: Vfx
@@ -457,9 +461,10 @@ export class RaidGame {
 
     this.post = new Post(renderer)
     this.tele = new Tele(1024)
+    this.spill = new Spill(SPILL_SIZES[this.quality])
     this.world = new World(this.scene, renderer, this.quality, this.tele.texture)
     this.world.setPhase(1, true)
-    this.fx = new Fx(this.scene, 9000)
+    this.fx = new Fx(this.scene, 9000, this.spill)
     this.vfx = new Vfx(this.scene, this.fx, this.post, this.tele)
     this.audio = new RaidAudio(sound)
     this.titan = new Colossus(renderer, this.world.maps, SCULPT[this.quality])
@@ -509,6 +514,7 @@ export class RaidGame {
     keep.add(...shots)
     this.post.warm(this.scene, this.camera)
     this.tele.warm(this.renderer)
+    this.spill.warm(this.renderer)
     // 彈的材質大家共用、一直都在：樣本編完放回備用的池子就好
     for (const node of shots) node.removeFromParent()
   }
@@ -579,6 +585,7 @@ export class RaidGame {
       this.titan = new Colossus(this.renderer, this.world.maps, SCULPT[next])
       this.boss.wear(this.titan)
       old.dispose()
+      this.spill.resize(SPILL_SIZES[next])
     }
     this.applyQuality()
   }
@@ -1854,7 +1861,8 @@ export class RaidGame {
     vfx.update(vdt)
     this.pulse = Math.max(this.pulse * Math.exp(-dt * 3), fx.trauma * 0.5)
     const dread = battle ? this.dread(view, clock) : 0
-    this.world.update(dt, this.time, cam, spots, this.pulse, dread, scale)
+    // `post.dim` 是上一格的：大招（自己的、場上正在演的）要周圍暗多少
+    this.world.update(dt, this.time, cam, spots, this.pulse, dread, scale, Math.min(1, post.dim * 2))
 
     post.hurt = Math.max(0, post.hurt - dt * 1.6)
     post.flash = Math.max(0, post.flash - dt * 1.8)
@@ -1874,6 +1882,7 @@ export class RaidGame {
     post.grey += (grey - post.grey) * (1 - Math.exp(-dt * 3))
 
     this.tele.render(this.renderer)
+    this.spill.render(this.renderer)
     this.world.reflect(this.camera)
     post.moon = this.world.moon
     post.render(this.scene, cam, this.time)
@@ -2811,6 +2820,7 @@ export class RaidGame {
     this.fx.dispose()
     this.world.dispose()
     this.tele.dispose()
+    this.spill.dispose()
     this.post.dispose()
     this.audio.dispose()
     this.renderer.dispose()

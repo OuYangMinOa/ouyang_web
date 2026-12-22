@@ -15,12 +15,12 @@ import type { Adds } from './zones'
 
 export type ShotKind = 'fire' | 'lance' | 'glacier' | 'spear'
 
-/** 判定的半徑、光暈的大小和顏色、拖尾（寬度、顏色、亮度、留多久） */
-const SHOTS: Record<ShotKind, { r: number; halo: number; color: number; trail: [number, number, number, number] }> = {
-  fire: { r: 0.7, halo: 7, color: 0xff7a22, trail: [2, 0xff8a2a, 2.8, 0.36] },
-  lance: { r: 0.45, halo: 3.6, color: 0x7fe0ff, trail: [1.1, 0xa8ecff, 2.6, 0.3] },
-  glacier: { r: 0.9, halo: 8, color: 0x7fe0ff, trail: [2.6, 0xa8ecff, 2.8, 0.46] },
-  spear: { r: 0.4, halo: 4.4, color: 0xffc83a, trail: [1.2, 0xffc83a, 2.8, 0.34] },
+/** 判定的半徑、光暈的大小和顏色、照在地上多亮、拖尾（寬度、顏色、亮度、留多久） */
+const SHOTS: Record<ShotKind, { r: number; halo: number; color: number; shine: number; trail: [number, number, number, number] }> = {
+  fire: { r: 0.7, halo: 7, color: 0xff7a22, shine: 16, trail: [2, 0xff8a2a, 2.8, 0.36] },
+  lance: { r: 0.45, halo: 3.6, color: 0x7fe0ff, shine: 9, trail: [1.1, 0xa8ecff, 2.6, 0.3] },
+  glacier: { r: 0.9, halo: 8, color: 0x7fe0ff, shine: 22, trail: [2.6, 0xa8ecff, 2.8, 0.46] },
+  spear: { r: 0.4, halo: 4.4, color: 0xffc83a, shine: 11, trail: [1.2, 0xffc83a, 2.8, 0.34] },
 }
 
 type Shot = {
@@ -108,6 +108,7 @@ const c = new Vector3()
 const hitA = new Vector3()
 const hitB = new Vector3()
 const side = new Vector3()
+const light = new Color()
 
 export class Spells {
   /** 自己的法術打中了：`part` 是 boss 的部位、`add` 是星屑的 id（其中一個是 null） */
@@ -399,6 +400,8 @@ export class Spells {
       s.node.scale.setScalar(GROW_FROM + (1 - GROW_FROM) * Math.min(1, (SHOT_LIFE - s.life) / GROW_TIME))
       s.halo.opacity = this.haloAt(b)
       s.ribbon.move(b)
+      // 飛過去的時候一路照亮底下的地面
+      this.fx.spill.point(b.x, b.y, b.z, 1, light.setHex(spec.color), spec.shine)
       this.wake(s, dt)
     }
   }

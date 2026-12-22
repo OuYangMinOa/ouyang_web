@@ -347,6 +347,12 @@ const reflection = /* glsl */ `
       seen /= 1.0 + max( max( seen.r, max( seen.g, seen.b ) ) - 0.8, 0.0 ) * 0.7;
       radiance = mix( radiance, seen, uMirrorOn * ( 1.0 - gDry ) );
     }
+  #else
+    // 沒有倒影的畫質：濕的地方朝反射的方向再讀一次火光，火底下的水窪才會跟著亮
+    {
+      vec3 up = normalize( ( vec4( reflect( -geometryViewDir, normal ), 0.0 ) * viewMatrix ).xyz );
+      radiance += spillAt( vGround + up.xz / max( up.y, 0.16 ) * 0.9, 1.4 ) * 0.5;
+    }
   #endif
   radiance *= 1.0 - gDanger * 0.92;
 `
@@ -427,7 +433,8 @@ export class Floor {
     if (mirror) this.material.defines = { ...this.material.defines, MIRROR: '' }
     this.material.onBeforeCompile = (shader) => {
       // 預告蓋住的地方霧淡一點：遠處的紅圈也要看得清楚
-      breathe(shader, '1.0 - 0.7 * gDanger')
+      // 火光也一樣：預告蓋住的地方照不太亮，紅圈才不會被旁邊的火洗掉
+      breathe(shader, { less: '1.0 - 0.7 * gDanger', fire: 'spillAt( vGround + gNormal.xz * 1.5, 0.4 ) * gShade * ( 1.0 - 0.75 * gDanger )' })
       Object.assign(shader.uniforms, this.uniforms)
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vGround;')

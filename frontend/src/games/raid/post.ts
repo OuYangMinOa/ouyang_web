@@ -36,11 +36,16 @@ import { Shafts } from './shafts'
 const THRESHOLD = 1.05
 /** 平常泛光的強度 */
 const BLOOM = 0.46
+/** 很亮的顏色留住多少本色（0 是照 ACES 洗白） */
+const HUE_KEEP = 0.42
 const RIPPLES = 4
 /** 兩次黑白格至少隔這麼久（秒）：閃太密對眼睛不好 */
 const IMPACT_GAP = 1.4
 /** 整個畫面的閃光：這麼短的時間內（秒）再來一次就減弱 */
 const FLASH_GAP = 0.4
+/** 閃光有多少是把場景照亮、有多少是蓋在上面的一層光 */
+const FLASH_LIFT = 2.4
+const FLASH_VEIL = 0.4
 /**
  * 自動收光：畫面的平均亮度（顯示出來的亮度，0～1）超過 `METER_KNEE` 之後多出來的只算 `METER_SLOPE` 成，最多到 `METER_MAX`；
  * 曝光最低壓到 `METER_FLOOR`。平常的畫面大約 0.4，不會動到
@@ -99,7 +104,7 @@ const meterFragment = /* glsl */ `
         // 和調色的時候一樣：周圍暗下來、四個角暗一點、整個畫面的閃光
         lum *= mix( 1.0, 0.3 + 0.7 * smoothstep( 0.15, 1.5, lum ), uDim );
         vec2 q = uv - 0.5;
-        lum = lum * ( 1.0 - dot( q, q ) * 0.62 ) + uAdd;
+        lum = lum * ( 1.0 - dot( q, q ) * 0.62 ) * ( 1.0 + uAdd * ${FLASH_LIFT.toFixed(2)} ) + uAdd * ${FLASH_VEIL.toFixed(2)};
         float e = 1.0;
         for ( int i = 0; i < ${METER_TRIES}; i++ ) {
           sums[ i ] += shown( lum * e );
@@ -232,11 +237,17 @@ const gradeFragment = /* glsl */ `
     float lum = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
     c *= mix( 1.0, 0.3 + 0.7 * smoothstep( 0.15, 1.5, lum ), uDim );
     c *= 1.0 - r2 * 0.62;
-    c += uFlash * vec3( 0.9, 0.85, 0.8 ) + uGlare;
+    // 閃光：大部分是把場景照亮（乘上去），只有一點點是蓋一層光；全部用加的話，畫面會變成一片牛奶
+    vec3 burst = uFlash * vec3( 0.9, 0.85, 0.8 ) + uGlare;
+    c = c * ( 1.0 + burst * ${FLASH_LIFT.toFixed(2)} ) + burst * ${FLASH_VEIL.toFixed(2)};
     // 自動收光：整個畫面太亮的時候曝光壓下來（見檔頭）；讀到不合理的數字就當作沒有壓
     float expo = texture2D( tMeter, vec2( 0.5 ) ).r;
     c *= expo >= ${(METER_FLOOR * 0.9).toFixed(3)} ? min( expo, 1.0 ) : 1.0;
-    c = ACESFilmicToneMapping( c );
+    // 色調映射：ACES 會把很亮的顏色一路洗成白的（紫色的閃電、藍色的冰全變成白霧）；
+    // 摻一部分「只壓亮度、顏色不變」的版本，亮的地方才留得住自己的顏色
+    float peak = max( c.r, max( c.g, c.b ) );
+    vec3 pure = c / max( peak, 0.0001 ) * ACESFilmicToneMapping( vec3( peak ) );
+    c = mix( ACESFilmicToneMapping( c ), pure, ${HUE_KEEP.toFixed(2)} * smoothstep( 0.6, 2.0, peak ) );
     float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
     // 調色：陰影偏冷、亮的地方偏暖，彩度和對比加一點
     c = mix( vec3( l ), c, 1.12 - uGrey );
@@ -257,18 +268,20 @@ const gradeFragment = /* glsl */ `
       float rim = smoothstep( 0.72 - uFrost * 0.3, 0.86, sqrt( r2 ) * 1.25 + ( ice - 0.5 ) * 0.4 );
       c = mix( c, vec3( 0.62, 0.84, 1.0 ) * ( 0.6 + 0.5 * ice ), rim * min( 1.0, uFrost * 1.4 ) * 0.7 );
     }
-    // 焚天：火舌從畫面下緣往上竄，兩邊高、中間矮（不擋住角色和準星）；邊緣銳利、根部黃、尖端紅。
+    // 焚天：火舌從畫面下緣往上竄，兩邊高、中間矮（不擋住角色和準星）；根部黃、尖端紅、邊緣透過去。
     // 顏色在色調映射之後才疊上去，不會被洗成粉白
     if ( uHeat > 0.002 ) {
       vec2 hv = vUv * vec2( uAspect, 1.0 );
-      float n = texture2D( uNoise, vec2( hv.x * 1.7, hv.y * 0.5 - uHeatT * 0.8 ) ).r * 0.62 + texture2D( uNoise, vec2( hv.x * 3.6 + 0.37, hv.y * 1.1 - uHeatT * 1.5 ) ).g * 0.38;
+      hv.x += ( texture2D( uNoise, vec2( hv.x * 0.7, hv.y * 0.6 - uHeatT * 0.35 ) ).r - 0.5 ) * vUv.y * 1.2;
+      float lick = texture2D( uNoise, vec2( hv.x * 2.3, hv.y * 0.7 - uHeatT * 0.7 ) ).g;
+      float fine = texture2D( uNoise, vec2( hv.x * 5.2 + 0.37, hv.y * 1.5 - uHeatT * 1.3 ) ).b;
       float side = abs( vUv.x * 2.0 - 1.0 );
-      float reach = uHeat * ( 0.1 + 0.26 * side * side ) * ( 0.35 + 1.3 * n );
-      float body = reach - vUv.y;
-      float fire = smoothstep( 0.0, 0.012, body );
-      vec3 flame = mix( vec3( 0.72, 0.07, 0.02 ), vec3( 1.0, 0.42, 0.05 ), smoothstep( 0.0, 0.05, body ) );
-      flame = mix( flame, vec3( 1.0, 0.8, 0.32 ), smoothstep( 0.05, 0.16, body ) );
-      c = mix( c, flame, fire * min( 1.0, uHeat * 2.0 ) * 0.92 );
+      float up = vUv.y / ( uHeat * ( 0.13 + 0.36 * side * side ) );
+      float burn = 1.0 - up - ( lick - 0.3 ) * ( 0.5 + 1.1 * up ) - ( fine - 0.5 ) * 0.35;
+      vec3 flame = mix( vec3( 0.42, 0.02, 0.0 ), vec3( 0.95, 0.2, 0.01 ), smoothstep( 0.0, 0.3, burn ) );
+      flame = mix( flame, vec3( 1.0, 0.5, 0.06 ), smoothstep( 0.25, 0.6, burn ) );
+      flame = mix( flame, vec3( 1.0, 0.8, 0.3 ), smoothstep( 0.6, 1.0, burn ) );
+      c = mix( c, flame, smoothstep( 0.0, 0.3, burn ) * min( 1.0, uHeat * 2.0 ) * 0.88 );
     }
     gl_FragColor = sRGBTransferOETF( vec4( max( c, 0.0 ), 1.0 ) );
     // 底片的顆粒：換成螢幕上的數值之後才加（之前加的話暗的地方會被放大十幾倍，天空整片都是雜點）。
@@ -282,10 +295,34 @@ const gradeFragment = /* glsl */ `
 /**
  * 泛光。算法就是 three 的 `UnrealBloomPass`，只差最後一步：它會把結果疊回場景那張貼圖，
  * 可是那張有多重取樣，疊一次就要整張重新合併一次，內顯上光這一下就要六、七毫秒。
- * 這裡只算到「暈開的光」為止，留在 `result`，測光和調色的時候自己加上去，畫面是一樣的
+ * 這裡只算到「暈開的光」為止，留在 `result`，測光和調色的時候自己加上去，畫面是一樣的。
+ *
+ * 挑亮的地方時多做一件事：特別亮的壓到 `GLARE_MAX` 以下。閃電的芯、好幾層疊在一起的光可以亮到二、三十，
+ * 照原樣暈開的話半個畫面都是白霧；壓過之後芯還是白的，光暈留在它旁邊，後面的東西看得見
  */
+const GLARE_KNEE = 1.6
+const GLARE_MAX = 3.6
+const brightFragment = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform float luminosityThreshold;
+  uniform float smoothWidth;
+  varying vec2 vUv;
+  void main() {
+    vec3 c = texture2D( tDiffuse, vUv ).rgb;
+    float m = max( c.r, max( c.g, c.b ) );
+    float over = max( m - ${GLARE_KNEE.toFixed(2)}, 0.0 );
+    float want = min( m, ${GLARE_KNEE.toFixed(2)} ) + over / ( 1.0 + over / ${(GLARE_MAX - GLARE_KNEE).toFixed(2)} );
+    gl_FragColor = vec4( c * ( want / max( m, 0.0001 ) ) * smoothstep( luminosityThreshold, luminosityThreshold + smoothWidth, luminance( c ) ), 1.0 );
+  }
+`
+
 class Bloom extends UnrealBloomPass {
   private readonly quad = new FullScreenQuad()
+
+  constructor(size: Vector2, strength: number, radius: number, threshold: number) {
+    super(size, strength, radius, threshold)
+    this.materialHighPassFilter.fragmentShader = brightFragment
+  }
 
   get result(): Texture {
     return this.target.texture

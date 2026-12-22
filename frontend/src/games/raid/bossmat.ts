@@ -40,7 +40,7 @@ export class BossSkin {
     }
     this.material.customProgramCacheKey = () => `raid-boss-${fine}`
     this.material.onBeforeCompile = (shader) => {
-      breathe(shader)
+      breathe(shader, { fire: 'spill( spot, facing ) * ( 0.25 + 0.75 * occ )' })
       Object.assign(shader.uniforms, uniforms)
       shader.vertexShader = shader.vertexShader
         .replace(

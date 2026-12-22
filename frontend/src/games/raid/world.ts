@@ -41,6 +41,7 @@ import { Floor, hash2, ISLAND, MEADOW, meadow, noise2, TELE_SPAN, TELE_TONE } fr
 import { Mirror, NO_MIRROR } from './mirror'
 import { CloudSea, Sky } from './sky'
 import type { Quality } from './spec'
+import { SPILL, SPILL_PARS } from './spill'
 import { createStoneMaps, type StoneMaps } from './stone'
 
 /** 外圈的石柱、拱門：離中心多遠、各在哪個方向（弧度）；拱門是半徑 `ARCH_R` 的半個圓環，一腳落在靠場地的這一邊 */
@@ -71,8 +72,10 @@ const grassVertex = /* glsl */ `
   varying float vFlower;
   varying float vHue;
   varying vec3 vTele;
+  varying vec3 vFire;
   varying vec3 vRay;
   ${TELE_TONE}
+  ${SPILL_PARS}
   void main() {
     float y = position.y;
     float h = aOffset.w;
@@ -109,6 +112,7 @@ const grassVertex = /* glsl */ `
     vFlower = flower * smoothstep( 0.7, 0.8, y );
     vHue = fract( aParam.z * 7.0 );
     vTele = teleTone( texture2D( uTele, vec2( base.x / uTeleSpan + 0.5, 0.5 - base.z / uTeleSpan ) ).rgb );
+    vFire = spillAt( base.xz, 1.2 );
     vRay = base + p - cameraPosition;
     // 朝著光看過去時草是透光的：尖端亮一圈
     vThrough = pow( max( dot( normalize( base - cameraPosition ), uKey ) * 0.5 + 0.5, 0.0 ), 5.0 );
@@ -124,6 +128,7 @@ const grassFragment = /* glsl */ `
   varying float vFlower;
   varying float vHue;
   varying vec3 vTele;
+  varying vec3 vFire;
   varying vec3 vRay;
   varying float vThrough;
   ${AIR_PARS}
@@ -135,6 +140,7 @@ const grassFragment = /* glsl */ `
     vec3 petal = vHue < 0.34 ? vec3( 0.75, 0.92, 1.0 ) : vHue < 0.67 ? vec3( 1.0, 0.55, 0.85 ) : vec3( 1.0, 0.86, 0.45 );
     col = mix( col, petal * 1.15, vFlower );
     col += vTele * ( 0.25 + vY * 0.9 );
+    col += mix( uBase, uTip, vY ) * vFire * ( 0.25 + 0.75 * vY ) * vShade;
     vec4 mist = air( vRay, cameraPosition.y + vRay.y );
     gl_FragColor = vec4( mix( col, mist.rgb, mist.a ), 1.0 );
   }
@@ -634,6 +640,7 @@ export class World {
         uTip: { value: this.cur.grassTip },
         uLight: { value: this.light },
         ...AIR,
+        ...SPILL,
       },
       side: DoubleSide,
     })
@@ -742,15 +749,17 @@ export class World {
 
   /**
    * `heroes` 是場上角色的位置（草會被推開）；`pulse` 是地上刻紋額外的亮度（boss 出招時閃一下）；
-   * `dread` 是「蝕」詠唱到哪裡了（0～1，天色越來越暗）；`scale` 是粒子大小換算成像素的倍數
+   * `dread` 是「蝕」詠唱到哪裡了（0～1，天色越來越暗）；`scale` 是粒子大小換算成像素的倍數；
+   * `hush` 是大招把天色壓暗多少（0～1）：天空、雲海、霧、月亮的光束暗下來，場上的光只暗一點，火和閃電才跳得出來
    */
-  update(dt: number, time: number, camera: Camera, heroes: { x: number; z: number }[], pulse: number, dread: number, scale: number) {
+  update(dt: number, time: number, camera: Camera, heroes: { x: number; z: number }[], pulse: number, dread: number, scale: number, hush: number) {
     const c = this.cur
     this.blend(1 - Math.exp(-dt * 0.9))
     if (Math.abs(c.eclipse - MOODS[this.target].eclipse) < 0.5) this.applyEnvironment()
 
-    const dim = 1 - dread * 0.55
-    this.moon.beams = c.beams
+    const lit = (1 - dread * 0.55) * (1 - hush * 0.22)
+    const dim = (1 - dread * 0.55) * (1 - hush * 0.62)
+    this.moon.beams = c.beams * (1 - hush * 0.75)
     this.sky.position.copy(camera.position)
     this.heaven.update(time, c.stars, c.aurora, c.eclipse, dim)
     this.sea.update(time, dim)
@@ -761,10 +770,10 @@ export class World {
     AIR.uAirMoon.value.copy(c.moonDir)
     this.sun.position.copy(c.key).multiplyScalar(130)
     this.sun.color.copy(c.sun)
-    this.sun.intensity = c.sunPower * dim
+    this.sun.intensity = c.sunPower * lit
     this.hemi.color.copy(c.skyLight)
     this.hemi.groundColor.copy(c.groundLight)
-    this.hemi.intensity = c.hemi * dim
+    this.hemi.intensity = c.hemi * lit
     this.renderer.toneMappingExposure = c.exposure * (1 - dread * 0.18)
 
     const beat = 0.75 + 0.25 * Math.sin(time * 1.3)
@@ -787,8 +796,8 @@ export class World {
 
     const grass = this.grassMaterial.uniforms
     grass.uTime.value = time
-    this.light.copy(c.skyLight).multiplyScalar(0.6 * c.hemi).add(this.tmp.copy(c.sun).multiplyScalar(0.11 * c.sunPower)).multiplyScalar(dim)
-    this.shine.copy(c.sun).multiplyScalar(0.3 * c.sunPower * dim)
+    this.light.copy(c.skyLight).multiplyScalar(0.6 * c.hemi).add(this.tmp.copy(c.sun).multiplyScalar(0.11 * c.sunPower)).multiplyScalar(lit)
+    this.shine.copy(c.sun).multiplyScalar(0.3 * c.sunPower * lit)
     for (let i = 0; i < 4; i++) {
       const h = heroes[i]
       if (h) this.heroUniform[i].set(h.x, h.z, 1)
