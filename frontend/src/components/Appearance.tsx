@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { css, mix, moodAt } from '../scene/mood'
 import {
   setStylePreference,
   setThemePreference,
@@ -7,13 +8,16 @@ import {
   type StylePreference,
   type ThemePreference,
 } from '../theme'
+import { AppearanceIcon } from './icons'
 import './Appearance.css'
 
 const STYLES: { value: StylePreference; name: string; desc: string }[] = [
-  { value: 'ink', name: '墨與陽', desc: '宣紙與墨，乾淨俐落' },
-  { value: 'doodle', name: '塗鴉', desc: '手畫線條，筆記本與黑板' },
+  { value: 'ink', name: '墨與陽', desc: '白紙墨字，一點日頭的橘紅' },
+  { value: 'bloom', name: '花季', desc: '陽明山的櫻花與夜櫻' },
+  { value: 'porcelain', name: '青花', desc: '白釉鈷藍，藍釉描金' },
   { value: 'mist', name: '山嵐', desc: '霧灰與松綠，安靜耐看' },
-  { value: 'sticker', name: '貼紙', desc: '點點紙、粗黑框，一張張貼上去' },
+  { value: 'doodle', name: '塗鴉', desc: '手畫線條，筆記本與黑板' },
+  { value: 'sticker', name: '貼紙', desc: '粗框白邊，一張張貼上去' },
 ]
 
 const THEMES: { value: ThemePreference; icon: string; label: string }[] = [
@@ -23,32 +27,49 @@ const THEMES: { value: ThemePreference; icon: string; label: string }[] = [
 ]
 
 const HINTS: Record<StylePreference, { light: string; dark: string }> = {
-  ink: { light: '亮色是宣紙上的墨', dark: '深色是夜裡的餘燼' },
-  doodle: { light: '亮色是方格筆記本上的原子筆和螢光筆', dark: '深色是黑板上的粉筆' },
+  ink: { light: '亮色是白紙上的墨', dark: '深色是深藍的夜' },
+  bloom: { light: '亮色是滿山的櫻花', dark: '深色是夜櫻' },
+  porcelain: { light: '亮色是白釉上的青花', dark: '深色是描金的藍釉' },
   mist: { light: '亮色是清晨起霧的山', dark: '深色是入夜的山谷' },
-  sticker: { light: '亮色是奶油色點點紙上的貼紙', dark: '深色是黑卡紙上的貼紙' },
+  doodle: { light: '亮色是方格筆記本上的原子筆和螢光筆', dark: '深色是墨綠黑板上的粉筆' },
+  sticker: { light: '亮色是天藍點點底紙上的貼紙', dark: '深色是深藍底紙上的貼紙' },
 }
 
 /** 滑鼠按著色票移動超過這麼多 px 才算拖曳，不然就是點一下 */
 const DRAG_START = 8
 
-/** 色票的縮圖：data-preview 會把那個風格＋深淺的變數套在縮圖上（index.css） */
-function Thumb({ preview }: { preview: string }) {
+/** 縮圖裡太陽有多高（度）：亮色挑最像那個風格的一刻，深色都是夜裡 */
+const THUMB_SUN: Record<StylePreference, number> = { ink: 2, bloom: 14, porcelain: 25, mist: 14, doodle: 25, sticker: 25 }
+
+/**
+ * 色票的縮圖：首頁風景的小模型，天空和山的顏色跟真的一樣（scene/mood.ts）。
+ * data-preview 會把那個風格＋深淺的變數套在縮圖上（index.css），底下的頁面、按鈕和字型用的是它們
+ */
+function Thumb({ style, dark }: { style: StylePreference; dark: boolean }) {
+  const mood = moodAt(style, dark ? -16 : THUMB_SUN[style])
+  const vars = {
+    '--thumb-sky': `linear-gradient(${css(mood.top)}, ${css(mood.mid)} 40%, ${css(mood.low)} 72%)`,
+    '--thumb-orb': css(mood.light),
+    '--thumb-far': css(mix(mood.haze, mood.rock, 0.25)),
+    '--thumb-near': css(mix(mood.haze, mood.rock, 0.7)),
+  } as CSSProperties
   return (
-    <span className="appearance-thumb" data-preview={preview} aria-hidden="true">
-      <span className="thumb-bar">
-        <b>歐陽天地</b>
+    <span
+      className={`appearance-thumb ${dark ? 'is-night' : ''}`}
+      data-preview={`${style}-${dark ? 'dark' : 'light'}`}
+      style={vars}
+      aria-hidden="true"
+    >
+      <i className="thumb-orb" />
+      <b className="thumb-name">歐陽</b>
+      <svg className="thumb-hills" viewBox="0 0 120 40" preserveAspectRatio="none">
+        <path d="M-2 24L14 16L24 20L40 7L50 13L60 4L74 15L88 11L104 21L122 17V42H-2Z" />
+        <path d="M-2 31L18 25L36 30L58 20L76 28L96 23L122 30V42H-2Z" />
+      </svg>
+      <span className="thumb-page">
         <i />
         <i />
       </span>
-      <span className="thumb-title">
-        小<span className="thumb-mark">天地</span>
-      </span>
-      <span className="thumb-cards">
-        <span />
-        <span />
-      </span>
-      <span className="thumb-button">按鈕</span>
     </span>
   )
 }
@@ -148,7 +169,7 @@ export default function Appearance() {
         title={`外觀：${styleName}・${themeLabel}`}
         onClick={place}
       >
-        <span aria-hidden="true">🎨</span>
+        <AppearanceIcon />
         <span className="appearance-label">外觀</span>
       </button>
 
@@ -200,7 +221,7 @@ export default function Appearance() {
                     checked={style === s.value}
                     onChange={(e) => setStylePreference(s.value, centerOf(e.currentTarget.parentElement!))}
                   />
-                  <Thumb preview={`${s.value}-${mode}`} />
+                  <Thumb style={s.value} dark={dark} />
                   <span className="appearance-option-text">
                     <strong>{s.name}</strong>
                     <small>{s.desc}</small>

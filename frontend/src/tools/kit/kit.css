@@ -1,0 +1,297 @@
+/* ---- 小工具共用的版面（kit/ui.tsx） ---- */
+
+/* 每個工具最外層：直的排，間距一致 */
+.kit {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.kit .card {
+  margin-top: 0;
+  min-width: 0;
+}
+.kit h2 {
+  margin: 8px 0 0;
+  font-size: 18px;
+}
+.kit p {
+  margin: 0;
+}
+.kit section > h2 + .kit-stats {
+  margin-top: 8px;
+}
+.kit textarea {
+  resize: vertical;
+  width: 100%;
+  min-height: 6em;
+}
+
+/* 夠寬時左右兩欄：左邊是成品，右邊是設定；窄的時候上下排 */
+.kit-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@container (min-width: 760px) {
+  .kit-split {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+  .kit-split.even {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.kit-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* 切換模式 */
+.kit-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kit-tabs button {
+  flex: 1 1 auto;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-h);
+  white-space: nowrap;
+}
+.kit-tabs button.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* 小選項 */
+.kit-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+button.kit-chip {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-h);
+  font-size: 14px;
+}
+button.kit-chip:hover {
+  border-color: var(--accent);
+}
+button.kit-chip.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  /* 底色也帶了主色，字要再深一點才清楚（四種風格深淺色都有 5.5 以上） */
+  color: color-mix(in srgb, var(--accent) 70%, var(--text-h));
+}
+
+.kit-check {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 40px;
+  font-size: 16px;
+  color: var(--text-h);
+  cursor: pointer;
+}
+.kit-check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+.kit-check > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 按鈕排：窄螢幕平均分 */
+.kit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.kit-message {
+  font-size: 14px;
+  color: var(--ok);
+}
+@media (max-width: 480px) {
+  .kit-actions > button {
+    flex: 1 1 auto;
+  }
+}
+
+/* 數字格 */
+.kit-stats {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+.kit-stats li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.kit-stats strong {
+  color: var(--text-h);
+  font-size: 22px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.kit-stats .muted {
+  font-size: 13px;
+}
+.kit-stat-label {
+  font-size: 14px;
+}
+
+/* 結果文字：可以選取、會換行 */
+.kit-out {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text-h);
+  font-size: 17px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* 放畫面的舞台：畫布、插圖 */
+.kit-stage {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.kit-stage > canvas,
+.kit-stage > svg {
+  display: block;
+  width: 100%;
+}
+.kit-preview {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 8px;
+}
+
+.kit-hero {
+  font-size: clamp(32px, 9cqi, 64px);
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--text-h);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* 選圖片 */
+.kit-photo {
+  position: relative;
+  display: grid;
+  gap: 8px;
+}
+
+/* 蓋住整個畫面 */
+.kit-full {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text-h);
+  outline: none;
+}
+button.kit-full-close {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  right: calc(12px + env(safe-area-inset-right, 0px));
+  z-index: 2;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 30%, transparent);
+  color: inherit;
+}
+
+/* 結尾的補充說明 */
+.kit-notes {
+  font-size: 14px;
+}
+.kit-notes ul {
+  margin: 0;
+  padding-left: 20px;
+}
+.kit-notes li + li {
+  margin-top: 4px;
+}
+
+/* 錄音 */
+.kit-record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  min-height: 92px;
+  padding: 0 12px;
+  color: var(--text-h);
+}
+button.kit-mic,
+button.kit-mic:hover {
+  flex: none;
+  width: 68px;
+  height: 68px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--danger);
+  color: var(--on-accent);
+  font-size: 28px;
+  transition: box-shadow 0.08s;
+}
+button.kit-mic.on {
+  background: color-mix(in srgb, var(--danger) 70%, var(--stone-black));
+}
+
+/* 波形 */
+.kit-wave {
+  display: block;
+  width: 100%;
+  height: 84px;
+  border-radius: 10px;
+  background: var(--cell);
+}
+
+/* 花季和青花：小格子跟共用的 .card 一樣的圓角和影子（花季是帶粉的淡影，青花是裡面多一圈細線） */
+:root:is([data-style='bloom'], [data-style='porcelain']) :is(.kit-stats li, .kit-out) {
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+:root:is([data-style='bloom'], [data-style='porcelain']) .kit-stage {
+  border-radius: var(--radius-card);
+}

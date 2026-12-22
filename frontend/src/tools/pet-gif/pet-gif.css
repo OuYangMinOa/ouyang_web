@@ -1,0 +1,12 @@
+.pet-view {
+  display: block;
+  width: min(380px, 100%);
+  aspect-ratio: 1;
+  margin-inline: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: repeating-conic-gradient(var(--cell-alt) 0 25%, var(--surface) 0 50%) 0 0 / 24px 24px;
+}
+.pet-view.over {
+  outline: 3px dashed var(--accent);
+}

@@ -1,0 +1,128 @@
+.gacha-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.gacha-result .kit-hero {
+  color: var(--accent);
+}
+.gacha-figure {
+  margin: 0;
+}
+.gacha-figure figcaption {
+  margin-bottom: 4px;
+  color: var(--text-h);
+  font-weight: 600;
+}
+.gacha-chart {
+  position: relative;
+  min-height: 230px;
+}
+.gacha-chart svg {
+  display: block;
+  touch-action: pan-y;
+}
+.gacha-chart text {
+  fill: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.gacha-chart text.strong {
+  fill: var(--text-h);
+  font-weight: 600;
+  /* 蓋在長條上時才看得清楚 */
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.gacha-line {
+  stroke: var(--border);
+}
+.gacha-axis {
+  stroke: color-mix(in srgb, var(--text) 50%, transparent);
+}
+.gacha-bar {
+  fill: color-mix(in srgb, var(--text) 34%, var(--bg));
+}
+.gacha-bar.later {
+  fill: var(--accent);
+}
+.gacha-bar.hover {
+  filter: brightness(1.2);
+}
+.gacha-ref {
+  stroke: var(--text);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+.gacha-me {
+  stroke: var(--text-h);
+  stroke-width: 2;
+}
+.gacha-dot {
+  fill: var(--text-h);
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+.gacha-hit {
+  fill: transparent;
+}
+.gacha-tip {
+  position: absolute;
+  top: 44px;
+  width: 208px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 14px;
+  pointer-events: none;
+}
+.gacha-tip strong {
+  color: var(--text-h);
+}
+
+/* 扭蛋 */
+.gacha-machine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.gacha-balls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 118px;
+}
+.gacha-ball {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border: 2px solid color-mix(in srgb, var(--stone-black) 30%, transparent);
+  border-radius: 50%;
+  background: linear-gradient(var(--c) 50%, var(--stone-white) 50%);
+  animation: gacha-drop 0.35s cubic-bezier(0.3, 1.5, 0.5, 1) backwards;
+}
+.gacha-ball.hit {
+  width: 62px;
+  height: 62px;
+  border-color: var(--accent);
+  background: radial-gradient(circle at 35% 30%, var(--stone-white), var(--lot-9) 75%);
+  color: var(--accent);
+  font-size: 32px;
+  box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+@keyframes gacha-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-46px);
+  }
+}

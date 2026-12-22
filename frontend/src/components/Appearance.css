@@ -1,5 +1,5 @@
 /* 頁首右上角的「外觀」按鈕和面板（components/Appearance.tsx），最後面是換外觀時的轉場。
-   框線、圓角、陰影用 index.css 的 --line、--stroke、--radius-* 變數，四種風格會自動長得不一樣 */
+   框線、圓角、陰影用 index.css 的 --line、--stroke、--radius-* 變數，六種風格會自動長得不一樣 */
 
 .appearance-button {
   display: inline-flex;
@@ -30,7 +30,7 @@
   inset: auto;
   top: var(--panel-top, 64px);
   right: var(--panel-right, 16px);
-  width: min(400px, 100vw - 32px);
+  width: min(520px, 100vw - 32px);
   margin: 0;
   box-sizing: border-box;
   padding: 0;
@@ -117,11 +117,11 @@
   pointer-events: none;
 }
 
-/* ---- 風格：一種一張色票，兩張一排 ---- */
+/* ---- 風格：一種一張色票，三張一排 ---- */
 
 .appearance-styles {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 .appearance-option {
@@ -191,129 +191,143 @@
   display: grid;
 }
 
-/* 縮圖：自己帶著那個風格＋深淺的變數，只用變數畫，所以永遠是那個風格的樣子 */
+/* 縮圖：首頁風景的小模型。自己帶著那個風格＋深淺的變數，天空和山的顏色由 Appearance.tsx 寫在 --thumb-*。
+   裡面的大小都用 cqw（縮圖寬度的百分比），手機上縮小了比例也一樣 */
 .appearance-thumb {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  --thumb-ink: var(--on-sky-dark);
+  container-type: inline-size;
+  position: relative;
+  display: block;
   aspect-ratio: 16 / 10;
   box-sizing: border-box;
-  padding: 7px 10px;
   overflow: hidden;
   border: var(--stroke) solid var(--line);
-  border-radius: var(--radius-card);
+  border-radius: 8px;
+  background: var(--thumb-sky);
+  text-shadow: none;
+}
+.appearance-thumb.is-night {
+  --thumb-ink: var(--on-sky-light);
+}
+.thumb-orb {
+  position: absolute;
+  top: 6cqw;
+  right: 4cqw;
+  width: 14cqw;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--thumb-orb) 55%, white);
+}
+.is-night .thumb-orb {
+  background: var(--moon);
+}
+.thumb-name {
+  position: absolute;
+  inset: 7cqw 0 auto;
+  font: 900 27cqw/1.1 var(--serif);
+  text-align: center;
+  color: var(--thumb-ink);
+}
+.thumb-hills {
+  position: absolute;
+  left: 0;
+  bottom: 24%;
+  width: 100%;
+  height: 42%;
+}
+.thumb-hills path {
+  fill: var(--thumb-far);
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+.thumb-hills path + path {
+  fill: var(--thumb-near);
+}
+/* 山坡下面是頁面：一行字和一顆按鈕 */
+.thumb-page {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  gap: 8cqw;
+  height: 26%;
+  padding: 0 8cqw;
   background-color: var(--bg);
   background-image: var(--paper);
   background-size: var(--paper-size-sm);
-  color: var(--text);
-  font: 11px/1.2 var(--sans);
-  text-shadow: var(--chalk);
 }
-.thumb-bar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-bottom: 5px;
-  border-bottom: var(--stroke) solid var(--line);
-  color: var(--text-h);
-}
-.thumb-bar b {
-  margin-right: auto;
-  font: 600 11px var(--serif);
-}
-.thumb-bar i {
-  width: 16px;
-  height: 9px;
-  box-sizing: border-box;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-}
-.thumb-title {
-  font: 900 17px/1.15 var(--serif);
-  color: var(--text-h);
-}
-.thumb-mark {
-  background-image: var(--marker-bg);
-  background-repeat: no-repeat;
-  background-size: 100% 55%;
-  background-position: 0 88%;
-}
-.thumb-cards {
+.thumb-page i {
   flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 9px;
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 45%, transparent);
 }
-.thumb-cards span {
-  border: var(--stroke) solid var(--line);
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  box-shadow: var(--shadow-card);
-}
-.thumb-button {
-  align-self: flex-start;
-  padding: 1px 10px;
+.thumb-page i:last-child {
+  flex: 0 0 24cqw;
+  height: 9cqw;
   border-radius: var(--radius-ctl);
   background: var(--accent);
-  color: var(--on-accent);
-  text-shadow: none;
 }
-[data-preview^='ink'] .thumb-mark,
-[data-preview^='mist'] .thumb-mark {
-  color: var(--accent);
+/* 花季：天空角落三朵櫻花 */
+[data-preview^='bloom'].appearance-thumb::before {
+  content: '';
+  position: absolute;
+  top: 2cqw;
+  left: 2cqw;
+  width: 32cqw;
+  height: 26cqw;
+  background: var(--cherry-3);
+  -webkit-mask:
+    var(--blossom) 0 0 / 15cqw 15cqw no-repeat,
+    var(--blossom) 13cqw 4cqw / 11cqw 11cqw no-repeat,
+    var(--blossom) 3cqw 14cqw / 10cqw 10cqw no-repeat;
+  mask:
+    var(--blossom) 0 0 / 15cqw 15cqw no-repeat,
+    var(--blossom) 13cqw 4cqw / 11cqw 11cqw no-repeat,
+    var(--blossom) 3cqw 14cqw / 10cqw 10cqw no-repeat;
 }
-/* 山嵐的縮圖：站名跟真的一樣是細一點的明體，標題是黑體 */
-[data-preview^='mist'] .thumb-bar b {
+[data-preview^='mist'] .thumb-name {
   font-family: var(--display);
-  letter-spacing: 0.06em;
+  font-weight: 600;
+  font-size: 23cqw;
+  letter-spacing: 0.1em;
+  text-indent: 0.1em;
 }
-[data-preview^='mist'] .thumb-title {
-  font-weight: 700;
-}
-/* 縮圖裡的站名和名字跟真的一樣用手寫的芫荽 */
-[data-preview^='doodle'] .thumb-bar b,
-[data-preview^='doodle'] .thumb-title {
+[data-preview^='doodle'] .thumb-name {
   font-family: var(--hand);
   font-weight: 400;
 }
-[data-preview^='doodle'] .thumb-cards span:first-child {
-  rotate: -0.7deg;
+[data-preview^='doodle'] .thumb-hills path {
+  stroke: var(--pen);
+  stroke-width: 1.2;
 }
-[data-preview^='doodle'] .thumb-cards span:last-child {
-  rotate: 0.7deg;
+[data-preview^='doodle']:not(.is-night) .thumb-orb {
+  border: 1.5px solid var(--drawn-line);
+  background: var(--sun-face);
 }
-[data-preview^='doodle'] .thumb-button {
-  border: 2px solid var(--pen);
-  box-shadow: var(--shadow-ctl);
+[data-preview^='doodle'] .thumb-page i:last-child {
+  border: 1.5px solid var(--pen);
 }
-/* 貼紙的縮圖：站名是一張橘色小貼紙，標題底下錯開一層橘，卡片和按鈕有實心的影子 */
-[data-preview^='sticker'] .thumb-bar {
-  border-bottom: 1.5px dashed var(--border);
+[data-preview^='sticker'] .thumb-name {
+  color: var(--pop);
+  -webkit-text-stroke: 4px white;
+  paint-order: stroke fill;
+  filter: drop-shadow(-1.5px 2px 0 var(--cut-line)) drop-shadow(1px -1px 0 var(--cut-line));
 }
-[data-preview^='sticker'] .thumb-bar b {
-  padding: 0 4px;
+[data-preview^='sticker'] .thumb-hills path {
+  stroke: var(--cut-line);
+  stroke-width: 1.5;
+}
+[data-preview^='sticker'].is-night .thumb-hills path {
+  stroke: white;
+}
+[data-preview^='sticker']:not(.is-night) .thumb-orb {
+  border: 1.5px solid var(--cut-line);
+  background: var(--sun-face);
+}
+[data-preview^='sticker'] .thumb-page i:last-child {
   border: 1.5px solid var(--ink);
-  border-radius: 5px;
   background: var(--pop);
-  color: var(--on-pop);
-  font-weight: 900;
-  font-size: 10px;
-  rotate: -3deg;
-}
-[data-preview^='sticker'] .thumb-title {
-  text-shadow: -1.5px 2px 0 var(--pop);
-}
-[data-preview^='sticker'] .thumb-cards span {
-  border-width: 1.5px;
-  border-radius: 6px;
-  box-shadow: -2px 2px 0 var(--ink-shadow);
-}
-[data-preview^='sticker'] .thumb-button {
-  border: 1.5px solid var(--ink);
-  border-radius: 6px;
-  box-shadow: -1.5px 2px 0 var(--ink-shadow);
-  font-weight: 700;
 }
 
 /* 拖曳時跟著游標的小圓貼紙：自己帶著那個風格的變數（data-preview），位置由 Appearance.tsx 用 translate 寫 */
@@ -527,13 +541,7 @@
     gap: 4px;
     padding: 6px;
   }
-  /* 縮圖壓扁一點、說明收起來，四張色票加深淺才不會佔掉大半個畫面 */
-  .appearance-thumb {
-    aspect-ratio: 2 / 1;
-    gap: 4px;
-    padding: 6px 8px;
-  }
-  .thumb-button,
+  /* 說明收起來，色票加深淺才不會佔掉大半個畫面 */
   .appearance-option-text small {
     display: none;
   }
@@ -612,6 +620,39 @@
   animation: vt-progress 0.85s cubic-bezier(0.3, 0.6, 0.3, 1) both;
 }
 
+/* 花季：一朵五瓣的花從那個點綻開 */
+:root[data-vt='bloom']::view-transition-new(root) {
+  /* 花瓣和花瓣之間有缺口，要開得比畫面大才蓋得滿 */
+  --r: calc(var(--vt-max) * var(--vt-t) * 1.5);
+  --flower:
+    radial-gradient(circle at var(--vt-x) var(--vt-y), #000 calc(var(--r) * 0.72), transparent calc(var(--r) * 0.72 + 1px)),
+    radial-gradient(circle at var(--vt-x) calc(var(--vt-y) - var(--r) * 0.56), #000 calc(var(--r) * 0.4), transparent calc(var(--r) * 0.4 + 1px)),
+    radial-gradient(circle at calc(var(--vt-x) + var(--r) * 0.533) calc(var(--vt-y) - var(--r) * 0.173), #000 calc(var(--r) * 0.4), transparent calc(var(--r) * 0.4 + 1px)),
+    radial-gradient(circle at calc(var(--vt-x) + var(--r) * 0.329) calc(var(--vt-y) + var(--r) * 0.453), #000 calc(var(--r) * 0.4), transparent calc(var(--r) * 0.4 + 1px)),
+    radial-gradient(circle at calc(var(--vt-x) - var(--r) * 0.329) calc(var(--vt-y) + var(--r) * 0.453), #000 calc(var(--r) * 0.4), transparent calc(var(--r) * 0.4 + 1px)),
+    radial-gradient(circle at calc(var(--vt-x) - var(--r) * 0.533) calc(var(--vt-y) - var(--r) * 0.173), #000 calc(var(--r) * 0.4), transparent calc(var(--r) * 0.4 + 1px));
+  -webkit-mask-image: var(--flower);
+  mask-image: var(--flower);
+  animation: vt-progress 0.85s cubic-bezier(0.35, 0.1, 0.3, 1) both;
+}
+
+/* 青花：轆轤上轉出來的弦紋，一圈粗兩圈細跟著往外擴 */
+:root[data-vt='porcelain']::view-transition-new(root) {
+  --r: calc(var(--vt-max) * var(--vt-t));
+  --rings: radial-gradient(
+    circle at var(--vt-x) var(--vt-y),
+    #000 var(--r),
+    transparent calc(var(--r) + 0.5px) calc(var(--r) + 14px),
+    #000 calc(var(--r) + 14.5px) calc(var(--r) + 22px),
+    transparent calc(var(--r) + 22.5px) calc(var(--r) + 40px),
+    #000 calc(var(--r) + 40.5px) calc(var(--r) + 43px),
+    transparent calc(var(--r) + 43.5px)
+  );
+  -webkit-mask-image: var(--rings);
+  mask-image: var(--rings);
+  animation: vt-progress 0.8s cubic-bezier(0.3, 0.5, 0.3, 1) both;
+}
+
 /* 塗鴉：拿筆由左往右塗。筆尖那一段是一條一條的斜線（還沒塗滿），後面跟著塗實 */
 :root[data-vt='doodle']::view-transition-new(root) {
   --p: calc(var(--vt-t) * 150%);
@@ -648,7 +689,7 @@
   background: radial-gradient(
     circle at var(--vt-x) var(--vt-y),
     #fff calc(var(--r) + 5px),
-    #1f1a14 calc(var(--r) + 5.5px)
+    #16203c calc(var(--r) + 5.5px)
   );
 }
 :root[data-vt='sticker']::view-transition-new(root) {

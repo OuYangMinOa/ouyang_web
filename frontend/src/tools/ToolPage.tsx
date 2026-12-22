@@ -1,11 +1,17 @@
-import { Suspense } from 'react'
+import { Suspense, useEffect } from 'react'
 import { Link, useParams } from 'react-router'
+import { rememberTool } from './recent'
 import { findTool } from './registry'
+import ToolBoundary from './ToolBoundary'
 import './tools.css'
 
 export default function ToolPage() {
   const { id } = useParams()
   const tool = findTool(id)
+
+  useEffect(() => {
+    if (tool) rememberTool(tool.id)
+  }, [tool])
 
   if (!tool) {
     return (
@@ -27,10 +33,12 @@ export default function ToolPage() {
           <span aria-hidden="true">{tool.icon}</span> {tool.name}
         </h1>
       </div>
-      <Suspense fallback={<p className="muted">載入中…</p>}>
-        {/* key：從一個工具切到另一個時整個重來，不沿用狀態 */}
-        <Tool key={tool.id} />
-      </Suspense>
+      {/* key：從一個工具切到另一個時整個重來，不沿用狀態 */}
+      <ToolBoundary key={tool.id}>
+        <Suspense fallback={<p className="muted">載入中…</p>}>
+          <Tool />
+        </Suspense>
+      </ToolBoundary>
     </>
   )
 }

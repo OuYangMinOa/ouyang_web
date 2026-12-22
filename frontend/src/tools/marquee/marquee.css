@@ -1,0 +1,38 @@
+.marquee-screen {
+  display: block;
+  width: 100%;
+  height: clamp(110px, 24cqi, 220px);
+  border-radius: 12px;
+  background: var(--crt-bg);
+}
+.marquee-full .marquee-screen {
+  height: 100%;
+  border-radius: 0;
+}
+.marquee-full .kit-full-close {
+  opacity: 0.35;
+}
+.marquee-form {
+  display: flex;
+  gap: 8px;
+}
+.marquee-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.marquee-colors button,
+.marquee-colors button:hover {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
+.marquee-colors button.rainbow {
+  background: conic-gradient(var(--tet-7), var(--tet-3), var(--tet-4), var(--tet-5), var(--tet-1), var(--tet-2), var(--tet-6), var(--tet-7));
+}
+.marquee-colors button.active {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

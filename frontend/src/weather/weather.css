@@ -420,9 +420,6 @@ path.tc-point.tc-level-none {
 
 /* ---- 首頁的颱風區 ---- */
 
-.typhoon-home {
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--danger) 6%, transparent), transparent 60%);
-}
 .typhoon-home-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);

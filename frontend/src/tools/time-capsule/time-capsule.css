@@ -1,0 +1,94 @@
+.tc-names {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+.kit .tc-text {
+  min-height: 12em;
+  font-size: 17px;
+  line-height: 1.8;
+}
+.tc-sealed {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.tc-sealed > span {
+  font-size: 64px;
+  line-height: 1.1;
+}
+.tc-sealed .kit-actions {
+  justify-content: center;
+}
+.tc-look {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 8px;
+  color: var(--accent);
+}
+button.tc-can,
+button.tc-can:hover {
+  height: auto;
+  padding: 10px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 110px;
+  line-height: 1.1;
+}
+.tc-can.shake {
+  animation: tc-shake 0.4s;
+}
+.tc-left {
+  color: var(--text-h);
+  font-size: 20px;
+}
+.tc-left strong {
+  color: var(--accent);
+  font-size: 52px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+/* 信紙：有橫線的紙 */
+.tc-letter {
+  padding: 34px clamp(18px, 6cqi, 56px);
+  border: 1px solid var(--sheet-line);
+  border-radius: 6px;
+  background: repeating-linear-gradient(transparent 0 35px, var(--sheet-line) 35px 36px) 0 34px var(--sheet);
+  color: var(--sheet-ink);
+  font-family: var(--hand, var(--serif));
+  font-size: 20px;
+  line-height: 36px;
+  animation: tc-open 0.8s cubic-bezier(0.2, 1, 0.3, 1);
+}
+.tc-letter .tc-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tc-letter .tc-from {
+  margin-top: 36px;
+  text-align: right;
+}
+@keyframes tc-shake {
+  25% {
+    transform: rotate(-9deg);
+  }
+  60% {
+    transform: rotate(7deg);
+  }
+}
+@keyframes tc-open {
+  from {
+    opacity: 0;
+    transform: translateY(30px) scaleY(0.4);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tc-can.shake,
+  .tc-letter {
+    animation: none;
+  }
+}

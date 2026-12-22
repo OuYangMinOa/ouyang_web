@@ -1,0 +1,62 @@
+.ou-input {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+.ou-input input {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.ou-input select {
+  width: 100%;
+  min-width: 0;
+}
+.ou-news {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.ou-news p {
+  color: var(--text-h);
+  font-size: 19px;
+  line-height: 1.7;
+}
+.ou-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
+  gap: 10px;
+}
+.ou-list li {
+  display: grid;
+}
+.ou-list button,
+.ou-list button:hover {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  padding: 12px 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 400;
+  white-space: normal;
+}
+.ou-list button:hover {
+  border-color: var(--accent);
+}
+.ou-icon {
+  font-size: 30px;
+  line-height: 1.3;
+}
+.ou-list strong {
+  color: var(--text-h);
+  font-size: 21px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}

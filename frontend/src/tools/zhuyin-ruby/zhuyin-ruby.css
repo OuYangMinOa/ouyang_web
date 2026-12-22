@@ -1,0 +1,70 @@
+.ruby-page {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 6px;
+  padding: 22px clamp(14px, 4cqi, 30px);
+  border: 1px solid var(--sheet-line);
+  border-radius: 8px;
+  background: var(--sheet);
+  color: var(--sheet-ink);
+}
+.ruby-run {
+  display: inline-flex;
+  align-items: center;
+}
+.ruby-break {
+  flex-basis: 100%;
+  height: 0;
+}
+.ruby-char,
+button.ruby-char,
+button.ruby-char:hover {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  transform: none;
+}
+button.ruby-char,
+button.ruby-char:hover {
+  border-bottom: 2px dotted var(--sheet-red);
+}
+.ruby-hanzi {
+  font-family: var(--serif);
+  font-size: 34px;
+  line-height: 1.2;
+}
+.ruby-sound {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin: 0 7px 0 1px;
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.02;
+}
+.ruby-symbols {
+  display: flex;
+  flex-direction: column;
+}
+.ruby-dot {
+  position: absolute;
+  top: -10px;
+  left: 0;
+  font-size: 14px;
+}
+.ruby-tone {
+  position: absolute;
+  right: -7px;
+  bottom: 3px;
+  font-size: 13px;
+}

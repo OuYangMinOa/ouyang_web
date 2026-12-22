@@ -1,12 +1,14 @@
 // 外觀偏好存在 localStorage，分成兩個獨立的選擇：
 // - 深淺（theme）：跟隨系統／亮色／深色 → <html data-theme>，跟隨系統時不設
-// - 風格（style）：墨與陽／塗鴉／山嵐／貼紙 → <html data-style>，墨與陽是預設、不設
+// - 風格（style）：墨與陽／花季／青花／山嵐／塗鴉／貼紙 → <html data-style>，墨與陽是預設、不設
 // index.html 裡有一段同樣邏輯的 inline script，在畫面出來前先套用，避免閃一下
 import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 
 export type ThemePreference = 'system' | 'light' | 'dark'
-export type StylePreference = 'ink' | 'doodle' | 'mist' | 'sticker'
+/** 順序就是外觀設定裡色票的順序。加一種的時候 index.html 的 inline script 也要認得它 */
+export const STYLE_IDS = ['ink', 'bloom', 'porcelain', 'mist', 'doodle', 'sticker'] as const
+export type StylePreference = (typeof STYLE_IDS)[number]
 /** 畫面上的一個點（clientX／clientY），新的外觀從這裡暈開 */
 export type Origin = { x: number; y: number }
 
@@ -41,7 +43,7 @@ function readTheme(): ThemePreference {
 
 function readStyle(): StylePreference {
   const value = read(STYLE_KEY)
-  return value === 'doodle' || value === 'mist' || value === 'sticker' ? value : 'ink'
+  return STYLE_IDS.find((id) => id === value) ?? 'ink'
 }
 
 // 存不進 localStorage 時，這次開著的畫面還是照選的走
@@ -72,7 +74,7 @@ function applyToRoot() {
   if (style === 'ink') {
     delete root.dataset.style
   } else {
-    // 山嵐用的是本來就載入的字，只有塗鴉要另外下載
+    // 其他風格用的都是本來就載入的字，只有塗鴉要另外下載
     if (style === 'doodle') loadDoodleFont()
     root.dataset.style = style
   }
@@ -82,7 +84,8 @@ function applyToRoot() {
 // ---- 換外觀的轉場 ----
 // 用 View Transitions：瀏覽器先把舊畫面拍成一張圖，新畫面從 origin 那個點蓋上去。
 // 怎麼蓋看「要換成的風格」（<html data-vt>，動畫在 components/Appearance.css）：
-// 墨與陽是墨暈開、塗鴉是用筆塗滿、山嵐是霧漫上來、貼紙是一個帶白邊黑框的圓彈開。
+// 墨與陽是墨暈開、花季是一朵花綻開、青花是轆轤上一圈一圈的弦紋、山嵐是霧漫上來、塗鴉是用筆塗滿、
+// 貼紙是一個帶白邊黑框的圓彈開。
 // 瀏覽器不支援、使用者要求減少動態，或沒給 origin（別的分頁改的）就直接換。
 
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -105,7 +108,7 @@ function change(update: () => void, origin?: Origin) {
   const transition = document.startViewTransition(() => {
     update()
     root.dataset.vt = style
-    // 馬上重畫（例如首頁的太陽換成別的），瀏覽器拍新畫面時才是換好的樣子
+    // 馬上重畫（例如首頁的風景換一種畫法），瀏覽器拍新畫面時才是換好的樣子
     flushSync(applyToRoot)
   })
   const done = () => {
@@ -135,7 +138,7 @@ export function setStylePreference(preference: StylePreference, origin?: Origin)
   }, origin)
 }
 
-// ---- 讓元件跟著外觀重畫（例如首頁的太陽） ----
+// ---- 讓元件跟著外觀重畫（例如首頁的風景） ----
 
 export type Appearance = {
   style: StylePreference

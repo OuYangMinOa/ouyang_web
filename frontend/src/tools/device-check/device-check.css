@@ -1,0 +1,188 @@
+.dc-room {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.dc-room > button {
+  justify-self: start;
+}
+button.dc-pure,
+button.dc-pure:hover {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--stone-white);
+  font-size: 20px;
+  filter: none;
+  transform: none;
+}
+.dc-touch canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+button.dc-end {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.dc-keys {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--cell);
+  opacity: 0.6;
+}
+.dc-keys.on {
+  opacity: 1;
+}
+.dc-keys > div {
+  display: flex;
+  gap: 4px;
+}
+.dc-keys span {
+  display: grid;
+  flex: 1 1 0;
+  place-items: center;
+  min-width: 0;
+  height: clamp(24px, 6cqi, 42px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-h);
+  font-size: clamp(8px, 2cqi, 14px);
+}
+.dc-keys .seen {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 26%, var(--surface));
+}
+.dc-keys .held {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.dc-speakers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.dc-speakers button {
+  min-height: 72px;
+}
+.dc-speakers button:last-child {
+  grid-column: 1 / -1;
+  min-height: 48px;
+}
+
+.dc-meter {
+  display: flex;
+  gap: 3px;
+  height: 54px;
+}
+.dc-meter i {
+  flex: 1;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+}
+.dc-meter .on,
+.dc-meter .peak {
+  background: var(--ok);
+}
+.dc-meter .hot.on,
+.dc-meter .hot.peak {
+  background: var(--danger);
+}
+
+.dc-pad {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  min-height: 190px;
+  border: 2px dashed var(--border);
+  border-radius: 12px;
+  background: var(--cell);
+  color: var(--text-h);
+  user-select: none;
+  touch-action: manipulation;
+}
+.dc-pad span:not(:first-child) {
+  opacity: 0.8;
+  font-size: 14px;
+}
+.dc-pad .bad {
+  color: color-mix(in srgb, var(--danger) 70%, var(--text-h));
+  font-weight: 700;
+}
+
+.kit .dc-hz {
+  color: var(--accent);
+}
+.dc-balls {
+  display: block;
+  width: 100%;
+  height: 210px;
+  border-radius: 10px;
+  background: var(--cell);
+}
+
+/* 擦螢幕：全黑才看得到灰塵，跟主題無關 */
+.kit-full.dc-wipe {
+  display: grid;
+  place-items: end center;
+  padding-bottom: 12vh;
+  background: #000;
+  touch-action: none;
+}
+button.dc-hold,
+button.dc-hold:hover {
+  min-height: 56px;
+  padding: 0 26px;
+  border: 1px solid #333;
+  border-radius: 99px;
+  background: linear-gradient(to right, #555 calc(var(--p) * 100%), #000 0);
+  box-shadow: none;
+  color: #999;
+  user-select: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+
+.dc-level {
+  position: relative;
+  justify-self: center;
+  width: min(100%, 260px);
+  aspect-ratio: 1;
+  border: 3px solid var(--text-h);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--lot-3) 30%, var(--surface));
+  container-type: inline-size;
+}
+.dc-level::after {
+  content: '';
+  position: absolute;
+  inset: 37%;
+  border: 2px solid var(--text-h);
+  border-radius: 50%;
+}
+.dc-level i {
+  position: absolute;
+  inset: 40%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, var(--stone-white), color-mix(in srgb, var(--lot-3) 40%, var(--stone-white)));
+  transition: transform 0.08s linear;
+}
+.dc-level.flat {
+  background: color-mix(in srgb, var(--ok) 50%, var(--surface));
+}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { PERMISSIONS } from '../api'
 import { useAuth } from '../auth'
+import { SpeechIcon } from '../components/icons'
 import { useMenu } from '../components/useMenu'
 import { fetchUnread, onChanged, type Unread } from './api'
 import { usePolling } from './util'
@@ -39,7 +40,7 @@ export default function FeedbackButton() {
   const admin = unread.admin ?? 0
   const label = (
     <>
-      <span aria-hidden="true">💬</span>
+      <SpeechIcon />
       <span className="fb-button-label">回報 / 許願</span>
     </>
   )

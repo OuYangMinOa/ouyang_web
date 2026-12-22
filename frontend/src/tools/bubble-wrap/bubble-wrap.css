@@ -1,0 +1,58 @@
+.wrap-box {
+  position: relative;
+}
+.wrap {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--sea) 60%, var(--surface));
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.wrap button,
+.wrap button:hover,
+.wrap button:active {
+  aspect-ratio: 1;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 30%, color-mix(in srgb, var(--surface) 95%, transparent) 0 9%, transparent 26%), radial-gradient(circle at 60% 66%, color-mix(in srgb, var(--surface) 80%, transparent), color-mix(in srgb, var(--splash) 38%, transparent) 72%);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--splash) 45%, transparent),
+    0 2px 4px color-mix(in srgb, var(--splash) 35%, transparent);
+  transform: none;
+}
+.wrap button.popped {
+  background:
+    linear-gradient(35deg, transparent 47%, color-mix(in srgb, var(--splash) 55%, transparent) 49% 51%, transparent 53%), linear-gradient(120deg, transparent 47%, color-mix(in srgb, var(--splash) 45%, transparent) 49% 51%, transparent 53%),
+    color-mix(in srgb, var(--splash) 14%, transparent);
+  box-shadow: inset 0 1px 3px color-mix(in srgb, var(--splash) 55%, transparent);
+  scale: 0.94;
+}
+.wrap-done {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  text-align: center;
+  animation: wrap-in 0.4s ease-out;
+}
+.wrap-done strong {
+  color: var(--text-h);
+  font-size: 22px;
+}
+@keyframes wrap-in {
+  from {
+    opacity: 0;
+  }
+}
