@@ -15,7 +15,7 @@ function LauncherPanel({ id, current, onClick }: { id: string; current?: AppInfo
   const [query, setQuery] = useState('')
   const apps = visibleApps(auth)
   const keyword = query.trim().toLowerCase()
-  const shown = keyword ? apps.filter((app) => `${app.name} ${app.blurb}`.toLowerCase().includes(keyword)) : apps
+  const shown = keyword ? apps.filter((app) => `${app.name} ${app.blurb} ${app.keywords ?? ''}`.toLowerCase().includes(keyword)) : apps
 
   return (
     <div id={id} className="menu-panel launcher-panel" onClick={onClick}>

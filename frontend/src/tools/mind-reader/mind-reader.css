@@ -1,0 +1,158 @@
+.mind-card {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+  max-width: 560px;
+  padding: 14px;
+  border: 2px solid var(--accent);
+  border-radius: 14px;
+  background: var(--card-face);
+  color: var(--card-ink);
+  text-align: center;
+  font-size: clamp(16px, 4.6cqi, 24px);
+  font-variant-numeric: tabular-nums;
+  animation: mind-deal 0.3s ease-out;
+}
+@keyframes mind-deal {
+  from {
+    opacity: 0;
+    transform: translateY(20px) rotate(-2deg);
+  }
+}
+.mind-yesno {
+  max-width: 560px;
+}
+.mind-yesno button {
+  flex: 1;
+  min-height: 52px;
+  font-size: 18px;
+}
+.kit .mind-reveal {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  animation: mind-show 0.9s 0.5s ease-out backwards;
+}
+@keyframes mind-show {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+    filter: blur(8px);
+  }
+}
+.mind-secret summary {
+  min-height: 28px;
+  color: var(--text-h);
+  cursor: pointer;
+}
+.mind-secret .kit-col {
+  margin-top: 10px;
+}
+
+.mind-steps {
+  margin: 0;
+  padding-left: 24px;
+}
+.mind-center {
+  min-height: 1.6em;
+  text-align: center;
+}
+button.mind-ball,
+button.mind-ball:hover {
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 170px;
+  height: 170px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, color-mix(in srgb, var(--ww-night-text-h) 75%, transparent), transparent 26%), radial-gradient(circle at 50% 60%, var(--lot-5), var(--ww-night) 78%);
+  box-shadow: 0 14px 34px color-mix(in srgb, var(--lot-5) 40%, transparent);
+  color: var(--ww-night-text-h);
+}
+.mind-ball span {
+  font-size: 92px;
+  line-height: 1;
+  animation: mind-show 1.1s 0.3s ease-out backwards;
+}
+.mind-table {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 2px;
+  transition: opacity 0.4s;
+}
+.mind-table.dim {
+  opacity: 0.35;
+}
+.mind-table span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 2px 0;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-h);
+  font-size: clamp(16px, 4.6cqi, 22px);
+  line-height: 1.2;
+}
+.mind-table small {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.mind-piles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  max-width: 480px;
+}
+.mind-piles button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: auto;
+  padding: 10px 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--felt);
+  color: var(--on-felt);
+}
+.mind-playing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: min(84px, 100%);
+  box-sizing: border-box;
+  padding: 4px 10px;
+  border: 1px solid var(--card-edge);
+  border-radius: 8px 8px 0 0;
+  background: var(--card-face);
+  color: var(--card-ink);
+  font-size: 18px;
+  font-weight: 700;
+  animation: mind-deal 0.3s ease-out;
+}
+/* 牌疊在一起，只露出上緣；最後一張看得到全部 */
+.mind-playing:nth-last-of-type(2) {
+  min-height: 70px;
+  align-items: flex-start;
+  border-radius: 8px;
+}
+.mind-playing.red {
+  color: var(--card-red);
+}
+.mind-playing.big {
+  flex-direction: column;
+  justify-content: center;
+  width: 130px;
+  height: 180px;
+  border-radius: 12px;
+  font-size: 48px;
+  line-height: 1.1;
+}
+.mind-pile-label {
+  margin-top: 10px;
+}

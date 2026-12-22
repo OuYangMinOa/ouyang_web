@@ -1,0 +1,120 @@
+button.book {
+  align-self: center;
+  width: min(300px, 80%);
+  aspect-ratio: 3 / 4;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  box-shadow: none;
+  perspective: 1400px;
+  font-family: var(--serif);
+}
+button.book:hover,
+button.book:active {
+  transform: none;
+  box-shadow: none;
+}
+.book-inner {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.9s;
+}
+/* 打開後往右移一點，封面翻出去才不會超出畫面 */
+.book.flipping .book-inner,
+.book.open .book-inner {
+  transform: translateX(6%);
+}
+.book-page,
+.book-leaf,
+.book-cover {
+  position: absolute;
+  inset: 0;
+  border-radius: 3px 8px 8px 3px;
+}
+.book-page {
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: linear-gradient(90deg, var(--sheet-line), var(--sheet) 14%);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.25);
+  color: var(--sheet-ink);
+}
+.book-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  animation: book-ink 1.2s ease-out;
+}
+.book-answer strong {
+  font-size: 30px;
+  line-height: 1.5;
+}
+.book-answer small {
+  font-size: 15px;
+  opacity: 0.7;
+}
+@keyframes book-ink {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+  }
+}
+.book-leaf {
+  border: 1px solid var(--sheet-line);
+  background: var(--sheet);
+  opacity: 0;
+  transform-origin: 0 50%;
+}
+.book.flipping .book-leaf {
+  animation: book-flip 0.5s ease-in-out both;
+}
+@keyframes book-flip {
+  from {
+    opacity: 1;
+    transform: rotateY(0);
+  }
+  99% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: rotateY(-172deg);
+  }
+}
+.book-cover {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  border: 1px solid var(--board-line);
+  background: linear-gradient(100deg, rgb(0 0 0 / 0.28), transparent 9%), var(--card-back);
+  color: var(--lot-ink);
+  backface-visibility: hidden;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.25);
+  transform-origin: 0 50%;
+  transition: transform 0.7s ease-in-out;
+}
+.book.flipping .book-cover,
+.book.open .book-cover {
+  transform: rotateY(-170deg);
+}
+.book-title {
+  padding: 14px 8px;
+  border: 2px solid var(--chip);
+  color: var(--chip);
+  font-size: 36px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  writing-mode: vertical-rl;
+}
+.book-hint {
+  min-height: 1.6em;
+  color: var(--text-h);
+  text-align: center;
+}

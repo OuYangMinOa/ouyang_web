@@ -1,0 +1,62 @@
+.kit .excuse-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 190px;
+}
+.excuse-to {
+  text-align: center;
+  font-size: 14px;
+}
+.excuse-me,
+.excuse-them {
+  max-width: 82%;
+  padding: 10px 16px;
+  border-radius: 18px;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.excuse-me {
+  align-self: flex-end;
+  border-bottom-right-radius: 4px;
+  background: var(--accent);
+  color: var(--on-accent);
+  animation: excuse-in 0.25s ease-out;
+}
+.excuse-them {
+  align-self: flex-start;
+  border-bottom-left-radius: 4px;
+  background: var(--cell);
+  color: var(--text-h);
+  animation: excuse-in 0.25s 0.9s ease-out backwards;
+}
+@keyframes excuse-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
+.excuse-trust {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.excuse-bar {
+  flex: 1;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--cell);
+}
+.excuse-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.4s;
+}
+.excuse-trust strong {
+  min-width: 3em;
+  color: var(--text-h);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

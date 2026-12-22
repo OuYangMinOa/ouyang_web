@@ -1,0 +1,79 @@
+.paper {
+  width: min(100%, 320px);
+  align-self: center;
+  overflow: visible;
+}
+.paper path {
+  fill: var(--sheet);
+  stroke: var(--sheet-line);
+  stroke-width: 1.5;
+}
+.paper .fold {
+  fill: none;
+  stroke-width: 1;
+}
+.paper-inside path:first-child {
+  fill: color-mix(in srgb, var(--sheet-line) 60%, var(--sheet));
+}
+.paper-flap {
+  transition: transform 0.14s ease-out;
+  filter: drop-shadow(0 3px 5px rgb(0 0 0 / 0.18));
+}
+.paper-flap .on {
+  fill: color-mix(in srgb, var(--accent) 22%, var(--sheet));
+}
+.paper text {
+  fill: var(--sheet-ink);
+  font: 700 34px var(--sans);
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+.paper-peek {
+  animation: paper-peek 0.4s ease-out;
+}
+.paper-peek rect {
+  fill: var(--accent);
+}
+.paper-peek text {
+  fill: var(--on-accent);
+  font-size: 20px;
+}
+@keyframes paper-peek {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+.paper-answer {
+  min-height: 1.6em;
+  text-align: center;
+  color: var(--text-h);
+}
+.paper-times {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+.paper-times button {
+  padding: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-h);
+}
+.paper-times button.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.paper-texts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: 10px;
+}
+.paper-texts input {
+  width: 100%;
+}
+.paper-steps {
+  margin: 0;
+  padding-left: 24px;
+}

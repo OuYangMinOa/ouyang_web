@@ -1,0 +1,55 @@
+.rescue-results {
+  display: grid;
+  gap: 14px;
+}
+.rescue-results .card > * + * {
+  margin-top: 10px;
+}
+.rescue-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 6px;
+}
+.rescue-line button,
+.rescue-line button:hover {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: auto;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  line-height: 1.35;
+}
+.rescue-line button.active {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.rescue-line strong {
+  color: var(--text-h);
+  font-size: 26px;
+}
+.rescue-line small,
+.rescue-line code {
+  font-size: 13px;
+}
+.rescue-line code {
+  color: var(--accent);
+}
+.rescue-raw {
+  align-self: center;
+  color: var(--text-h);
+  font-size: 24px;
+  white-space: pre-wrap;
+}
+.rescue-big {
+  color: var(--text-h);
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+.rescue-big.code {
+  font-family: var(--mono);
+  font-size: 19px;
+}

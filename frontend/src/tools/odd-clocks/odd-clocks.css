@@ -1,0 +1,242 @@
+.oc-wall {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 46%), 1fr));
+  gap: 12px;
+}
+button.oc-card,
+button.oc-card:hover {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-h);
+  font-weight: 400;
+}
+button.oc-card:hover {
+  border-color: var(--accent);
+}
+.oc-name {
+  color: var(--text);
+  font-size: 14px;
+}
+
+/* 鐘面：裡面的大小都跟著鐘面的寬度走，放大之後不用另外寫 */
+.oc-face {
+  container-type: size;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1.15;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--cell);
+  color: var(--text-h);
+  text-align: center;
+}
+/* 不能在 .oc-face 上寫 gap：容器自己用的 cqw 是跟著更外層算的 */
+.oc-face > * + * {
+  margin-top: 4cqw;
+}
+.oc-xl {
+  font-size: 34cqw;
+  line-height: 1.1;
+}
+.oc-l {
+  font-size: 15.5cqw;
+  line-height: 1.25;
+}
+.oc-m {
+  font-size: 11.5cqw;
+  line-height: 1.25;
+}
+.oc-s {
+  max-width: 92%;
+  font-size: 7.4cqw;
+  line-height: 1.4;
+}
+.oc-serif {
+  font-family: var(--serif);
+}
+.oc-mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.oc-hand {
+  font-family: var(--hand, var(--serif));
+}
+
+.oc-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  width: 92%;
+  font-size: 8.4cqw;
+  line-height: 1.3;
+}
+.oc-grid span {
+  color: color-mix(in srgb, var(--text-h) 17%, transparent);
+  transition: color 0.4s;
+}
+.oc-grid span.on {
+  color: color-mix(in srgb, var(--accent) 70%, var(--text-h));
+  font-weight: 700;
+}
+
+.oc-dial {
+  height: 92%;
+}
+.oc-dial circle {
+  fill: var(--surface);
+  stroke: var(--text-h);
+  stroke-width: 2;
+}
+.oc-dial text {
+  fill: var(--text-h);
+  font-size: 9px;
+}
+.oc-dial line {
+  stroke: var(--text-h);
+  stroke-linecap: round;
+}
+.oc-dial .hour {
+  stroke-width: 4;
+}
+.oc-dial .minute {
+  stroke-width: 2.6;
+}
+.oc-dial .second {
+  stroke: var(--accent);
+  stroke-width: 1.2;
+}
+.oc-dial .pin {
+  fill: var(--accent);
+  stroke: none;
+}
+
+.oc-cup {
+  height: 94%;
+}
+.oc-cup .tea {
+  fill: color-mix(in srgb, var(--board) 82%, var(--stone-white));
+}
+.oc-cup .pearl {
+  fill: var(--stone-black);
+}
+.oc-cup .cup {
+  fill: none;
+  stroke: var(--text-h);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.oc-cup .lid {
+  fill: var(--accent);
+}
+.oc-cup .straw {
+  stroke: var(--lot-3);
+  stroke-width: 4;
+  stroke-linecap: round;
+  opacity: 0.85;
+}
+
+.oc-colour {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  flex: 1;
+  color: var(--stone-white);
+}
+.oc-colour.light {
+  color: var(--stone-black);
+}
+
+.oc-bits {
+  display: grid;
+  grid-template-columns: repeat(2, 11cqw) 2cqw repeat(2, 11cqw) 2cqw repeat(2, 11cqw);
+  gap: 3cqw 1.6cqw;
+}
+.oc-bits i {
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text-h) 13%, transparent);
+}
+.oc-bits i.on {
+  background: var(--accent);
+}
+
+.oc-bars {
+  display: grid;
+  gap: 5cqw;
+  width: 88%;
+  font-size: 7.4cqw;
+}
+.oc-bars span {
+  display: flex;
+  justify-content: space-between;
+}
+.oc-bars i {
+  display: block;
+  height: 5cqw;
+  margin-top: 1cqw;
+  border-radius: 99px;
+  background: linear-gradient(to right, var(--accent) calc(var(--v) * 100%), color-mix(in srgb, var(--text-h) 14%, transparent) 0);
+}
+
+.oc-prime {
+  display: grid;
+  place-content: center;
+  gap: 3cqw;
+  align-self: stretch;
+  flex: 1;
+}
+.oc-prime.on {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.oc-mars {
+  color: color-mix(in srgb, var(--lot-1) 70%, var(--text-h));
+}
+.oc-term {
+  color: color-mix(in srgb, var(--ok) 70%, var(--text-h));
+}
+.oc-roman {
+  display: grid;
+  font-size: 14cqw;
+  line-height: 1.25;
+}
+.oc-roman strong:last-child {
+  color: color-mix(in srgb, var(--accent) 70%, var(--text-h));
+}
+.oc-read {
+  font-size: 8.6cqw;
+  line-height: 1.6;
+}
+
+/* 放大 */
+.oc-full {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 20px;
+}
+.oc-big {
+  width: min(94vw, 88vh, 860px);
+}
+.oc-full .oc-face {
+  background: transparent;
+}
+.oc-full p {
+  max-width: 34em;
+  margin: 0;
+  color: var(--text);
+  text-align: center;
+}

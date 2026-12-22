@@ -194,6 +194,19 @@
   --ct-bystander: #68727d;
   --ct-traitor: #9f1239;
   --ct-ink: #fffaf3;
+  /* 小工具的螢幕（終端機、跑馬燈）：本來就是黑的，深淺和風格都不太變 */
+  --crt-bg: #0d1210;
+  --crt-text: #7ee787;
+  --crt-dim: #4c7a58;
+  --crt-amber: #f2b84b;
+  --crt-blue: #79c0ff;
+  --crt-red: #ff7b72;
+  --crt-white: #e8eef2;
+  /* 小工具的紙（籤詩、農民曆、稿紙、信）：底色、字、線，每種風格一組；red 是印章和重點 */
+  --sheet: #faf6ea;
+  --sheet-ink: #241f18;
+  --sheet-line: #d8ceb6;
+  --sheet-red: #b02c1a;
   /* 數字合併：盤面、空格，方塊 2、4、8…2048 各一色（再大都用第 12 色），
      以及方塊上的字色，分五段：a 是 2～8、b 是 16～64、c 是 128～256、d 是 512～2048、e 是更大的 */
   --mg-board: #c6d0d8;
@@ -403,6 +416,17 @@
     --ct-bystander: #7f8aa0;
     --ct-traitor: #fb7185;
     --ct-ink: #100e0c;
+    --crt-bg: #060a08;
+    --crt-text: #7ee787;
+    --crt-dim: #477253;
+    --crt-amber: #f2b84b;
+    --crt-blue: #79c0ff;
+    --crt-red: #ff7b72;
+    --crt-white: #e8eef2;
+    --sheet: #28304a;
+    --sheet-ink: #f3eee0;
+    --sheet-line: #56617f;
+    --sheet-red: #ff9179;
     --mg-board: #151b2d;
     --mg-slot: #222a41;
     --mg-1: #39434b;
@@ -599,6 +623,17 @@
   --ct-bystander: #7f8aa0;
   --ct-traitor: #fb7185;
   --ct-ink: #100e0c;
+  --crt-bg: #060a08;
+  --crt-text: #7ee787;
+  --crt-dim: #477253;
+  --crt-amber: #f2b84b;
+  --crt-blue: #79c0ff;
+  --crt-red: #ff7b72;
+  --crt-white: #e8eef2;
+  --sheet: #28304a;
+  --sheet-ink: #f3eee0;
+  --sheet-line: #56617f;
+  --sheet-red: #ff9179;
   --mg-board: #151b2d;
   --mg-slot: #222a41;
   --mg-1: #39434b;
@@ -799,6 +834,9 @@
   --card-ink: #1f1c18;
   --mg-board: #cfcabb;
   --mg-slot: #e2decf;
+  --sheet: #fffcec;
+  --sheet-ink: #1f1c18;
+  --sheet-line: #cfcabb;
   color-scheme: light;
 }
 
@@ -840,6 +878,10 @@
     --holiday: #ff8a8a;
     --mg-board: #1a2c24;
     --mg-slot: #2f483e;
+    --sheet: #335044;
+    --sheet-ink: #f7f8ee;
+    --sheet-line: #66836f;
+    --sheet-red: #ffb19f;
     color-scheme: dark;
   }
 }
@@ -882,6 +924,10 @@
   --holiday: #ff8a8a;
   --mg-board: #1a2c24;
   --mg-slot: #2f483e;
+  --sheet: #335044;
+  --sheet-ink: #f7f8ee;
+  --sheet-line: #66836f;
+  --sheet-red: #ffb19f;
   color-scheme: dark;
 }
 
@@ -922,6 +968,9 @@
   --card-ink: #1d2926;
   --mg-board: #cdd6d1;
   --mg-slot: #dfe6e1;
+  --sheet: #f7f8f2;
+  --sheet-ink: #1d2926;
+  --sheet-line: #c5cfc6;
   color-scheme: light;
 }
 
@@ -955,6 +1004,9 @@
     --card-ink: #e6ecea;
     --mg-board: #1a2226;
     --mg-slot: #253036;
+    --sheet: #263136;
+    --sheet-ink: #e4ebea;
+    --sheet-line: #4c5b62;
     color-scheme: dark;
   }
 }
@@ -989,6 +1041,9 @@
   --card-ink: #e6ecea;
   --mg-board: #1a2226;
   --mg-slot: #253036;
+  --sheet: #263136;
+  --sheet-ink: #e4ebea;
+  --sheet-line: #4c5b62;
   color-scheme: dark;
 }
 
@@ -1036,6 +1091,9 @@
   --card-ink: #16203c;
   --mg-board: #b5d0e0;
   --mg-slot: #d3e5ef;
+  --sheet: #fffbef;
+  --sheet-ink: #16203c;
+  --sheet-line: #b7cbd9;
   color-scheme: light;
 }
 
@@ -1079,6 +1137,9 @@
     --card-ink: #fdf7e6;
     --mg-board: #1a2140;
     --mg-slot: #2a3359;
+    --sheet: #2d3763;
+    --sheet-ink: #fdf7e6;
+    --sheet-line: #5b68a0;
     color-scheme: dark;
   }
 }
@@ -1123,6 +1184,9 @@
   --card-ink: #fdf7e6;
   --mg-board: #1a2140;
   --mg-slot: #2a3359;
+  --sheet: #2d3763;
+  --sheet-ink: #fdf7e6;
+  --sheet-line: #5b68a0;
   color-scheme: dark;
 }
 
@@ -1162,6 +1226,9 @@
   --card-ink: #38202d;
   --mg-board: #e3c9d3;
   --mg-slot: #f1dde4;
+  --sheet: #fff8f3;
+  --sheet-ink: #38202d;
+  --sheet-line: #eac8cd;
   color-scheme: light;
 }
 
@@ -1198,6 +1265,9 @@
     --card-ink: #fceef5;
     --mg-board: #221520;
     --mg-slot: #35232f;
+    --sheet: #392637;
+    --sheet-ink: #fceef5;
+    --sheet-line: #715268;
     color-scheme: dark;
   }
 }
@@ -1235,6 +1305,9 @@
   --card-ink: #fceef5;
   --mg-board: #221520;
   --mg-slot: #35232f;
+  --sheet: #392637;
+  --sheet-ink: #fceef5;
+  --sheet-line: #715268;
   color-scheme: dark;
 }
 
@@ -1273,6 +1346,9 @@
   --card-ink: #10295f;
   --mg-board: #b6c9e8;
   --mg-slot: #d3dff2;
+  --sheet: #f8fafe;
+  --sheet-ink: #10295f;
+  --sheet-line: #b9cbe8;
   color-scheme: light;
 }
 
@@ -1308,6 +1384,9 @@
     --card-ink: #f3f6ff;
     --mg-board: #0f2152;
     --mg-slot: #1c3677;
+    --sheet: #1b357a;
+    --sheet-ink: #f3f6ff;
+    --sheet-line: #4a68b4;
     color-scheme: dark;
   }
 }
@@ -1344,6 +1423,9 @@
   --card-ink: #f3f6ff;
   --mg-board: #0f2152;
   --mg-slot: #1c3677;
+  --sheet: #1b357a;
+  --sheet-ink: #f3f6ff;
+  --sheet-line: #4a68b4;
   color-scheme: dark;
 }
 

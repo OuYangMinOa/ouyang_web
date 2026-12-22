@@ -1,0 +1,45 @@
+.seal-view {
+  display: block;
+  width: min(460px, 100%);
+  height: auto;
+  margin-inline: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  /* 印章是深色墨水，兩種主題都要用淺色的紙才看得清楚 */
+  background: var(--stone-white);
+}
+.seal-desk {
+  position: relative;
+  overflow: hidden;
+  min-height: 320px;
+  padding: 28px 32px;
+  border: 1px solid var(--card-edge);
+  border-radius: 6px;
+  background: linear-gradient(90deg, transparent 0 11.8%, color-mix(in srgb, var(--piece-red) 35%, transparent) 12% 12.4%, transparent 12.6%) 0 0 / 12.5% 100%, var(--stone-white);
+  color: var(--stone-black);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+.seal-desk p {
+  max-height: 270px;
+  font-family: var(--serif);
+  font-size: 22px;
+  line-height: 2;
+  writing-mode: vertical-rl;
+  margin-left: auto;
+}
+.seal-desk img {
+  position: absolute;
+  width: 150px;
+  translate: -50% -50%;
+  animation: seal-press 0.18s ease-out;
+  pointer-events: none;
+}
+@keyframes seal-press {
+  from {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}

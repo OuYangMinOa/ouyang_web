@@ -1,12 +1,167 @@
 /* ---- 小工具：大廳 ---- */
 
+.tools-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+.tools-head h1 {
+  margin: 0;
+}
+.tools-hub {
+  scroll-margin-top: calc(var(--site-top-h, 0px) + 16px);
+}
+
+/* 搜尋框；右邊的 / 是提示按這個鍵可以直接跳過來，觸控裝置沒有鍵盤就不顯示 */
+.tools-search {
+  position: relative;
+}
+.tools-search input {
+  width: 100%;
+  min-height: 48px;
+  padding-inline: 16px;
+  background: var(--surface);
+}
+.tools-search kbd {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font: 13px var(--mono);
+  translate: 0 -50%;
+  pointer-events: none;
+}
+.tools-search input:focus + kbd,
+.tools-search input:not(:placeholder-shown) + kbd {
+  display: none;
+}
+@media (hover: none) {
+  .tools-search kbd {
+    display: none;
+  }
+}
+
+/* 分類：捲動時留在頁首底下。桌機換行，手機一行、往旁邊滑 */
+.tools-bar {
+  position: sticky;
+  top: var(--site-top-h, 0px);
+  z-index: 5;
+  margin: 4px -8px 0;
+  padding: 8px;
+  background: var(--bg);
+}
+.tools-chips {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tools-chips button {
+  flex: none;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-h);
+  font-size: 15px;
+  white-space: nowrap;
+}
+.tools-chips button:enabled:hover {
+  border-color: var(--accent);
+}
+.tools-chips button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.tools-chips small {
+  opacity: 0.7;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 釘選、最近用過：一排小捷徑 */
+.tools-quick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+.tools-quick-label {
+  flex: none;
+  margin-right: 4px;
+  font-size: 14px;
+}
+.tools-quick a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text-h);
+  font-size: 15px;
+  text-decoration: none;
+}
+.tools-quick a:hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.tool-broken {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+.tool-broken p {
+  margin: 0;
+}
+.tool-broken a {
+  color: var(--accent);
+}
+
+.tools-section {
+  margin-top: 24px;
+}
+.tools-section > p {
+  margin-bottom: 12px;
+}
+.tools-section a:not([class]) {
+  color: var(--accent);
+}
+.tools-keys button {
+  margin: 4px 0;
+}
+.tools-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 12px;
+}
+.tools-section-head h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
 .tools-grid {
   list-style: none;
   padding: 0;
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   gap: 12px;
+}
+.tools-grid > li {
+  position: relative;
 }
 
 .tool-card {
@@ -16,8 +171,9 @@
   box-sizing: border-box;
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   color: inherit;
   text-decoration: none;
   transition:
@@ -29,9 +185,13 @@
   border-color: var(--accent);
   transform: translateY(-2px);
 }
+/* 圖示的寬度固定，每張卡片的字才會對齊（各種 emoji 的寬度不一樣） */
 .tool-card-icon {
+  flex: none;
+  width: 40px;
   font-size: 32px;
   line-height: 1;
+  text-align: center;
 }
 .tool-card-body {
   display: flex;
@@ -40,11 +200,99 @@
   min-width: 0;
 }
 .tool-card-body strong {
+  /* 右上角留給釘選按鈕 */
+  padding-right: 20px;
   color: var(--text-h);
   font-size: 17px;
 }
 .tool-card-tags .chip {
   margin: 0 4px 0 0;
+}
+.tool-card mark {
+  border-radius: 3px;
+  background: var(--highlight);
+  color: inherit;
+}
+.tool-card-new {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  vertical-align: 2px;
+}
+
+/* 釘選疊在卡片右上角；平常隱藏，滑過或釘選了才出現 */
+button.tool-card-pin {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  opacity: 0;
+}
+button.tool-card-pin:hover,
+button.tool-card-pin.pinned {
+  color: var(--accent);
+}
+button.tool-card-pin.pinned,
+button.tool-card-pin:focus-visible,
+.tools-grid > li:hover .tool-card-pin {
+  opacity: 1;
+}
+@media (hover: none) {
+  button.tool-card-pin {
+    opacity: 0.4;
+  }
+}
+
+@media (max-width: 640px) {
+  .tools-chips {
+    flex-wrap: nowrap;
+    /* 上下留一點，貼紙和塗鴉風格的按鈕影子才不會被捲動區切掉 */
+    margin: -4px -8px;
+    padding: 4px 8px 6px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .tools-chips::-webkit-scrollbar {
+    display: none;
+  }
+  /* 手機一欄，卡片收短一點才不用捲那麼久：說明最多兩行、不放標籤 */
+  .tools-grid {
+    gap: 8px;
+  }
+  .tool-card {
+    gap: 12px;
+    padding: 12px 14px;
+  }
+  .tool-card-icon {
+    width: 34px;
+    font-size: 27px;
+    line-height: 1.2;
+  }
+  .tool-card-body {
+    gap: 2px;
+  }
+  .tool-card-body > .muted {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  .tool-card-tags {
+    display: none;
+  }
 }
 
 /* ---- 小工具：共用版面 ---- */

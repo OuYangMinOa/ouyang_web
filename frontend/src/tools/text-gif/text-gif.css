@@ -1,0 +1,16 @@
+.tgif-view {
+  display: block;
+  width: min(420px, 100%);
+  aspect-ratio: 1;
+  margin-inline: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.tgif-view.see-through {
+  background: repeating-conic-gradient(var(--cell-alt) 0 25%, var(--surface) 0 50%) 0 0 / 24px 24px;
+}
+.tgif-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 14px 24px;
+}

@@ -1,0 +1,194 @@
+.bui-room {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  justify-items: stretch;
+}
+.bui-room > button {
+  justify-self: start;
+}
+.bui-field {
+  display: block;
+  width: 100%;
+  max-width: 620px;
+  border-radius: 10px;
+  background: var(--cell);
+}
+.kit .bui-wind {
+  max-width: 620px;
+  margin-bottom: -6px;
+  color: var(--text-h);
+  font-weight: 700;
+  text-align: right;
+}
+.bui-field .track {
+  fill: color-mix(in srgb, var(--text) 30%, transparent);
+}
+.bui-field .fill {
+  fill: var(--accent);
+}
+.bui-field .goal {
+  fill: var(--ok);
+}
+.bui-field .knob {
+  fill: var(--accent);
+  stroke: var(--surface);
+  stroke-width: 0.6;
+}
+.bui-field .barrel,
+.bui-field .wheel {
+  fill: var(--text-h);
+}
+.bui-power {
+  max-width: 620px;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+}
+.bui-power i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(to right, var(--ok), var(--warn), var(--danger));
+}
+button.bui-fire {
+  min-height: 56px;
+  user-select: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+.kit .bui-phone {
+  color: var(--text-h);
+  font: 700 clamp(26px, 8cqi, 40px)/1.2 var(--mono);
+  text-align: center;
+}
+.bui-selects {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+.bui-selects select {
+  width: 100%;
+  min-width: 0;
+}
+.bui-dialog {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--cell);
+}
+.bui-dialog > p {
+  color: var(--text-h);
+  font-size: 18px;
+}
+.bui-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.bui-choice.swap {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+}
+button.bui-quiet,
+button.bui-quiet:hover {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-h);
+}
+.bui-choice.small > button:first-child {
+  flex: 1 1 100%;
+  min-height: 84px;
+  font-size: 24px;
+}
+.bui-choice.small > .bui-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: color-mix(in srgb, var(--text) 55%, transparent);
+  font-size: 12px;
+  font-weight: 400;
+}
+.bui-captcha {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: min(100%, 330px);
+}
+.bui-captcha button,
+.bui-captcha button:hover {
+  aspect-ratio: 1;
+  padding: 0;
+  border: 2px solid var(--border);
+  border-radius: 8px;
+  background: var(--cell);
+  font-size: 44px;
+}
+.bui-captcha button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 24%, var(--cell));
+}
+.bui-shower {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  overflow: hidden;
+  padding: 16px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--lot-1) calc(var(--heat) * 34%), color-mix(in oklab, var(--lot-2) 22%, var(--surface)));
+  text-align: center;
+}
+.bui-shower > span {
+  font-size: 54px;
+  line-height: 1.1;
+}
+.bui-shower strong {
+  color: var(--text-h);
+  font-size: 44px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.bui-shower p {
+  color: var(--text-h);
+  font-size: 18px;
+}
+.bui-shower progress {
+  width: min(100%, 260px);
+  height: 12px;
+  accent-color: var(--ok);
+}
+.bui-shower .drops {
+  position: absolute;
+  inset: 64px 28% 0;
+  pointer-events: none;
+}
+.bui-shower .drops i {
+  position: absolute;
+  top: 0;
+  width: 3px;
+  height: 16px;
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--lot-1) calc(var(--heat) * 100%), var(--lot-2));
+  opacity: 0.4;
+  animation: bui-drop 0.9s linear infinite;
+}
+.bui-win {
+  display: grid;
+  gap: 10px;
+}
+.bui-win strong {
+  color: var(--accent);
+  font-size: 22px;
+}
+@keyframes bui-drop {
+  to {
+    transform: translateY(190px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bui-shower .drops i {
+    animation: none;
+  }
+}

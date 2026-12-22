@@ -1,0 +1,44 @@
+.kit .wn-time {
+  color: var(--text-h);
+  font-size: 18px;
+}
+.wn-time strong {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.wn-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 10px;
+}
+.wn-list li {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.wn-icon {
+  font-size: 30px;
+  line-height: 1.2;
+}
+.wn-list div {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+}
+.wn-list strong {
+  color: var(--text-h);
+  font-size: 22px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.wn-list .muted {
+  font-size: 13px;
+}

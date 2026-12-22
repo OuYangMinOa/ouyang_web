@@ -1,0 +1,84 @@
+.kit .ambient-main {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.ambient-main > div {
+  flex: 1;
+  min-width: 0;
+}
+.ambient-main strong {
+  color: var(--text-h);
+}
+button.ambient-play {
+  flex: none;
+  width: 68px;
+  height: 68px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 24px;
+}
+.ambient-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  gap: 8px;
+}
+.ambient-grid li {
+  display: flex;
+  flex-direction: column;
+  min-height: 116px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.ambient-grid li.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+.ambient-grid button,
+.ambient-grid button:hover,
+.ambient-grid button:active {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 4px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text-h);
+  font-size: 15px;
+  transform: none;
+}
+.ambient-grid button span {
+  font-size: 30px;
+  line-height: 1.2;
+}
+.ambient-grid li:not(.on) button span {
+  opacity: 0.65;
+}
+.ambient-grid input[type='range'] {
+  flex: none;
+  width: calc(100% - 16px);
+  min-height: 40px;
+  margin: 0 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--accent);
+}
+.ambient-sleep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.ambient-sleep strong {
+  color: var(--text-h);
+  font-variant-numeric: tabular-nums;
+}

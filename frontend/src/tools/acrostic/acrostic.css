@@ -1,0 +1,65 @@
+.acro-paper {
+  overflow-x: auto;
+  padding: 30px 20px;
+  border: 1px solid var(--sheet-line);
+  border-radius: 8px;
+  outline: 1px solid var(--sheet-line);
+  outline-offset: -9px;
+  background: var(--sheet);
+  color: var(--sheet-ink);
+}
+/* 直排，由右往左 */
+.acro-poem {
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 18px clamp(10px, 3.4cqi, 30px);
+  font-family: var(--serif);
+  font-size: clamp(22px, 5.4cqi, 34px);
+}
+.acro-poem p {
+  writing-mode: vertical-rl;
+  letter-spacing: 0.14em;
+  line-height: 1.35;
+}
+.acro-poem b {
+  color: var(--sheet-red);
+}
+.acro-poem .acro-sign {
+  align-self: flex-end;
+  font-size: 15px;
+  opacity: 0.7;
+}
+.acro-sources {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 8px;
+}
+.acro-sources li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.acro-sources span {
+  display: grid;
+  min-width: 0;
+}
+.acro-sources strong {
+  color: var(--text-h);
+  font-size: 18px;
+}
+.acro-sources b {
+  color: var(--accent);
+}
+.acro-sources button {
+  flex: none;
+}

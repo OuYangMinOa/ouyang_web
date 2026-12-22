@@ -1,0 +1,17 @@
+.mirage-side {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+.mirage-view {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  text-align: center;
+}
+.mirage-view canvas {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  max-height: 520px;
+}

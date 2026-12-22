@@ -28,7 +28,7 @@ export default function ToolShelf() {
                 ))}
                 {rest > 0 && (
                   <li>
-                    <Link to="/tools" className="shelf-more">
+                    <Link to={`/tools?c=${encodeURIComponent(category)}`} className="shelf-more">
                       還有 {rest} 個
                     </Link>
                   </li>
