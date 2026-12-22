@@ -43,7 +43,8 @@ import {
 } from 'three'
 import { noiseMap, rand, type Fx, type Trail } from './fx'
 import type { Post } from './post'
-import { TELE_SPAN } from './world'
+import { TELE_SPAN } from './floor'
+import { NO_MIRROR } from './mirror'
 import type { Tele } from './zones'
 
 /** 一套顏色：最燙的、中間的、最暗的（都已經乘上亮度，超過 1 會泛光），還有給粒子、光源用的 0xRRGGBB */
@@ -1091,6 +1092,7 @@ export class Vfx {
       mesh.visible = false
       mesh.frustumCulled = false
       mesh.renderOrder = 2
+      mesh.layers.set(NO_MIRROR)
       this.group.add(mesh)
       // 同一組參數、另一個材質：畫進預告貼圖用的（不能一邊畫那張貼圖一邊讀它）
       const twin = new Mesh(this.plane, new ShaderMaterial({ vertexShader: decalVertex, fragmentShader: decalFragment, uniforms: material.uniforms, defines: { TELE_PASS: '' }, ...blend, side: DoubleSide }))

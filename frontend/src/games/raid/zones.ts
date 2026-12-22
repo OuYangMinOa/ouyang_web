@@ -42,7 +42,7 @@ import { clamp, type Add, type Field, type FieldKind, type Zone } from './online
 import type { Post } from './post'
 import { ARENA, CORE_Y, HEAD_Y, INFERNO_DELAY, INFERNO_EVERY, SWORD_EVERY, SWORDS_TIME, TEMPEST_EVERY, TEMPEST_HUSH, type AttackKind } from './spec'
 import { DUST, FIRE, FROST, HEAL, ICE, LIGHT, LOOK, ROCK, RUIN, SHARD, SMOKE, STEAM, STORM, VOID, WARD, type Look, type Palette, type Twister, type Vfx } from './vfx'
-import { ISLAND, TELE_SPAN } from './world'
+import { ISLAND, TELE_SPAN } from './floor'
 
 const teleVertex = /* glsl */ `
   varying vec2 vP;
@@ -64,6 +64,10 @@ const teleFragment = /* glsl */ `
   void main() {
     float d = length( vP );
     float a = 0.0;
+    // 預告蓋住這裡幾成（寫在透明度，地板照這個關掉反光）；角色腳下的圈不算
+    float cover = 0.0;
+    // 細長的東西（環、光柱）中間一條白熱的芯：遠遠看只剩一兩個像素寬，光靠紅色跳不出來
+    float hot = 0.0;
     if ( uMode == 0 ) {
       // 圓：外框、從中心往外長的填色（長到邊就是打下去的時候）
       float inside = step( d, 1.0 );
@@ -71,6 +75,7 @@ const teleFragment = /* glsl */ `
       float fill = step( d, uProgress );
       float front = smoothstep( uProgress - 0.09, uProgress, d ) * fill;
       float stripes = 0.5 + 0.5 * sin( d * uA.y - uTime * 7.0 );
+      cover = smoothstep( 1.0, 0.97, d );
       a = inside * ( 0.13 + 0.07 * stripes ) + edge * 1.25 + fill * 0.3 + front * 0.7 + uFlash * inside * 1.8;
     } else if ( uMode == 1 ) {
       // 扇形：uA.x 是半角、uA.y 是內圈半徑的比例
@@ -80,11 +85,14 @@ const teleFragment = /* glsl */ `
       float edgeA = smoothstep( uA.x - 0.03 / max( d, 0.08 ), uA.x, ang );
       float fill = step( d, uProgress );
       float front = smoothstep( uProgress - 0.06, uProgress, d ) * fill;
+      cover = inside;
       a = inside * ( 0.15 + max( edgeR, edgeA ) * 1.1 + fill * 0.3 + front * 0.7 + uFlash * 1.8 );
     } else if ( uMode == 2 ) {
       // 往外擴的環：uA.x 現在的半徑、uA.y 半寬（都是相對最大半徑）；還沒開始時中心一塊閃動的預告
       float band = smoothstep( uA.y * 1.5, uA.y * 0.4, abs( d - uA.x ) );
       float warn = smoothstep( uB.x * 1.15, uB.x * 0.8, d ) * ( 0.2 + 0.5 * uProgress ) * ( 0.6 + 0.4 * sin( uTime * 12.0 ) );
+      cover = max( band * uB.y, smoothstep( uB.x * 1.15, uB.x * 0.95, d ) * ( 1.0 - uB.y ) );
+      hot = smoothstep( uA.y * 1.1, uA.y * 0.2, abs( d - uA.x ) ) * uB.y;
       a = band * 2.0 * uB.y + warn * ( 1.0 - uB.y );
     } else if ( uMode == 3 ) {
       // 長條（光束、光柱）：uA.x 是 0 預告、1 正在發射
@@ -92,12 +100,15 @@ const teleFragment = /* glsl */ `
       float core = smoothstep( 1.0, 0.3, across );
       float edge = smoothstep( 0.72, 0.95, across );
       float dashes = 0.55 + 0.45 * sin( vP.y * 26.0 - uTime * 12.0 );
+      cover = smoothstep( 1.0, 0.9, across ) * smoothstep( 1.0, 0.97, abs( vP.y ) );
+      hot = smoothstep( 0.75, 0.15, across ) * uA.x * smoothstep( 1.0, 0.97, abs( vP.y ) );
       a = mix( 0.14 + edge * 0.75 * dashes, core * 2.4, uA.x ) * smoothstep( 1.0, 0.97, abs( vP.y ) );
     } else if ( uMode == 4 ) {
       // 蝕：整個場地都是危險的，除了安全結界（uA、uB 的 xy 是位置、z 是半徑）
       float safe = length( vP - uA.xy ) - uA.z;
       if ( uB.z > 0.0 ) safe = min( safe, length( vP - uB.xy ) - uB.z );
       float danger = step( 0.0, safe ) * step( d, 1.0 );
+      cover = smoothstep( 0.0, 0.01, safe ) * step( d, 1.0 ) * ( 0.35 + 0.65 * uProgress );
       float pulse = 0.5 + 0.5 * sin( uTime * ( 3.0 + uProgress * 16.0 ) - d * 16.0 );
       a = danger * ( ( 0.08 + uProgress * 0.5 ) * ( 0.5 + 0.5 * pulse ) + uFlash * 2.4 );
     } else if ( uMode == 5 ) {
@@ -107,12 +118,13 @@ const teleFragment = /* glsl */ `
       float ang = atan( vP.x, vP.y + 1e-5 );
       float dash = step( 0.5, fract( ang * uA.x / 6.2832 + uTime * 0.1 ) );
       float inner = smoothstep( 0.66, 0.69, d ) * smoothstep( 0.74, 0.71, d ) * dash;
+      cover = inside * 0.7;
       a = inside * ( 0.09 + 0.07 * sin( d * 11.0 - uTime * 2.6 ) ) + edge * 0.85 + inner * 0.6 + uFlash * inside;
     } else {
       // 角色腳下的一圈
       a = smoothstep( 0.62, 0.78, d ) * smoothstep( 1.0, 0.86, d ) * 0.8 + smoothstep( 1.0, 0.0, d ) * 0.12;
     }
-    gl_FragColor = vec4( uColor * a * uAlpha, 1.0 );
+    gl_FragColor = vec4( ( uColor * a + ( uColor * 0.4 + vec3( 0.75, 0.6, 0.5 ) ) * hot * 1.6 ) * uAlpha, cover * min( 1.0, uAlpha ) );
   }
 `
 
@@ -145,7 +157,7 @@ export class Shape {
     }
     this.mesh = new Mesh(
       geometry,
-      new ShaderMaterial({ vertexShader: teleVertex, fragmentShader: teleFragment, uniforms: this.u, blending: AdditiveBlending, transparent: true, depthTest: false, depthWrite: false, side: DoubleSide }),
+      new ShaderMaterial({ vertexShader: teleVertex, fragmentShader: teleFragment, uniforms: this.u, blending: AdditiveBlending, premultipliedAlpha: true, transparent: true, depthTest: false, depthWrite: false, side: DoubleSide }),
     )
     this.mesh.frustumCulled = false
   }
@@ -205,7 +217,7 @@ export class Tele {
   render(renderer: WebGLRenderer) {
     const before = renderer.getRenderTarget()
     renderer.setRenderTarget(this.target)
-    renderer.setClearColor(0x000000, 1)
+    renderer.setClearColor(0x000000, 0)
     renderer.clear()
     renderer.render(this.scene, this.camera)
     renderer.setRenderTarget(before)

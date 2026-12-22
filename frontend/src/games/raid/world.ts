@@ -1,4 +1,4 @@
-// 場景：雲海上的一座浮空祭壇。天空（星星、月亮、極光、日蝕）、雲海、浮島、刻著星圖的石板地、會被風吹和被踩倒的草、
+// 場景：雲海上的一座浮空祭壇。天空（星星、月亮、極光、日蝕）、雲海、浮島、刻著星圖的石板地（`floor.ts`）、會被風吹和被踩倒的草、
 // 四周的石柱和拱門、飄在遠處的石碑。三個階段各有一套顏色（黃昏 → 星夜 → 蝕），換階段時慢慢轉過去。
 import {
   AdditiveBlending,
@@ -6,7 +6,6 @@ import {
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
-  CircleGeometry,
   Color,
   CylinderGeometry,
   DirectionalLight,
@@ -28,20 +27,21 @@ import {
   Scene,
   ShaderMaterial,
   SphereGeometry,
-  SRGBColorSpace,
   TorusGeometry,
   Vector2,
   Vector3,
   BoxGeometry,
   type Camera,
   type Material,
+  type PerspectiveCamera,
   type Texture,
   type WebGLRenderer,
 } from 'three'
-import { ARENA, type Quality } from './spec'
+import { Floor, hash2, ISLAND, MEADOW, meadow, noise2, TELE_SPAN, TELE_TONE } from './floor'
+import { Mirror, NO_MIRROR } from './mirror'
+import type { Quality } from './spec'
+import { createStoneMaps, type StoneMaps } from './stone'
 
-/** 浮島的半徑（走得到的是 `ARENA`，外面一圈是草和石柱） */
-export const ISLAND = 55
 /** 外圈的石柱、拱門：離中心多遠、各在哪個方向（弧度）；拱門是半徑 `ARCH_R` 的半個圓環，一腳落在靠場地的這一邊 */
 const PILLAR_AT = ISLAND - 2.3
 const PILLAR_TURN = Array.from({ length: 16 }, (_, i) => ((i + 0.5) / 16) * Math.PI * 2)
@@ -56,9 +56,6 @@ export const BLOCKERS: readonly { x: number; z: number; r: number }[] = [
   ...PILLAR_TURN.map((a) => ({ x: Math.sin(a) * PILLAR_AT, z: Math.cos(a) * PILLAR_AT, r: 1.6 })),
   ...ARCH_TURN.map((a) => ({ x: Math.sin(a) * (ARCH_AT - ARCH_R + 1.7), z: Math.cos(a) * (ARCH_AT - ARCH_R + 1.7), r: 2.6 })),
 ]
-/** 地面預告貼圖涵蓋的範圍（公尺，正方形，中心在原點） */
-export const TELE_SPAN = 116
-
 const NOISE = /* glsl */ `
   float hash3( vec3 p ) {
     p = fract( p * 0.3183099 + 0.1 );
@@ -176,17 +173,6 @@ const cloudFragment = /* glsl */ `
   }
 `
 
-/**
- * 預告疊在地上的光：再亮也只亮到一個程度、顏色留著。
- * 色調映射會把太亮的顏色洗成白的，命中那一下整片地板就泛白了
- */
-const TELE_TONE = /* glsl */ `
-  vec3 teleTone( vec3 t ) {
-    float over = max( max( t.r, max( t.g, t.b ) ) - 1.0, 0.0 );
-    return t * ( 1.0 + over / ( 1.0 + over * 3.0 ) ) / ( 1.0 + over );
-  }
-`
-
 const grassVertex = /* glsl */ `
   attribute vec4 aOffset;
   attribute vec4 aParam;
@@ -194,7 +180,9 @@ const grassVertex = /* glsl */ `
   uniform vec3 uHeroes[ 4 ];
   uniform sampler2D uTele;
   uniform float uTeleSpan;
+  uniform vec3 uKey;
   varying float vY;
+  varying float vThrough;
   varying float vShade;
   varying float vFlower;
   varying float vHue;
@@ -238,12 +226,15 @@ const grassVertex = /* glsl */ `
     vHue = fract( aParam.z * 7.0 );
     vTele = teleTone( texture2D( uTele, vec2( base.x / uTeleSpan + 0.5, 0.5 - base.z / uTeleSpan ) ).rgb );
     vDepth = -mv.z;
+    // 朝著光看過去時草是透光的：尖端亮一圈
+    vThrough = pow( max( dot( normalize( base - cameraPosition ), uKey ) * 0.5 + 0.5, 0.0 ), 5.0 );
   }
 `
 const grassFragment = /* glsl */ `
   uniform vec3 uBase;
   uniform vec3 uTip;
   uniform vec3 uLight;
+  uniform vec3 uSun;
   uniform vec3 uFogColor;
   uniform float uFogDensity;
   varying float vY;
@@ -252,10 +243,14 @@ const grassFragment = /* glsl */ `
   varying float vHue;
   varying vec3 vTele;
   varying float vDepth;
+  varying float vThrough;
   void main() {
     vec3 col = mix( uBase, uTip, vY * vY ) * vShade * uLight;
+    // 草根暗一點：一根一根才分得開
+    col *= 0.35 + 0.65 * smoothstep( 0.0, 0.55, vY );
+    col += ( uTip * 0.55 + 0.12 ) * uSun * vThrough * vY * vY * vShade;
     vec3 petal = vHue < 0.34 ? vec3( 0.75, 0.92, 1.0 ) : vHue < 0.67 ? vec3( 1.0, 0.55, 0.85 ) : vec3( 1.0, 0.86, 0.45 );
-    col = mix( col, petal * 2.1, vFlower );
+    col = mix( col, petal * 1.15, vFlower );
     col += vTele * ( 0.25 + vY * 0.9 );
     float fog = 1.0 - exp( -uFogDensity * uFogDensity * vDepth * vDepth );
     gl_FragColor = vec4( mix( col, uFogColor, fog ), 1.0 );
@@ -298,6 +293,8 @@ type Mood = {
   fogDensity: number
   sun: number
   sunPower: number
+  /** 照過來的光從哪個方向來：在月亮那一邊、壓得很低，影子才會往鏡頭這邊拉長 */
+  key: [number, number, number]
   moonDir: [number, number, number]
   moonColor: number
   skyLight: number
@@ -326,12 +323,13 @@ const MOODS: Mood[] = [
     fog: 0xa86f8a,
     fogDensity: 0.0042,
     sun: 0xffc59a,
-    sunPower: 2.9,
+    sunPower: 5,
+    key: [-0.42, 0.62, -0.72],
     moonDir: [-0.42, 0.22, -0.88],
     moonColor: 0xffd2a0,
     skyLight: 0xa3a9ff,
     groundLight: 0x5a3c48,
-    hemi: 1.15,
+    hemi: 0.58,
     stars: 0.4,
     aurora: 0,
     auroraA: 0x5cffb0,
@@ -352,12 +350,13 @@ const MOODS: Mood[] = [
     fog: 0x122454,
     fogDensity: 0.0046,
     sun: 0xa9c6ff,
-    sunPower: 2.4,
+    sunPower: 4.2,
+    key: [-0.12, 0.62, -0.73],
     moonDir: [0.36, 0.5, -0.79],
     moonColor: 0xdfeaff,
     skyLight: 0x6f8cff,
     groundLight: 0x1b2242,
-    hemi: 1.25,
+    hemi: 0.64,
     stars: 1,
     aurora: 1,
     auroraA: 0x44ffb0,
@@ -377,13 +376,14 @@ const MOODS: Mood[] = [
     horizon: 0x93202e,
     fog: 0x3c1026,
     fogDensity: 0.005,
-    sun: 0xff8663,
-    sunPower: 2.3,
+    sun: 0xffa28c,
+    sunPower: 2.7,
+    key: [-0.32, 0.62, -0.74],
     moonDir: [0.0, 0.6, -0.8],
     moonColor: 0xff9c68,
     skyLight: 0xc0567a,
     groundLight: 0x220c18,
-    hemi: 1.2,
+    hemi: 0.62,
     stars: 0.75,
     aurora: 0.4,
     auroraA: 0xff4a6a,
@@ -398,195 +398,6 @@ const MOODS: Mood[] = [
     exposure: 1.1,
   },
 ]
-
-function hash2(x: number, z: number): number {
-  const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453
-  return s - Math.floor(s)
-}
-
-function noise2(x: number, z: number): number {
-  const ix = Math.floor(x)
-  const iz = Math.floor(z)
-  const fx = x - ix
-  const fz = z - iz
-  const ux = fx * fx * (3 - 2 * fx)
-  const uz = fz * fz * (3 - 2 * fz)
-  const a = hash2(ix, iz)
-  const b = hash2(ix + 1, iz)
-  const c = hash2(ix, iz + 1)
-  const d = hash2(ix + 1, iz + 1)
-  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz
-}
-
-const smooth = (lo: number, hi: number, v: number) => {
-  const t = Math.min(1, Math.max(0, (v - lo) / (hi - lo)))
-  return t * t * (3 - 2 * t)
-}
-
-/** 草地從多遠開始：打鬥主要在裡面的石板地，草太靠裡面會擋住腳下的預告 */
-const MEADOW = 38
-
-/** 這個位置長不長草（0～1）：外面一圈的草地，四個方向留石板路 */
-export function meadow(x: number, z: number): number {
-  const r = Math.hypot(x, z)
-  if (r < MEADOW || r > ISLAND - 0.3) return 0
-  const edge = smooth(MEADOW, MEADOW + 4, r + (noise2(x * 0.3, z * 0.3) - 0.5) * 4) * (1 - smooth(ISLAND - 1.4, ISLAND - 0.3, r))
-  const a = Math.atan2(x, z)
-  let path = Infinity
-  for (let k = 0; k < 4; k++) {
-    let d = a - (k * Math.PI) / 2
-    d = Math.atan2(Math.sin(d), Math.cos(d))
-    path = Math.min(path, Math.abs(d) * r)
-  }
-  const patches = smooth(0.22, 0.5, noise2(x * 0.16 + 9.1, z * 0.16 - 4.3))
-  return edge * smooth(1.5, 2.9, path) * (0.3 + 0.7 * patches)
-}
-
-/** 石板地的顏色和發光的刻紋 */
-function floorTextures(size: number): { map: CanvasTexture; glow: CanvasTexture } {
-  const span = ISLAND * 2 + 2
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = size
-  const g = canvas.getContext('2d')!
-  const image = g.createImageData(size, size)
-  const data = image.data
-  const ring = 3.2
-  for (let py = 0; py < size; py++) {
-    const z = (py / size - 0.5) * span
-    for (let px = 0; px < size; px++) {
-      const x = (px / size - 0.5) * span
-      const r = Math.hypot(x, z)
-      const i = Math.floor(r / ring)
-      const count = Math.max(6, Math.round((Math.PI * 2 * (i + 0.5) * ring) / 3.6))
-      const turn = (Math.atan2(x, z) / (Math.PI * 2) + 0.5 + i * 0.37) % 1
-      const j = Math.floor(turn * count)
-      const inRing = r - i * ring
-      const inTile = (turn * count - j) * ((Math.PI * 2 * r) / count)
-      const tileWidth = (Math.PI * 2 * r) / count
-      const groove = Math.min(inRing, ring - inRing, inTile, tileWidth - inTile)
-      const tone = 0.78 + hash2(i * 7.3 + 1.7, j * 3.1 + i) * 0.3
-      const fine = (hash2(px * 1.31, py * 1.73) - 0.5) * 0.09 + (noise2(x * 1.7, z * 1.7) - 0.5) * 0.16
-      let k = (tone + fine) * (groove < 0.07 ? 0.5 : groove < 0.14 ? 0.82 : 1)
-      // 靠近中心（boss 的基座附近）的石板比較深
-      k *= 0.72 + 0.28 * smooth(7, 15, r)
-      let cr = 0.47 * k
-      let cg = 0.49 * k
-      let cb = 0.6 * k
-      const m = meadow(x, z)
-      if (m > 0) {
-        const t = smooth(0.12, 0.5, m + (hash2(px * 0.71, py * 0.53) - 0.5) * 0.3)
-        const soil = 0.8 + fine * 2
-        cr += (0.13 * soil - cr) * t
-        cg += (0.25 * soil - cg) * t
-        cb += (0.16 * soil - cb) * t
-      }
-      const o = (py * size + px) * 4
-      data[o] = Math.min(255, cr * 255)
-      data[o + 1] = Math.min(255, cg * 255)
-      data[o + 2] = Math.min(255, cb * 255)
-      data[o + 3] = 255
-    }
-  }
-  g.putImageData(image, 0, 0)
-  const map = new CanvasTexture(canvas)
-  map.colorSpace = SRGBColorSpace
-  map.anisotropy = 8
-
-  // 發光的刻紋：同心圓、刻度、星座連線、符文
-  const gc = document.createElement('canvas')
-  gc.width = gc.height = size
-  const e = gc.getContext('2d')!
-  const s = size / span
-  e.fillStyle = '#000'
-  e.fillRect(0, 0, size, size)
-  e.translate(size / 2, size / 2)
-  e.strokeStyle = '#fff'
-  e.fillStyle = '#fff'
-  e.lineCap = 'round'
-  const circle = (r: number, w: number, alpha = 1, dash?: number[]) => {
-    e.globalAlpha = alpha
-    e.lineWidth = Math.max(1, w * s)
-    e.setLineDash(dash ? dash.map((d) => d * s) : [])
-    e.beginPath()
-    e.arc(0, 0, r * s, 0, Math.PI * 2)
-    e.stroke()
-    e.setLineDash([])
-  }
-  const line = (r0: number, r1: number, a: number, w: number, alpha = 1) => {
-    e.globalAlpha = alpha
-    e.lineWidth = Math.max(1, w * s)
-    e.beginPath()
-    e.moveTo(Math.sin(a) * r0 * s, Math.cos(a) * r0 * s)
-    e.lineTo(Math.sin(a) * r1 * s, Math.cos(a) * r1 * s)
-    e.stroke()
-  }
-  circle(9.3, 0.22, 1)
-  circle(10.1, 0.06, 0.7)
-  circle(14, 0.08, 0.6, [1.1, 0.7])
-  circle(20, 0.14, 0.9)
-  circle(20.7, 0.05, 0.6)
-  circle(25.6, 0.07, 0.55, [1.1, 0.7])
-  circle(31.4, 0.16, 0.9)
-  circle(36.4, 0.05, 0.55)
-  circle(ARENA, 0.26, 1)
-  circle(ARENA + 0.7, 0.07, 0.7)
-  for (let k = 0; k < 72; k++) {
-    const a = (k / 72) * Math.PI * 2
-    const long = k % 6 === 0
-    line(31.4, long ? 32.8 : 32, a, long ? 0.12 : 0.06, long ? 1 : 0.6)
-    line(ARENA - (long ? 1.2 : 0.5), ARENA, a, long ? 0.12 : 0.06, long ? 0.9 : 0.5)
-  }
-  for (let k = 0; k < 12; k++) line(10.1, 20, (k / 12) * Math.PI * 2, 0.07, 0.55)
-  for (let k = 0; k < 12; k++) line(20.7, 31.4, ((k + 0.5) / 12) * Math.PI * 2, 0.06, 0.45)
-  // 星座：幾顆星連成線
-  let seed = 7
-  const rnd = () => {
-    seed = (seed * 16807) % 2147483647
-    return seed / 2147483647
-  }
-  for (let k = 0; k < 12; k++) {
-    const a0 = ((k + 0.5) / 12) * Math.PI * 2
-    const stars: [number, number][] = []
-    const n = 3 + Math.floor(rnd() * 3)
-    for (let i = 0; i < n; i++) {
-      const a = a0 + (rnd() - 0.5) * 0.36
-      const r = 15.2 + rnd() * 3.8
-      stars.push([Math.sin(a) * r * s, Math.cos(a) * r * s])
-    }
-    e.globalAlpha = 0.5
-    e.lineWidth = Math.max(1, 0.05 * s)
-    e.beginPath()
-    stars.forEach(([x, y], i) => (i ? e.lineTo(x, y) : e.moveTo(x, y)))
-    e.stroke()
-    e.globalAlpha = 1
-    for (const [x, y] of stars) {
-      e.beginPath()
-      e.arc(x, y, (0.1 + rnd() * 0.12) * s, 0, Math.PI * 2)
-      e.fill()
-    }
-  }
-  // 符文：兩圈小小的筆畫（裡面 24 個、外面 36 個）
-  for (let k = 0; k < 60; k++) {
-    const outer = k >= 24
-    const a = outer ? ((k - 24 + 0.5) / 36) * Math.PI * 2 : ((k + 0.5) / 24) * Math.PI * 2
-    e.save()
-    e.rotate(-a)
-    e.translate(0, (outer ? 34.2 : 23.4) * s)
-    e.globalAlpha = 0.75
-    e.lineWidth = Math.max(1, 0.09 * s)
-    e.beginPath()
-    const strokes = 2 + Math.floor(rnd() * 3)
-    for (let i = 0; i < strokes; i++) {
-      e.moveTo((rnd() - 0.5) * 1.1 * s, (rnd() - 0.5) * 1.5 * s)
-      e.lineTo((rnd() - 0.5) * 1.1 * s, (rnd() - 0.5) * 1.5 * s)
-    }
-    e.stroke()
-    e.restore()
-  }
-  const glow = new CanvasTexture(gc)
-  glow.anisotropy = 8
-  return { map, glow }
-}
 
 /** 浮空的石碑上發光的字 */
 function slabTexture(): CanvasTexture {
@@ -639,7 +450,10 @@ export class World {
   private readonly sky: Mesh
   private readonly skyMaterial: ShaderMaterial
   private readonly cloudMaterial: ShaderMaterial
-  private readonly floorMaterial: MeshStandardMaterial
+  private readonly maps: StoneMaps
+  private readonly floor: Floor
+  /** 地板的倒影（只有「高」畫質） */
+  readonly mirror: Mirror | null
   private readonly grassMaterial: ShaderMaterial
   private readonly grass: Mesh
   private readonly moteMaterial: ShaderMaterial
@@ -668,6 +482,7 @@ export class World {
     grassBase: new Color(),
     grassTip: new Color(),
     mote: new Color(),
+    key: new Vector3(),
     moonDir: new Vector3(),
     fogDensity: 0,
     sunPower: 0,
@@ -682,7 +497,9 @@ export class World {
   private readonly heroUniform = [new Vector3(), new Vector3(), new Vector3(), new Vector3()]
   private readonly tmp = new Color()
   private readonly light = new Color()
-  private readonly sunDir = new Vector3()
+  private readonly shine = new Color()
+  private readonly dir = new Vector3()
+  private readonly inlay = new Color()
 
   constructor(scene: Scene, renderer: WebGLRenderer, quality: Quality, tele: Texture) {
     this.scene = scene
@@ -733,47 +550,25 @@ export class World {
     this.sun = new DirectionalLight(0xffffff, 2)
     this.sun.castShadow = quality !== 'low'
     const shadow = this.sun.shadow
-    shadow.mapSize.set(quality === 'high' ? 2048 : 1024, quality === 'high' ? 2048 : 1024)
-    shadow.camera.left = shadow.camera.bottom = -61
-    shadow.camera.right = shadow.camera.top = 61
+    const detail = quality === 'high' ? 4096 : 2048
+    shadow.mapSize.set(detail, detail)
+    // 光斜斜地照過來，整座島在光的方向上看起來是扁的：上下可以收窄，陰影就更細
+    shadow.camera.left = -60
+    shadow.camera.right = 60
+    shadow.camera.top = 46
+    shadow.camera.bottom = -46
     shadow.camera.near = 20
     shadow.camera.far = 260
-    shadow.bias = -0.0006
-    shadow.normalBias = 0.06
+    shadow.bias = -0.0005
+    shadow.normalBias = 0.04
+    shadow.radius = quality === 'high' ? 2 : 1.2
     this.group.add(this.hemi, this.sun, this.sun.target)
 
     // 地面
-    const textures = floorTextures(quality === 'high' ? 2048 : 1024)
-    this.disposables.push(textures.map, textures.glow)
-    this.floorMaterial = new MeshStandardMaterial({
-      map: textures.map,
-      emissiveMap: textures.glow,
-      emissive: new Color(1, 1, 1),
-      roughness: 0.86,
-      metalness: 0.05,
-    })
-    this.floorMaterial.onBeforeCompile = (shader) => {
-      shader.uniforms.uTele = { value: tele }
-      shader.uniforms.uTeleSpan = { value: TELE_SPAN }
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vTeleUv;\nuniform float uTeleSpan;')
-        .replace(
-          '#include <begin_vertex>',
-          '#include <begin_vertex>\nvec4 teleWorld = modelMatrix * vec4( transformed, 1.0 );\nvTeleUv = vec2( teleWorld.x / uTeleSpan + 0.5, 0.5 - teleWorld.z / uTeleSpan );',
-        )
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\nvarying vec2 vTeleUv;\nuniform sampler2D uTele;\n${TELE_TONE}`)
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += teleTone( texture2D( uTele, vTeleUv ).rgb );')
-    }
-    const floorGeometry = this.own(new CircleGeometry(ISLAND, 128))
-    // 貼圖涵蓋的範圍比浮島大一點點（邊緣不會取到貼圖外面）
-    const uv = floorGeometry.getAttribute('uv')
-    const k = (ISLAND * 2) / (ISLAND * 2 + 2)
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) - 0.5) * k + 0.5, (uv.getY(i) - 0.5) * k + 0.5)
-    const floor = new Mesh(floorGeometry, this.floorMaterial)
-    floor.rotation.x = -Math.PI / 2
-    floor.receiveShadow = true
-    this.group.add(floor)
+    this.maps = createStoneMaps(renderer, quality === 'high' ? 1024 : 512)
+    this.mirror = quality === 'high' ? new Mirror() : null
+    this.floor = new Floor(tele, this.maps, this.heroUniform, this.cur.grassBase, this.mirror)
+    this.group.add(this.floor.mesh)
 
     const stone = this.own(new MeshStandardMaterial({ color: 0x7d829c, roughness: 0.92, flatShading: true }))
     const darkStone = this.own(new MeshStandardMaterial({ color: 0x4b4d63, roughness: 0.95, flatShading: true }))
@@ -791,7 +586,8 @@ export class World {
     ]
     const under = this.own(new LatheGeometry(profile, 40))
     roughen(under, 0.16, 3.1)
-    this.group.add(new Mesh(under, darkStone))
+    const belly = new Mesh(under, darkStone)
+    this.group.add(belly)
 
     // 邊緣的石柱（有的斷了），柱頂浮著水晶
     this.crystalMaterial = this.own(new MeshBasicMaterial({ color: 0xffffff }))
@@ -915,6 +711,8 @@ export class World {
         uHeroes: { value: this.heroUniform },
         uTele: { value: tele },
         uTeleSpan: { value: TELE_SPAN },
+        uKey: { value: this.cur.key },
+        uSun: { value: this.shine },
         uBase: { value: this.cur.grassBase },
         uTip: { value: this.cur.grassTip },
         uLight: { value: this.light },
@@ -952,6 +750,9 @@ export class World {
     const points = new Points(moteGeometry, this.moteMaterial)
     points.frustumCulled = false
     this.group.add(points)
+
+    // 倒影裡不用畫的：地板自己、草、光點、雲海和島的底（在地板下面）
+    for (const mesh of [this.floor.mesh, this.grass, points, clouds, belly]) mesh.layers.set(NO_MIRROR)
 
     this.setPhase(1, true)
     this.bakeEnvironments()
@@ -992,7 +793,7 @@ export class World {
     if (this.envIndex === this.target || !this.envs[this.target]) return
     this.envIndex = this.target
     this.scene.environment = this.envs[this.target]
-    this.scene.environmentIntensity = 0.75
+    this.scene.environmentIntensity = 0.5
   }
 
   /** 換階段（1～3）；`instant` 是馬上換好（開局、重新整理） */
@@ -1021,7 +822,8 @@ export class World {
     mix(c.grassBase, m.grassBase)
     mix(c.grassTip, m.grassTip)
     mix(c.mote, m.mote)
-    c.moonDir.lerp(this.sunDir.set(...m.moonDir).normalize(), k).normalize()
+    c.moonDir.lerp(this.dir.set(...m.moonDir).normalize(), k).normalize()
+    c.key.lerp(this.dir.set(...m.key).normalize(), k).normalize()
     c.fogDensity += (m.fogDensity - c.fogDensity) * k
     c.sunPower += (m.sunPower - c.sunPower) * k
     c.hemi += (m.hemi - c.hemi) * k
@@ -1051,9 +853,7 @@ export class World {
     const dim = 1 - dread * 0.55
     this.fog.color.copy(c.fog).multiplyScalar(dim)
     this.fog.density = c.fogDensity
-    // 照明的方向：月亮的方位，但拉高一點，角色才不會整個背光
-    this.sunDir.set(c.moonDir.x * 0.55, Math.max(0.72, c.moonDir.y), c.moonDir.z * 0.42).normalize()
-    this.sun.position.copy(this.sunDir).multiplyScalar(130)
+    this.sun.position.copy(c.key).multiplyScalar(130)
     this.sun.color.copy(c.sun)
     this.sun.intensity = c.sunPower * dim
     this.hemi.color.copy(c.skyLight)
@@ -1062,8 +862,9 @@ export class World {
     this.renderer.toneMappingExposure = c.exposure * (1 - dread * 0.18)
 
     const beat = 0.75 + 0.25 * Math.sin(time * 1.3)
-    this.floorMaterial.emissive.copy(c.glow).multiplyScalar(0.55 * beat + pulse * 1.6)
-    if (dread > 0) this.floorMaterial.emissive.lerp(this.tmp.setRGB(2.2, 0.15, 0.2), dread * 0.8)
+    this.inlay.copy(c.glow).multiplyScalar(0.55 * beat + pulse * 1.6)
+    if (dread > 0) this.inlay.lerp(this.tmp.setRGB(2.2, 0.15, 0.2), dread * 0.8)
+    this.floor.update(time, this.inlay)
     this.crystalMaterial.color.copy(c.glow).multiplyScalar(1.6 + 0.5 * Math.sin(time * 2.1) + pulse * 2)
     this.slabMaterial.color.copy(c.glow).multiplyScalar(1.3)
     for (let i = 0; i < this.crystals.length; i++) {
@@ -1081,7 +882,8 @@ export class World {
     const grass = this.grassMaterial.uniforms
     grass.uTime.value = time
     grass.uFogDensity.value = c.fogDensity
-    this.light.copy(c.skyLight).multiplyScalar(0.55 * c.hemi).add(this.tmp.copy(c.sun).multiplyScalar(0.3 * c.sunPower)).multiplyScalar(dim)
+    this.light.copy(c.skyLight).multiplyScalar(0.6 * c.hemi).add(this.tmp.copy(c.sun).multiplyScalar(0.11 * c.sunPower)).multiplyScalar(dim)
+    this.shine.copy(c.sun).multiplyScalar(0.3 * c.sunPower * dim)
     for (let i = 0; i < 4; i++) {
       const h = heroes[i]
       if (h) this.heroUniform[i].set(h.x, h.z, 1)
@@ -1091,6 +893,16 @@ export class World {
     mote.uTime.value = time
     mote.uScale.value = scale
     ;(mote.uColor.value as Color).copy(c.mote).multiplyScalar(1.8)
+  }
+
+  /** 開關地板的倒影（只有「高」畫質做得出來） */
+  setMirror(on: boolean) {
+    if (this.mirror) this.mirror.amount.value = on ? 1 : 0
+  }
+
+  /** 畫這一格的地板倒影（主畫面之前呼叫） */
+  reflect(camera: PerspectiveCamera) {
+    this.mirror?.render(this.renderer, this.scene, camera, this.sky, this.sun.shadow.map !== null)
   }
 
   /** 現在這個階段刻紋的顏色（特效、boss 的光跟著用） */
@@ -1105,7 +917,11 @@ export class World {
   dispose() {
     for (const d of this.disposables) d.dispose()
     for (const env of this.envs) env.dispose()
-    for (const m of [this.skyMaterial, this.cloudMaterial, this.floorMaterial, this.grassMaterial, this.moteMaterial] as Material[]) m.dispose()
+    this.floor.dispose()
+    this.mirror?.dispose()
+    this.maps.dispose()
+    this.sun.shadow.map?.dispose()
+    for (const m of [this.skyMaterial, this.cloudMaterial, this.grassMaterial, this.moteMaterial] as Material[]) m.dispose()
     this.scene.environment = null
     this.scene.fog = null
     this.group.removeFromParent()

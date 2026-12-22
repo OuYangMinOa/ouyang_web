@@ -32,6 +32,7 @@ import {
   type TickEvent,
 } from './online'
 import { Post } from './post'
+import { NO_MIRROR } from './mirror'
 import { HeroRig } from './rig'
 import {
   ARENA,
@@ -165,19 +166,20 @@ type Seat = {
 
 type Num = { el: HTMLSpanElement; pos: Vector3; age: number; life: number; dx: number; dy: number; scale: number }
 
-/** 三檔畫質。`samples` 是反鋸齒每個像素取幾個樣（1080p 的內顯上，4 個要 8 毫秒） */
-const PRESETS: Record<Quality, { ratio: number; shadows: boolean; density: number; samples: number }> = {
-  low: { ratio: 0.85, shadows: false, density: 0.55, samples: 2 },
-  medium: { ratio: 1.25, shadows: true, density: 0.8, samples: 2 },
-  high: { ratio: 2, shadows: true, density: 1, samples: 4 },
+/** 三檔畫質。`samples` 是反鋸齒每個像素取幾個樣（1080p 的內顯上，4 個要 8 毫秒）、`rich` 是地板倒影和接觸陰影 */
+const PRESETS: Record<Quality, { ratio: number; shadows: boolean; density: number; samples: number; rich: boolean }> = {
+  low: { ratio: 0.85, shadows: false, density: 0.55, samples: 2, rich: false },
+  medium: { ratio: 1.25, shadows: true, density: 0.8, samples: 2, rich: false },
+  high: { ratio: 2, shadows: true, density: 1, samples: 4, rich: true },
 }
-/** 自動畫質：太慢時一步一步降（解析度、陰影、粒子，最後連泛光和反鋸齒都關掉） */
+/** 自動畫質：太慢時一步一步降（倒影和接觸陰影、解析度、陰影、粒子，最後連泛光和反鋸齒都關掉） */
 const AUTO_STEPS = [
-  { res: 1, shadows: true, density: 1, bare: false },
-  { res: 0.85, shadows: true, density: 0.9, bare: false },
-  { res: 0.72, shadows: true, density: 0.75, bare: false },
-  { res: 0.72, shadows: false, density: 0.6, bare: false },
-  { res: 0.6, shadows: false, density: 0.45, bare: true },
+  { res: 1, shadows: true, density: 1, rich: true, bare: false },
+  { res: 1, shadows: true, density: 1, rich: false, bare: false },
+  { res: 0.85, shadows: true, density: 0.9, rich: false, bare: false },
+  { res: 0.72, shadows: true, density: 0.75, rich: false, bare: false },
+  { res: 0.72, shadows: false, density: 0.6, rich: false, bare: false },
+  { res: 0.6, shadows: false, density: 0.45, rich: false, bare: true },
 ]
 const MARKS = 12
 const NUMBERS = 44
@@ -470,6 +472,7 @@ export class RaidGame {
       if (add !== null) hit.add = add
       this.pendingHits.push(hit)
     }
+    this.camera.layers.enable(NO_MIRROR)
     this.applyQuality()
     this.warm()
 
@@ -574,6 +577,8 @@ export class RaidGame {
     this.applyPixelRatio()
     this.post.glow = !step.bare
     this.post.samples = step.bare ? 0 : preset.samples
+    this.post.ao = preset.rich && step.rich
+    this.world.setMirror(preset.rich && step.rich)
     this.post.resize()
   }
 
@@ -626,6 +631,8 @@ export class RaidGame {
     this.slowT = this.slowSum = this.slowFrames = 0
     if (avg > 1 / 38 && this.autoStep < AUTO_STEPS.length - 1) {
       this.autoStep++
+      // 本來就沒有倒影可關的畫質，第一步等於沒降：直接到下一步
+      if (this.autoStep === 1 && !PRESETS[this.quality].rich) this.autoStep++
       this.applyQuality()
     }
   }
@@ -1838,6 +1845,7 @@ export class RaidGame {
     post.grey += (grey - post.grey) * (1 - Math.exp(-dt * 3))
 
     this.tele.render(this.renderer)
+    this.world.reflect(this.camera)
     post.render(this.scene, cam, this.time)
 
     this.audio.tick()
