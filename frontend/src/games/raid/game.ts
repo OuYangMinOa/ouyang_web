@@ -7,6 +7,7 @@ import { Color, Group, NoToneMapping, PCFShadowMap, PerspectiveCamera, Scene, Ve
 import { RaidAudio } from './audio'
 import { Boss, type BossInput } from './boss'
 import { Fx, rand } from './fx'
+import { guessQuality } from './gpu'
 import { Input, type Controls, type PadAction } from './input'
 import {
   bodyFromState,
@@ -164,18 +165,19 @@ type Seat = {
 
 type Num = { el: HTMLSpanElement; pos: Vector3; age: number; life: number; dx: number; dy: number; scale: number }
 
-const PRESETS: Record<Quality, { ratio: number; shadows: boolean; density: number }> = {
-  low: { ratio: 0.85, shadows: false, density: 0.55 },
-  medium: { ratio: 1.25, shadows: true, density: 0.8 },
-  high: { ratio: 2, shadows: true, density: 1 },
+/** 三檔畫質。`samples` 是反鋸齒每個像素取幾個樣（1080p 的內顯上，4 個要 8 毫秒） */
+const PRESETS: Record<Quality, { ratio: number; shadows: boolean; density: number; samples: number }> = {
+  low: { ratio: 0.85, shadows: false, density: 0.55, samples: 2 },
+  medium: { ratio: 1.25, shadows: true, density: 0.8, samples: 2 },
+  high: { ratio: 2, shadows: true, density: 1, samples: 4 },
 }
-/** 自動畫質：太慢時一步一步降（解析度、陰影、粒子） */
+/** 自動畫質：太慢時一步一步降（解析度、陰影、粒子，最後連泛光和反鋸齒都關掉） */
 const AUTO_STEPS = [
-  { res: 1, shadows: true, density: 1 },
-  { res: 0.85, shadows: true, density: 0.9 },
-  { res: 0.72, shadows: true, density: 0.75 },
-  { res: 0.72, shadows: false, density: 0.6 },
-  { res: 0.6, shadows: false, density: 0.45 },
+  { res: 1, shadows: true, density: 1, bare: false },
+  { res: 0.85, shadows: true, density: 0.9, bare: false },
+  { res: 0.72, shadows: true, density: 0.75, bare: false },
+  { res: 0.72, shadows: false, density: 0.6, bare: false },
+  { res: 0.6, shadows: false, density: 0.45, bare: true },
 ]
 const MARKS = 12
 const NUMBERS = 44
@@ -214,13 +216,6 @@ const ULT_VIEW: Record<ClassId, number> = { pyro: INFERNO_DELAY / 1000 + 1.8 + U
 const INFERNO_HOLD = INFERNO_DELAY / 1000 - 1.1
 const SHOULDER = 0.95
 const EYE = 1.72
-
-function guessQuality(): Quality {
-  const coarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
-  const cores = navigator.hardwareConcurrency ?? 4
-  if (coarse) return cores >= 8 ? 'medium' : 'low'
-  return cores >= 8 ? 'high' : 'medium'
-}
 
 /** 每個流派的顏色、腳下法陣的多邊形有幾個邊 */
 const PAL: Record<ClassId, Palette> = { pyro: FIRE, cryo: FROST, storm: STORM, lumen: LIGHT }
@@ -423,10 +418,10 @@ export class RaidGame {
     this.emit = emit
     this.draw = draw
     this.setting = setting
-    this.quality = setting === 'auto' ? guessQuality() : setting
 
     const renderer = new WebGLRenderer({ antialias: false, powerPreference: 'high-performance' })
     this.renderer = renderer
+    this.quality = this.pickQuality(setting)
     // 色調對應在後製做（post.ts）
     renderer.toneMapping = NoToneMapping
     renderer.shadowMap.enabled = true
@@ -549,8 +544,13 @@ export class RaidGame {
     return this.quality
   }
 
+  /** 「自動」是看顯示卡挑一檔 */
+  private pickQuality(setting: QualitySetting): Quality {
+    return setting === 'auto' ? guessQuality(this.renderer.getContext()) : setting
+  }
+
   setQuality(setting: QualitySetting) {
-    const next = setting === 'auto' ? guessQuality() : setting
+    const next = this.pickQuality(setting)
     this.setting = setting
     this.autoStep = 0
     if (next !== this.quality) {
@@ -572,7 +572,9 @@ export class RaidGame {
     this.renderer.shadowMap.enabled = shadows
     this.fx.density = preset.density * step.density
     this.applyPixelRatio()
-    this.post?.resize()
+    this.post.glow = !step.bare
+    this.post.samples = step.bare ? 0 : preset.samples
+    this.post.resize()
   }
 
   private applyPixelRatio() {

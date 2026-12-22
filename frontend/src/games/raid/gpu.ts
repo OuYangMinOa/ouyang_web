@@ -1,0 +1,71 @@
+// 自動畫質一開始用哪一檔：看顯示卡，不看處理器有幾核。
+// 很多筆電的處理器有十幾核、畫面卻是內顯在畫（內顯跑「高」一格要三、四十毫秒），反過來 iPhone 只報得出 4 核、顯示晶片卻很快。
+// 猜錯也沒關係：玩的時候太慢會自己一步一步降（`game.ts` 的 `measure`）。
+
+import type { Quality } from './spec'
+
+/** 名字裡的型號（`pattern` 的第一組數字）；沒有是 0 */
+const model = (name: string, pattern: RegExp) => Number(pattern.exec(name)?.[1] ?? 0)
+
+/** 照瀏覽器報出來的顯示卡名字挑畫質；看不出來是哪一張的話回傳 null */
+export function qualityByName(gpu: string, coarse: boolean): Quality | null {
+  const name = gpu.toLowerCase().replace(/\((?:r|tm)\)/g, '')
+  // 沒有顯示卡，用處理器硬算
+  if (/swiftshader|llvmpipe|softpipe|basic render|software/.test(name)) return 'low'
+
+  if (/nvidia|geforce|quadro/.test(name)) {
+    if (/\brtx\b|\btitan\b/.test(name)) return 'high'
+    const gtx = model(name, /\bgtx (\d{3,4})/)
+    if (gtx >= 1060 || (gtx >= 970 && gtx < 1000)) return 'high'
+    return model(name, /\bgt (\d{3,4})/) ? 'low' : 'medium'
+  }
+
+  if (/radeon|\bamd\b/.test(name)) {
+    const rx = model(name, /\brx (\d{3,4})/)
+    // RX 570 以上、Vega 56／64、Radeon VII 和 Pro；「Radeon Graphics」「780M」「RX Vega 10」是內顯
+    if (rx >= 5500 || (rx >= 570 && rx < 1000) || /\bvega (?:56|64)\b|radeon vii|radeon pro|\b80[56]0s\b/.test(name)) return 'high'
+    return 'medium'
+  }
+
+  if (/intel/.test(name)) {
+    if (/\barc [ab][57]\d\d\b/.test(name)) return 'high'
+    // 第 11 代以後的內顯（Xe）跑得動「中」，更早的 HD、UHD 6xx 不行
+    return /\barc\b|\biris\b|\buhd graphics 7\d\d\b|\bxe\b/.test(name) ? 'medium' : 'low'
+  }
+
+  // Mac：M1、M2 是「中」，Pro／Max／Ultra 和 M3 以後是「高」
+  const m = model(name, /\bapple m(\d+)/)
+  if (m > 0) return m >= 3 || /\bm\d+ (?:pro|max|ultra)\b/.test(name) ? 'high' : 'medium'
+  // Safari 只說是 Apple 的顯示晶片：手機、平板都跑得動「中」，Mac 看不出來是哪一顆
+  if (/\bapple gpu\b/.test(name)) return coarse ? 'medium' : null
+
+  // 手機的顯示晶片
+  if (/adreno/.test(name)) {
+    const adreno = model(name, /adreno\s*(\d{3})/)
+    return adreno === 0 || adreno >= 640 ? 'medium' : 'low'
+  }
+  if (/immortalis|xclipse/.test(name)) return 'medium'
+  if (/mali/.test(name)) {
+    const mali = model(name, /mali-g(\d+)/)
+    return mali >= 710 || (mali >= 76 && mali < 100) ? 'medium' : 'low'
+  }
+  if (/powervr|maleoon|videocore|tegra/.test(name)) return 'low'
+  return null
+}
+
+/** 自動畫質一開始用哪一檔 */
+export function guessQuality(gl: WebGLRenderingContext | WebGL2RenderingContext): Quality {
+  const coarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
+  // Chrome 和 Safari 的 `RENDERER` 只寫「WebKit WebGL」，要另外問；Firefox 直接就是顯示卡的名字
+  let name = String(gl.getParameter(gl.RENDERER) ?? '')
+  if (/webkit webgl/i.test(name)) {
+    const info = gl.getExtension('WEBGL_debug_renderer_info')
+    if (info) name = String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL) ?? '')
+  }
+  const known = qualityByName(name, coarse)
+  if (known) return known
+  // 看不出來：照處理器有幾核猜
+  const many = (navigator.hardwareConcurrency ?? 4) >= 8
+  if (coarse) return many ? 'medium' : 'low'
+  return many ? 'high' : 'medium'
+}

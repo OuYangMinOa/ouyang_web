@@ -9,7 +9,21 @@
 // 自動收光（`meter`）：四個人的大招疊在一起時，光是加上去的，整個畫面會越疊越白、什麼都看不清楚。
 // 所以每一格量一次「照現在的曝光，整個畫面平均有多亮」，超過 `METER_KNEE` 之後多出來的只算 `METER_SLOPE` 成：
 // 曝光自動壓下來，最亮的芯還是亮的，周圍暗下去，對比留得住。壓下去很快（重擊的那一下還是會閃）、放回來慢一點。
-import { Color, HalfFloatType, PerspectiveCamera, RawShaderMaterial, Vector2, Vector3, Vector4, WebGLRenderTarget, type Camera, type Scene, type WebGLRenderer } from 'three'
+import {
+  Color,
+  HalfFloatType,
+  PerspectiveCamera,
+  RawShaderMaterial,
+  Vector2,
+  Vector3,
+  Vector4,
+  WebGLRenderTarget,
+  type Camera,
+  type Scene,
+  type ShaderMaterial,
+  type Texture,
+  type WebGLRenderer,
+} from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { noiseMap } from './fx'
@@ -50,6 +64,8 @@ const meterFragment = /* glsl */ `
   precision highp float;
   #define METER_GAIN ${METER_GAIN.toFixed(3)}
   uniform sampler2D tDiffuse;
+  uniform sampler2D tGlow;
+  uniform float uGlow;
   uniform sampler2D tPrev;
   uniform vec2 uJitter;
   uniform vec2 uRate;
@@ -73,7 +89,7 @@ const meterFragment = /* glsl */ `
     for ( int y = 0; y < ${METER_GRID[1]}; y++ ) {
       for ( int x = 0; x < ${METER_GRID[0]}; x++ ) {
         vec2 uv = ( vec2( float( x ), float( y ) ) + uJitter ) / vec2( ${METER_GRID[0]}.0, ${METER_GRID[1]}.0 );
-        float lum = dot( texture2D( tDiffuse, uv ).rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+        float lum = dot( texture2D( tDiffuse, uv ).rgb + texture2D( tGlow, uv ).rgb * uGlow, vec3( 0.2126, 0.7152, 0.0722 ) );
         // 壞掉的像素（無限大、不是數字）當成沒有，不然整張的平均會跟著壞掉
         lum = lum >= 0.0 ? min( lum, 64.0 ) : 0.0;
         // 和調色的時候一樣：周圍暗下來、四個角暗一點、整個畫面的閃光
@@ -135,6 +151,8 @@ const gradeVertex = /* glsl */ `
 const gradeFragment = /* glsl */ `
   precision highp float;
   uniform sampler2D tDiffuse;
+  uniform sampler2D tGlow;
+  uniform float uGlow;
   uniform sampler2D uNoise;
   uniform float uTime;
   uniform float uAspect;
@@ -157,6 +175,13 @@ const gradeFragment = /* glsl */ `
   #include <tonemapping_pars_fragment>
   #include <colorspace_pars_fragment>
   varying vec2 vUv;
+  // 場景加上暈開的光
+  vec3 shot( vec2 uv ) {
+    return texture2D( tDiffuse, uv ).rgb + texture2D( tGlow, uv ).rgb * uGlow;
+  }
+  float hash( vec2 p ) {
+    return fract( sin( dot( p, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
+  }
   void main() {
     vec2 uv = vUv;
     // 衝擊波：一圈往外推的扭曲（波前面的畫面被往外擠、後面的被往裡拉）
@@ -178,18 +203,20 @@ const gradeFragment = /* glsl */ `
     if ( uBlur > 0.002 ) {
       // 放射狀的殘影：朝爆點的方向取幾次樣，遠的偏紅、近的偏藍
       vec2 dir = ( uv - uBlurAt ) * uBlur * 0.11;
-      float jitter = fract( sin( dot( gl_FragCoord.xy, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
+      float jitter = hash( gl_FragCoord.xy );
       vec3 acc = vec3( 0.0 );
       vec3 total = vec3( 0.0 );
       for ( int i = 0; i < 8; i++ ) {
         float t = ( float( i ) + jitter ) / 8.0;
         vec3 w = vec3( t, 1.0 - abs( t * 2.0 - 1.0 ), 1.0 - t ) + 0.15;
-        acc += texture2D( tDiffuse, uv - dir * t + shift * ( 1.0 - t * 2.0 ) ).rgb * w;
+        acc += shot( uv - dir * t + shift * ( 1.0 - t * 2.0 ) ) * w;
         total += w;
       }
       c = acc / total;
     } else {
+      // 暈開的光本來就糊，不用跟著分三次讀
       c = vec3( texture2D( tDiffuse, uv - shift ).r, texture2D( tDiffuse, uv ).g, texture2D( tDiffuse, uv + shift ).b );
+      c += texture2D( tGlow, uv ).rgb * uGlow;
     }
     // 放大招時周圍暗下來：暗的地方更暗，發光的特效不受影響
     float lum = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
@@ -233,20 +260,71 @@ const gradeFragment = /* glsl */ `
       flame = mix( flame, vec3( 1.0, 0.8, 0.32 ), smoothstep( 0.05, 0.16, body ) );
       c = mix( c, flame, fire * min( 1.0, uHeat * 2.0 ) * 0.92 );
     }
-    float n = fract( sin( dot( gl_FragCoord.xy + fract( uTime ) * 61.0, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
-    c += ( n - 0.5 ) * 0.012;
     gl_FragColor = sRGBTransferOETF( vec4( max( c, 0.0 ), 1.0 ) );
+    // 底片的顆粒：換成螢幕上的數值之後才加（之前加的話暗的地方會被放大十幾倍，天空整片都是雜點）。
+    // 暗的地方只留剛好蓋掉色階的一點點，亮的地方多一些
+    vec2 seed = gl_FragCoord.xy + fract( uTime ) * 61.0;
+    float grain = hash( seed ) + hash( seed + 17.3 ) - 1.0;
+    gl_FragColor.rgb += grain * mix( 0.6, 1.7, smoothstep( 0.02, 0.4, l ) ) / 255.0;
   }
 `
+
+/**
+ * 泛光。算法就是 three 的 `UnrealBloomPass`，只差最後一步：它會把結果疊回場景那張貼圖，
+ * 可是那張有多重取樣，疊一次就要整張重新合併一次，內顯上光這一下就要六、七毫秒。
+ * 這裡只算到「暈開的光」為止，留在 `result`，測光和調色的時候自己加上去，畫面是一樣的
+ */
+class Bloom extends UnrealBloomPass {
+  private readonly quad = new FullScreenQuad()
+
+  get result(): Texture {
+    return this.renderTargetsHorizontal[0].texture
+  }
+
+  spread(renderer: WebGLRenderer, scene: Texture) {
+    const pass = (material: ShaderMaterial, to: WebGLRenderTarget) => {
+      this.quad.material = material
+      renderer.setRenderTarget(to)
+      this.quad.render(renderer)
+    }
+    // 挑出亮的地方 → 一層比一層小、每一層都橫著糊一次直著糊一次 → 全部疊起來
+    const bright = this.materialHighPassFilter
+    bright.uniforms.tDiffuse.value = scene
+    bright.uniforms.luminosityThreshold.value = this.threshold
+    pass(bright, this.renderTargetBright)
+    let from = this.renderTargetBright
+    for (let i = 0; i < this.nMips; i++) {
+      const blur = this.separableBlurMaterials[i]
+      blur.uniforms.colorTexture.value = from.texture
+      blur.uniforms.direction.value = ACROSS
+      pass(blur, this.renderTargetsHorizontal[i])
+      blur.uniforms.colorTexture.value = this.renderTargetsHorizontal[i].texture
+      blur.uniforms.direction.value = DOWNWARD
+      pass(blur, this.renderTargetsVertical[i])
+      from = this.renderTargetsVertical[i]
+    }
+    const mix = this.compositeMaterial
+    mix.uniforms.bloomStrength.value = this.strength
+    mix.uniforms.bloomRadius.value = this.radius
+    pass(mix, this.renderTargetsHorizontal[0])
+  }
+
+  override dispose() {
+    super.dispose()
+    this.quad.dispose()
+  }
+}
 
 type Ripple = { at: Vector3; radius: number; age: number; life: number; power: number }
 
 const view = new Vector3()
+const ACROSS = new Vector2(1, 0)
+const DOWNWARD = new Vector2(0, 1)
 
 export class Post {
   private readonly renderer: WebGLRenderer
   private readonly target: WebGLRenderTarget
-  private readonly bloom: UnrealBloomPass
+  private readonly bloom: Bloom
   private readonly grade: RawShaderMaterial
   private readonly quad: FullScreenQuad
   /** 自動收光：兩張 1×1 的貼圖輪流寫（這一格的結果要參考上一格的）、量亮度的那一道 */
@@ -280,8 +358,9 @@ export class Post {
   private flashWait = 0
   /** 系統設定了「減少動態效果」 */
   private readonly calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
-  /** 泛光開著沒（畫質低時關掉） */
+  /** 畫質：泛光開著沒、反鋸齒每個像素取幾個樣（改了要呼叫 `resize`） */
   glow = true
+  samples = 4
   /** 選單的背景：衝擊收斂一點（不插黑白格、閃光和殘影減半） */
   quiet = false
   /** 自動收光開著沒 */
@@ -302,8 +381,8 @@ export class Post {
   constructor(renderer: WebGLRenderer) {
     this.renderer = renderer
     renderer.getDrawingBufferSize(this.size)
-    this.target = new WebGLRenderTarget(this.size.x, this.size.y, { type: HalfFloatType, samples: this.samples() })
-    this.bloom = new UnrealBloomPass(this.size.clone(), BLOOM, 0.6, THRESHOLD)
+    this.target = new WebGLRenderTarget(this.size.x, this.size.y, { type: HalfFloatType, samples: this.samples })
+    this.bloom = new Bloom(this.size.clone(), BLOOM, 0.6, THRESHOLD)
     for (let i = 0; i < RIPPLES; i++) this.rippleValue.push(new Vector4())
     const meter = () => new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false })
     this.meters = [meter(), meter()]
@@ -312,6 +391,8 @@ export class Post {
       fragmentShader: meterFragment,
       uniforms: {
         tDiffuse: { value: this.target.texture },
+        tGlow: { value: this.bloom.result },
+        uGlow: { value: 1 },
         tPrev: { value: this.meters[0].texture },
         uJitter: { value: new Vector2(0.5, 0.5) },
         uRate: { value: new Vector2(1, 1) },
@@ -331,6 +412,8 @@ export class Post {
       fragmentShader: gradeFragment,
       uniforms: {
         tDiffuse: { value: this.target.texture },
+        tGlow: { value: this.bloom.result },
+        uGlow: { value: 1 },
         uNoise: { value: noiseMap() },
         toneMappingExposure: { value: 1 },
         uTime: { value: 0 },
@@ -358,15 +441,14 @@ export class Post {
     this.quad = new FullScreenQuad(this.grade)
   }
 
-  /** 像素很多（4K、高 DPI）時少取樣一點 */
-  private samples(): number {
-    return this.size.x * this.size.y > 4.6e6 ? 2 : 4
-  }
-
-  /** 畫面大小變了（`renderer.setSize`、`setPixelRatio` 之後呼叫） */
+  /** 畫面大小或畫質變了（`renderer.setSize`、`setPixelRatio` 之後呼叫） */
   resize() {
     this.renderer.getDrawingBufferSize(this.size)
-    this.target.samples = this.samples()
+    if (this.target.samples !== this.samples) {
+      // 取樣數變了，貼圖要重做
+      this.target.samples = this.samples
+      this.target.dispose()
+    }
     this.target.setSize(this.size.x, this.size.y)
     this.bloom.setSize(this.size.x, this.size.y)
   }
@@ -504,9 +586,10 @@ export class Post {
     renderer.render(scene, camera)
     if (this.glow) {
       this.bloom.strength = BLOOM + this.boost
-      this.bloom.render(renderer, target, target, 0, false)
+      this.bloom.spread(renderer, target.texture)
     }
     const u = this.grade.uniforms
+    u.uGlow.value = this.meter.uniforms.uGlow.value = this.glow ? 1 : 0
     this.measure()
     const aspect = this.size.x / Math.max(1, this.size.y)
     const tan = camera instanceof PerspectiveCamera ? Math.tan((camera.fov * Math.PI) / 360) : 1

@@ -276,7 +276,7 @@ const moteVertex = /* glsl */ `
     vec4 mv = modelViewMatrix * vec4( p, 1.0 );
     gl_Position = projectionMatrix * mv;
     gl_PointSize = ( 0.1 + 0.14 * aSeed.w ) * uScale / max( 0.1, -mv.z );
-    vTwinkle = 0.45 + 0.55 * sin( uTime * ( 1.0 + aSeed.x * 2.0 ) + aSeed.z * 30.0 );
+    vTwinkle = 0.5 + 0.5 * sin( uTime * ( 1.0 + aSeed.x * 2.0 ) + aSeed.z * 30.0 );
   }
 `
 const moteFragment = /* glsl */ `
