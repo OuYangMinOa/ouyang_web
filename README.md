@@ -1321,6 +1321,7 @@ DELETE /api/calendar/events/{id}
   onnxruntime 的 wasm（27 MB，gzip 後約 7 MB）跟著網站部署，不走 CDN；只有舊版 Safari 沒有 WebGPU 時才從 jsdelivr 載入另一個版本。
   Docker 打包時會把大於 1 KB 的 JS／CSS／wasm 等另存一份 `.gz`，後端看到瀏覽器支援 gzip 就直接送壓縮版。
 - **匯率計算機**：瀏覽器直接呼叫 Frankfurter v2（`api.frankfurter.dev/v2`，彙整各國央行匯率，含 TWD），最新匯率存在 localStorage，離線時顯示上次的資料。
+  API 也會回傳加密貨幣，只列瀏覽器認得名稱的幣別（`currencies.ts`）。
 - **ASCII 藝術字**：figlet 的 `.flf` 字型當成靜態檔輸出，選到才 fetch。
 - **Emoji 選擇器**：資料來自 `emojibase-data`（繁中＋英文）。**編碼與雜湊**：雜湊用 `hash-wasm`。
 - **證件照產生器**：直接用圖片去背的 worker 和模型，兩邊共用瀏覽器快取。圖片類工具共用的上傳、拖曳、貼上、下載放在 `tools/image-kit/`。
