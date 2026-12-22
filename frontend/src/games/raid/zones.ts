@@ -692,19 +692,19 @@ const DRAWN: Look = { ...LOOK.streak, gravity: 0, drag: 0, stretch: 0.06 }
  * 然後火柱花 `INFERNO_FALL` 秒從 `INFERNO_SKY` 砸到地上：到地上的那一刻就是伺服器扣血的那一刻（`INFERNO_DELAY`）
  */
 const INFERNO_RINGS = [
-  [19, 5.4, 3],
-  [21.2, 7, 6],
-  [23.4, 8.6, 4],
-  [25.6, 10.2, 6],
-  [27.8, 12, 5],
-  [30, 13.8, 8],
+  [23.4, 5.4, 3],
+  [24.9, 7, 6],
+  [26.5, 8.6, 4],
+  [28.1, 10.2, 6],
+  [29.8, 12, 5],
+  [31.6, 13.8, 8],
 ]
 const INFERNO_FIRST = 0.2
 const INFERNO_STEP = 0.32
 const INFERNO_FALL = 0.16
 const INFERNO_SKY = 64
 /** 最上面那顆火球在多高 */
-const INFERNO_ORB = 32.5
+const INFERNO_ORB = 34
 /** 砸下來的火柱多粗（公尺）、花幾秒收成之後一直燒著的那一根細的 */
 const INFERNO_WIDE = 5.6
 const INFERNO_THIN = 1.7
@@ -1008,7 +1008,7 @@ export class Hazards {
           ray.u.uA.value.x = firing ? 1 : 0
           ray.u.uAlpha.value = fadeIn * out
           // 核心 → 當稜鏡的那隻手 → 沿著地面射出去
-          const lens = boss ? tmpA.copy(boss.handPos(v.hand)).setY(1.7) : tmpA.set(z.x + Math.sin(yaw) * 7, 1.7, z.z + Math.cos(yaw) * 7)
+          const lens = boss ? tmpA.copy(boss.handPos(v.hand)).setY(2.3) : tmpA.set(z.x + Math.sin(yaw) * 8.6, 2.3, z.z + Math.cos(yaw) * 8.6)
           const end = tmpB.set(z.x + Math.sin(yaw) * z.len, 1.4, z.z + Math.cos(yaw) * z.len)
           const power = firing ? clamp(since / 150, 0, 1) * out : 0
           v.beams[0].set(lens, end, firing ? z.w * 0.78 : 0.09, firing ? power : fadeIn * 0.5 * out, time)
@@ -1115,7 +1115,7 @@ export class Hazards {
               fx.spark(s[0] + Math.cos(a) * r, 0.1, s[1] + Math.sin(a) * r, 0, rand(2, 5), 0, this.sanctuary, rand(0.2, 0.45), rand(0.8, 1.4), 0, 0.3, 2.2)
             }
             // 四面八方的光被吸進核心，越接近爆發吸得越快；核心外面一顆越脹越大的暗紅色的球，整個場地跟著抖
-            const core = boss ? boss.core : tmpA.set(0, 9, 0)
+            const core = boss ? boss.core : tmpA.set(0, CORE_Y, 0)
             v.trail += dt
             const every = 0.05 / (0.25 + p * 1.5)
             while (v.trail > every) {
@@ -1244,7 +1244,7 @@ export class Hazards {
       this.audio.slam(at.distanceTo(fx.listener) + 12)
     } else if (z.k === 'nova') {
       // 蝕：整個場地被一圈暗紅色的衝擊波吞掉，只有結界擋得住
-      const core = new Vector3().copy(boss ? boss.core : tmpA.set(0, 9, 0))
+      const core = new Vector3().copy(boss ? boss.core : tmpA.set(0, CORE_Y, 0))
       const ground = new Vector3(0, 0.5, 0)
       vfx.wave(ground, 4, 64, 1.25, VOID, { height: 12, alpha: 0.8 })
       vfx.later(0.14, () => vfx.wave(ground, 4, 56, 1.15, RUIN, { height: 7, alpha: 0.55 }))
@@ -1255,7 +1255,7 @@ export class Hazards {
       vfx.sparks(core, 50, 30, VOID, 0.34, 0.2)
       fx.ring(tmpB.set(0, 0.4, 0), 4, 70, 1.1, 0xff7a5a, { width: 0.2, glow: 4 })
       fx.ring(tmpB.set(0, 0.5, 0), 2, 60, 1.5, this.danger.getHex(), { width: 0.4, glow: 3 })
-      fx.flash(tmpB.set(0, 9, 0), 46, 0xff3058, 0.4, 3, 0.4)
+      fx.flash(tmpB.copy(core), 46, 0xff3058, 0.4, 3, 0.4)
       for (const s of z.safe) {
         // 結界擋下來了：罩子亮一下、邊緣濺出火花
         tmpB.set(s[0], 0.2, s[1])
@@ -1733,7 +1733,7 @@ export class Fields {
       this.lastBolt(v, boss)
     } else if (v.kind === 'blizzard') {
       // 永冬結束：插在巨像身上的冰劍、圍著牠的冰晶一起碎掉，一圈寒氣往外推
-      const at = tmpA.copy(boss ? boss.core : tmpB.set(f.x, 9, f.z))
+      const at = tmpA.copy(boss ? boss.core : tmpB.set(f.x, CORE_Y, f.z))
       const near = nearness(fx, at, 34)
       this.shatter(v)
       vfx.frost(at, 6.5, { ground: false, spikes: 26, hold: 0.5, shake: 0.6 })

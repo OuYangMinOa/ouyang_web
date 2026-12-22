@@ -60,6 +60,9 @@ const MAX_SEATS: usize = 4;
 const ARENA: f64 = 48.0;
 /// boss 身體的半徑：地上的法術圈碰到這個範圍就算打到
 const BOSS_R: f64 = 6.0;
+/// 核心、頭離地多高（和前端 `spec.ts` 的 `CORE_Y`、`HEAD_Y` 一樣；隊友瞄準用）
+const CORE_Y: f64 = 11.4;
+const HEAD_Y: f64 = 18.35;
 /// boss 的招式打得到多遠（跟著場地的大小走；每一塊危險區自己的大小寫在 `begin`、`steps` 裡，和場地大小無關）：
 /// 掌擊的手伸得到離中心多近到多遠、橫掃的半徑、光束和光柱的長度、環震擴到多遠、
 /// 流星雨、星屑、蝕的結界、星露離中心多近到多遠
@@ -2608,7 +2611,7 @@ impl Raid {
             };
             let dashing = clock < bot.dash_until && !self.heroes[seat].down;
             let aim_yaw = (-bot.x).atan2(-bot.z);
-            let aim_pitch = (9.0f64 - 1.5).atan2(bot.x.hypot(bot.z));
+            let aim_pitch = (CORE_Y - 1.5).atan2(bot.x.hypot(bot.z));
             let flags =
                 u32::from(bot.y <= 0.0) | if dashing { F_DASH } else { 0 } | if bot.reviving { F_REVIVE } else { 0 };
             let state =
@@ -2643,8 +2646,8 @@ impl Raid {
                     .map(|a| (a.id, a.x, a.z));
                 let (tx, ty, tz) = match (add, part) {
                     (Some((_, ax, az)), _) => (ax, 1.6, az),
-                    (None, PART_HEAD) => (0.0, 14.0, 0.0),
-                    _ => (0.0, 9.0, 0.0),
+                    (None, PART_HEAD) => (0.0, HEAD_Y, 0.0),
+                    _ => (0.0, CORE_Y, 0.0),
                 };
                 let o = [x, 1.7, z];
                 let len = (tx - x).hypot(tz - z).hypot(ty - 1.7).max(0.001);

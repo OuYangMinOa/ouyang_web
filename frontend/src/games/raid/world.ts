@@ -268,7 +268,7 @@ const MOODS: Mood[] = [
     key: [-0.32, 0.62, -0.74],
     moonDir: [0.0, 0.38, -0.92],
     moonColor: 0xff9c68,
-    beams: 2.4,
+    beams: 1.5,
     skyLight: 0xc0567a,
     groundLight: 0x220c18,
     hemi: 0.62,
@@ -405,7 +405,8 @@ export class World {
   private readonly renderer: WebGLRenderer
   private readonly heaven: Sky
   private readonly sea: CloudSea
-  private readonly maps: StoneMaps
+  /** 石頭的細節貼圖（巨像也用這一份） */
+  readonly maps: StoneMaps
   private readonly floor: Floor
   /** 地板的倒影（只有「高」畫質） */
   readonly mirror: Mirror | null

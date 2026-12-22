@@ -6,6 +6,7 @@
 import { Color, Group, NoToneMapping, PCFShadowMap, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
 import { RaidAudio } from './audio'
 import { Boss, type BossInput } from './boss'
+import { Colossus, type Detail } from './colossus'
 import { Fx, rand } from './fx'
 import { guessQuality } from './gpu'
 import { Input, type Controls, type PadAction } from './input'
@@ -172,6 +173,12 @@ const PRESETS: Record<Quality, { ratio: number; shadows: boolean; density: numbe
   medium: { ratio: 1.25, shadows: true, density: 0.8, samples: 2, rich: false },
   high: { ratio: 2, shadows: true, density: 1, samples: 4, rich: true },
 }
+/** 巨像捏得多細 */
+const SCULPT: Record<Quality, Detail> = {
+  low: { size: 1024, directions: 96, depth: 512, fine: false, mesh: 0.55 },
+  medium: { size: 1024, directions: 160, depth: 1024, fine: true, mesh: 0.75 },
+  high: { size: 2048, directions: 256, depth: 1024, fine: true, mesh: 1 },
+}
 /** 自動畫質：太慢時一步一步降（倒影和接觸陰影、解析度、陰影、粒子，最後連泛光和反鋸齒都關掉） */
 const AUTO_STEPS = [
   { res: 1, shadows: true, density: 1, rich: true, bare: false },
@@ -249,6 +256,8 @@ export class RaidGame {
   private readonly vfx: Vfx
   private readonly audio: RaidAudio
   private boss: Boss
+  /** 巨像的模型：開場做一次，每一場共用 */
+  private titan: Colossus
   private readonly hazards: Hazards
   private readonly fields: Fields
   private readonly adds: Adds
@@ -451,7 +460,8 @@ export class RaidGame {
     this.fx = new Fx(this.scene, 9000)
     this.vfx = new Vfx(this.scene, this.fx, this.post, this.tele)
     this.audio = new RaidAudio(sound)
-    this.boss = new Boss(this.scene)
+    this.titan = new Colossus(renderer, this.world.maps, SCULPT[this.quality])
+    this.boss = new Boss(this.scene, this.titan)
     this.hazards = new Hazards(this.scene, this.tele, this.fx, this.vfx, this.post, this.audio)
     this.hazards.onNova = () => {
       this.pulse = 1
@@ -563,6 +573,10 @@ export class RaidGame {
       this.world.dispose()
       this.world = new World(this.scene, this.renderer, next, this.tele.texture)
       this.world.setPhase(phase, true)
+      const old = this.titan
+      this.titan = new Colossus(this.renderer, this.world.maps, SCULPT[next])
+      this.boss.wear(this.titan)
+      old.dispose()
     }
     this.applyQuality()
   }
@@ -698,7 +712,7 @@ export class RaidGame {
     this.audio.setMusic(false)
     this.audio.beam(0)
     this.boss.dispose()
-    this.boss = new Boss(this.scene)
+    this.boss = new Boss(this.scene, this.titan)
   }
 
   /** 選單的背景：四個流派站在場上對著巨像放法術，鏡頭慢慢繞 */
@@ -2775,6 +2789,7 @@ export class RaidGame {
     this.fields.dispose()
     this.adds.dispose()
     this.boss.dispose()
+    this.titan.dispose()
     this.vfx.dispose()
     this.fx.dispose()
     this.world.dispose()

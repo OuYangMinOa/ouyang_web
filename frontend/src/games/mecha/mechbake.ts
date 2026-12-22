@@ -40,6 +40,8 @@ export type BakePiece = {
   geo: BufferGeometry
   /** 關節座標 → 站好時的世界座標 */
   world: Matrix4
+  /** 只拿來擋別人的光，自己不烘（貼圖上的格子是和別的零件共用的） */
+  blocker?: boolean
 }
 
 /** 每畫一個方向在透明度多加這麼多：烘完看得出這個像素有沒有東西（完全被擋住的地方累加起來也是 0） */
@@ -166,8 +168,9 @@ function sphere(n: number): Vector3[] {
   return out
 }
 
-/** 一組零件合成一個世界座標的幾何（位置、法線、`uv1`，加上每個頂點所屬關節的反向旋轉） */
-function merge(pieces: BakePiece[]): BufferGeometry {
+/** 一組零件合成一個世界座標的幾何（位置、法線、`uv1`，加上每個頂點所屬關節的反向旋轉）；只擋光的排在最後面 */
+function merge(set: BakePiece[]): BufferGeometry {
+  const pieces = [...set.filter((p) => !p.blocker), ...set.filter((p) => p.blocker)]
   let count = 0
   let indices = 0
   for (const p of pieces) {
@@ -299,6 +302,7 @@ export function bakeOcclusion(renderer: WebGLRenderer, sets: BakePiece[][], size
   for (const set of sets) {
     if (!set.length) continue
     const geo = merge(set)
+    const baked = set.reduce((n, p) => n + (p.blocker ? 0 : p.geo.index!.count), 0)
     merged.push(geo)
     mesh.geometry = geo
     const { center, radius } = geo.boundingSphere!
@@ -320,12 +324,14 @@ export function bakeOcclusion(renderer: WebGLRenderer, sets: BakePiece[][], size
       cam.lookAt(center)
       cam.updateMatrixWorld(true)
       mesh.material = depthMat
+      geo.setDrawRange(0, Infinity)
       renderer.setRenderTarget(depth)
       renderer.clear(false, true, false)
       renderer.render(scene, cam)
       gatherMat.uniforms.uLight.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
       gatherMat.uniforms.uDir.value.copy(d)
       mesh.material = gatherMat
+      geo.setDrawRange(0, baked)
       renderer.setRenderTarget(gather)
       renderer.render(scene, cam)
     }
