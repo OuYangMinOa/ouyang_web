@@ -117,6 +117,25 @@ const starFragment = /* glsl */ `
   }
 `
 
+type Light = Mesh<BufferGeometry, ShaderMaterial>
+
+/** 能量的光；`sheer` 是透明疊加的（光柱、結界），不然就是實心的（星核） */
+function glowing(fragmentShader: string, geometry: BufferGeometry, sheer: boolean): Light {
+  const material = new ShaderMaterial({
+    vertexShader: lightVertex,
+    fragmentShader,
+    uniforms: { uColor: { value: new Color() }, uAlpha: { value: 0 }, uTime: { value: 0 } },
+    ...(sheer ? { blending: AdditiveBlending, transparent: true, depthWrite: false, side: DoubleSide } : {}),
+  })
+  return new Mesh(geometry, material)
+}
+
+/** 開場先編好著色器用的樣本（結界要等牠第一次無敵才看得到）；幾何體要有法線，編出來的版本才和真的一樣 */
+export function bossSamples(): Object3D[] {
+  const ball = new IcosahedronGeometry(1, 0)
+  return [glowing(starFragment, ball, false), glowing(columnFragment, ball, true), glowing(wardFragment, ball, true)]
+}
+
 type Hand = {
   palm: Object3D
   forearm: Object3D
@@ -203,9 +222,9 @@ export class Boss {
   private readonly robes: Sway[] = []
   private readonly petals: (Sway & { lower: boolean })[] = []
   private readonly shoulders: Sway[] = []
-  private readonly star: Mesh<BufferGeometry, ShaderMaterial>
-  private readonly column: Mesh<BufferGeometry, ShaderMaterial>
-  private readonly ward: Mesh<BufferGeometry, ShaderMaterial>
+  private readonly star: Light
+  private readonly column: Light
+  private readonly ward: Light
   private readonly light: PointLight
   private readonly hands: Hand[] = []
   private readonly pieces: Piece[] = []
@@ -276,14 +295,14 @@ export class Boss {
     for (let i = 0; i < PETALS; i++) this.petals.push({ ...sway(`lower${i}`, i), lower: true }, { ...sway(`upper${i}`, i + 0.5), lower: false })
     this.shoulders.push(sway('shoulder0', 0), sway('shoulder1', 2.1))
 
-    this.star = this.glowing(starFragment, new IcosahedronGeometry(1.9, 5), false)
+    this.star = glowing(starFragment, new IcosahedronGeometry(1.9, 5), false)
     this.torso.add(this.star)
-    this.column = this.glowing(columnFragment, new CylinderGeometry(1.5, 2.1, 6.2, 28, 1, true), true)
+    this.column = glowing(columnFragment, new CylinderGeometry(1.5, 2.1, 6.2, 28, 1, true), true)
     this.column.position.y = 4.4
     this.column.renderOrder = 4
     this.group.add(this.column)
     // 無敵時罩著的結界：一顆蛋形的殼
-    this.ward = this.glowing(wardFragment, new SphereGeometry(1, 40, 28), true)
+    this.ward = glowing(wardFragment, new SphereGeometry(1, 40, 28), true)
     this.ward.scale.set(10.2, 12.6, 10.2)
     this.ward.position.y = 12.2
     this.ward.visible = false
@@ -337,17 +356,7 @@ export class Boss {
     return this.nodes.get(id)!
   }
 
-  private glowing(fragmentShader: string, geometry: BufferGeometry, sheer: boolean): Mesh<BufferGeometry, ShaderMaterial> {
-    const material = new ShaderMaterial({
-      vertexShader: lightVertex,
-      fragmentShader,
-      uniforms: { uColor: { value: new Color() }, uAlpha: { value: 0 }, uTime: { value: 0 } },
-      ...(sheer ? { blending: AdditiveBlending, transparent: true, depthWrite: false, side: DoubleSide } : {}),
-    })
-    return new Mesh(geometry, material)
-  }
-
-  private shine(mesh: Mesh<BufferGeometry, ShaderMaterial>, power: number, alpha: number, time: number) {
+  private shine(mesh: Light, power: number, alpha: number, time: number) {
     const u = mesh.material.uniforms
     ;(u.uColor.value as Color).copy(this.energy).multiplyScalar(power)
     u.uAlpha.value = alpha

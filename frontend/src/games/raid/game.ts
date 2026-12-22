@@ -3,9 +3,9 @@
 // 自己的角色在這裡照輸入跑（移動、跳、衝刺、施法），每秒送 20 次狀態給伺服器；
 // 別人的角色照收到的狀態推算；boss、地上的預告、場上的東西都照伺服器給的比賽時間畫。
 // 三種畫面：選單背景（四個流派對著巨像放法術）、選流派（自己的角色特寫）、對戰。
-import { Color, Group, NoToneMapping, PCFShadowMap, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
+import { Color, Group, NoToneMapping, PCFShadowMap, PerspectiveCamera, Scene, Vector3, WebGLRenderer, type Object3D } from 'three'
 import { RaidAudio } from './audio'
-import { Boss, type BossInput } from './boss'
+import { Boss, bossSamples, type BossInput } from './boss'
 import { Colossus, type Detail } from './colossus'
 import { Fx, rand } from './fx'
 import { guessQuality } from './gpu'
@@ -34,7 +34,7 @@ import {
 } from './online'
 import { Post } from './post'
 import { NO_MIRROR } from './mirror'
-import { HeroRig } from './rig'
+import { HeroRig, heroSamples } from './rig'
 import {
   ARENA,
   BLINK,
@@ -173,6 +173,8 @@ const PRESETS: Record<Quality, { ratio: number; shadows: boolean; density: numbe
   medium: { ratio: 1.25, shadows: true, density: 0.8, samples: 2, rich: false },
   high: { ratio: 2, shadows: true, density: 1, samples: 4, rich: true },
 }
+/** 換畫面時舊的角色、巨像留幾秒才收（見 `retire`） */
+const RETIRE = 2.5
 /** 巨像捏得多細 */
 const SCULPT: Record<Quality, Detail> = {
   low: { size: 1024, directions: 96, depth: 512, fine: false, mesh: 0.55 },
@@ -501,7 +503,7 @@ export class RaidGame {
   private warm() {
     const keep = new Group()
     keep.visible = false
-    keep.add(...this.fields.samples())
+    keep.add(...this.fields.samples(), ...bossSamples(), ...heroSamples())
     this.scene.add(keep)
     const shots = this.spells.samples()
     keep.add(...shots)
@@ -655,7 +657,7 @@ export class RaidGame {
 
   private setSeats(classes: ClassId[], place: (i: number) => [number, number, number]) {
     for (const s of this.seats) {
-      s.rig.dispose()
+      this.retire(s.rig.root, () => s.rig.dispose())
       s.ring.dispose()
     }
     this.seats = classes.map((cls, i) => {
@@ -711,7 +713,8 @@ export class RaidGame {
     this.post.grey = 0
     this.audio.setMusic(false)
     this.audio.beam(0)
-    this.boss.dispose()
+    const boss = this.boss
+    this.retire(boss.group, () => boss.dispose())
     this.boss = new Boss(this.scene, this.titan)
   }
 
@@ -1745,6 +1748,16 @@ export class RaidGame {
 
   // ───────────────────────── 每一格 ─────────────────────────
 
+  /**
+   * 換畫面時舊的角色、巨像先離開場景，過一下子才真的收掉：新的那一份第一次畫的時候舊的還在，
+   * 同樣的著色器就直接拿來用（馬上收的話每次換畫面都要重編七、八個，那一格會停 100 毫秒以上）
+   */
+  private readonly retired: { left: number; dispose: () => void }[] = []
+  private retire(root: Object3D, dispose: () => void) {
+    root.removeFromParent()
+    this.retired.push({ left: RETIRE, dispose })
+  }
+
   private readonly frame = (at: number) => {
     if (this.disposed) return
     this.raf = requestAnimationFrame(this.frame)
@@ -1753,6 +1766,8 @@ export class RaidGame {
     const dt = clamp(raw, 0.001, 0.05)
     this.time += dt
     this.measure(raw)
+    for (const r of this.retired) r.left -= dt
+    while (this.retired.length && this.retired[0].left <= 0) this.retired.shift()!.dispose()
     const fx = this.fx
     const vfx = this.vfx
     const post = this.post
@@ -2784,6 +2799,8 @@ export class RaidGame {
       s.ring.dispose()
     }
     this.seats = []
+    for (const r of this.retired) r.dispose()
+    this.retired.length = 0
     this.spells.dispose()
     this.hazards.dispose()
     this.fields.dispose()
