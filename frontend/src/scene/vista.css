@@ -1,0 +1,301 @@
+/* 首頁最上面的風景（scene/Vista.tsx）。--sky-* 是程式照時間算出來的天空顏色，--horizon 是地平線、--peak 是最高的山頭有多高 */
+.vista {
+  position: relative;
+  isolation: isolate;
+  /* 天空延伸到頁首後面 */
+  margin-top: calc(-1 * var(--site-top-h, 65px));
+  /* 程式算出來以前（和不跑 JavaScript 的靜態首頁）用的大概位置；天空還沒有顏色，字用頁面的字色 */
+  --sky-ink: var(--text-h);
+  --horizon: 55%;
+  --peak: 45%;
+  --size: min(20.5vw, 244px);
+}
+.vista[data-ink='dark'] {
+  --sky-ink: var(--on-sky-dark);
+}
+.vista[data-ink='light'] {
+  --sky-ink: var(--on-sky-light);
+}
+.vista-stage {
+  position: relative;
+  height: clamp(440px, 76svh, 740px);
+}
+.vista-sky,
+.vista-sky-end {
+  position: absolute;
+  inset: 0;
+}
+.vista-sky {
+  background:
+    /* 山還沒畫出來（或顯示卡畫不了）的時候，天空往下淡進頁面 */
+    linear-gradient(to top, var(--bg), transparent 26%),
+    radial-gradient(
+      circle at var(--sun-x) var(--sun-y),
+      color-mix(in srgb, var(--sky-light) calc(var(--sky-glow) * 100%), transparent),
+      transparent 46%
+    ),
+    linear-gradient(to bottom, var(--sky-top), var(--sky-mid) calc(var(--horizon) * 0.56), var(--sky-low) var(--horizon));
+}
+/* 靜態首頁換成 React 畫的時候，天空淡入 */
+.vista-sky,
+.vista-stars,
+.blossoms {
+  animation: vista-in 0.6s ease-out;
+}
+@keyframes vista-in {
+  from {
+    opacity: 0;
+  }
+}
+.vista-sky-end {
+  inset: 0 0 auto;
+  height: var(--horizon);
+  visibility: hidden;
+}
+.vista-stars {
+  position: absolute;
+  inset: 0 0 auto;
+  width: 100%;
+  height: var(--horizon);
+}
+.vista-sun,
+.vista-moon {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transition: opacity 0.4s;
+}
+.vista-sun::before {
+  content: '';
+  position: absolute;
+  --d: clamp(46px, 6.4vw, 92px);
+  width: var(--d);
+  height: var(--d);
+  margin: calc(var(--d) / -2);
+  border-radius: 50%;
+  background: radial-gradient(circle, white 30%, color-mix(in srgb, var(--sky-light) 70%, white) 70%);
+  box-shadow:
+    0 0 calc(var(--d) * 0.5) color-mix(in srgb, var(--sky-light) 80%, transparent),
+    0 0 calc(var(--d) * 1.6) color-mix(in srgb, var(--sky-light) 45%, transparent);
+}
+.vista-moon-disc {
+  position: absolute;
+  --d: clamp(38px, 4.8vw, 68px);
+  width: var(--d);
+  height: var(--d);
+  margin: calc(var(--d) / -2);
+  overflow: visible;
+  filter: drop-shadow(0 0 14px color-mix(in srgb, var(--moon) 45%, transparent));
+}
+.vista-moon-disc .dark {
+  fill: color-mix(in srgb, var(--moon) 7%, transparent);
+}
+.vista-moon-disc .lit {
+  fill: var(--moon);
+}
+
+/* 名字：站在山的後面，最高的山頭蓋住腳的三成；往下慢慢融進遠山的顏色 */
+.vista-name {
+  position: absolute;
+  inset: auto 0;
+  top: calc(var(--peak) + var(--size) * 0.33);
+  translate: 0 -100%;
+  margin: 0;
+  font: 900 var(--size) / 1.08 var(--serif);
+  letter-spacing: 0.02em;
+  text-indent: 0.02em;
+  text-align: center;
+  white-space: nowrap;
+  color: transparent;
+  background: linear-gradient(to bottom, var(--sky-ink) 45%, color-mix(in srgb, var(--sky-ink) 62%, var(--sky-haze, var(--bg))) 100%);
+  background-clip: text;
+  -webkit-background-clip: text;
+}
+
+.vista-hills {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.7s;
+}
+.vista-hills.ready {
+  opacity: 1;
+}
+.vista-hills canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 塗鴉的方格、貼紙的圓點從山坡底下慢慢浮出來，不要一條線切過去 */
+.vista-stage::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: -1;
+  height: 120px;
+  background: linear-gradient(var(--bg), transparent);
+}
+
+/* ---- 花季：伸進來的櫻花枝和飄下來的花瓣 ---- */
+
+.blossoms {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.blossom-twigs path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--bark) 84%, var(--sky-mid));
+  stroke-linecap: round;
+}
+/* 天色暗了花也暗一點 */
+.blossom-tone-0 {
+  fill: color-mix(in srgb, var(--cherry-1) var(--lit), var(--sky-mid));
+}
+.blossom-tone-1 {
+  fill: color-mix(in srgb, var(--cherry-2) var(--lit), var(--sky-mid));
+}
+.blossom-tone-2 {
+  fill: color-mix(in srgb, var(--cherry-3) var(--lit), var(--sky-mid));
+}
+.blossom-heart {
+  fill: var(--cherry-heart);
+}
+.vista {
+  --lit: 96%;
+}
+.vista[data-ink='light'] {
+  --lit: 74%;
+}
+.petals {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.petals i {
+  position: absolute;
+  top: -16px;
+  left: var(--x);
+  width: calc(8px + mod(var(--i), 4) * 2px);
+  aspect-ratio: 1;
+  border-radius: 100% 0 100% 12%;
+  background: color-mix(in srgb, var(--cherry-3) var(--lit), var(--sky-mid));
+  animation: petal-fall calc(13s + mod(var(--i), 5) * 2.4s) linear var(--wait) infinite;
+}
+@keyframes petal-fall {
+  25% {
+    transform: translate(-46px, 190px) rotate(110deg) rotateX(50deg);
+  }
+  50% {
+    transform: translate(18px, 370px) rotate(200deg) rotateX(160deg);
+  }
+  75% {
+    transform: translate(-52px, 560px) rotate(330deg) rotateX(230deg);
+  }
+  100% {
+    transform: translate(-10px, 780px) rotate(420deg) rotateX(360deg);
+  }
+}
+
+/* ---- 山嵐：細一點的明體，字距拉開 ---- */
+
+:root[data-style='mist'] .vista-name {
+  --size: min(17.5vw, 206px);
+  font-family: var(--display);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-indent: 0.1em;
+}
+
+/* ---- 塗鴉：手寫的名字，笑臉太陽 ---- */
+
+:root[data-style='doodle'] .vista-name {
+  font-family: var(--hand);
+  font-weight: 400;
+  color: var(--sky-ink);
+  background: none;
+  -webkit-text-stroke: 0.022em currentColor;
+  text-shadow: none;
+}
+.vista-sun-face {
+  position: absolute;
+  width: clamp(46px, 6.4vw, 92px);
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  overflow: visible;
+  fill: none;
+  stroke: var(--drawn-line);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.vista-sun-face circle {
+  fill: var(--sun-cheek);
+  stroke: none;
+}
+:root[data-style='doodle'] .vista-sun::before {
+  background: var(--sun-face);
+  border: 3px solid var(--drawn-line);
+  box-sizing: border-box;
+  border-radius: 52% 48% 55% 45% / 47% 55% 45% 53%;
+  box-shadow: none;
+}
+:root[data-style='doodle'] .vista-moon-disc {
+  filter: none;
+}
+:root[data-style='doodle'] .vista-moon-disc path {
+  stroke: color-mix(in srgb, var(--moon) 60%, var(--drawn-line));
+  stroke-width: 1.6;
+}
+/* 放射的線只有塗鴉有 */
+:root[data-style='sticker'] .vista-sun-rays {
+  display: none;
+}
+
+/* ---- 貼紙：名字、太陽、月亮都是照形狀剪下來的貼紙 ---- */
+
+:root[data-style='sticker'] .vista-name {
+  --size: min(19.5vw, 228px);
+  color: var(--pop);
+  background: none;
+  -webkit-text-stroke: 0.1em white;
+  paint-order: stroke fill;
+  letter-spacing: 0.06em;
+  text-indent: 0.06em;
+  filter: drop-shadow(2.5px 0 0 var(--cut-line)) drop-shadow(-2.5px 0 0 var(--cut-line))
+    drop-shadow(0 2.5px 0 var(--cut-line)) drop-shadow(0 -2.5px 0 var(--cut-line)) drop-shadow(-5px 6px 0 var(--cut-line));
+}
+:root[data-style='sticker'] .vista-sun::before {
+  background: var(--sun-face);
+  box-shadow:
+    0 0 0 3px var(--cut-line),
+    0 0 0 9px white,
+    0 0 0 12px var(--cut-line),
+    -5px 7px 0 12px var(--cut-line);
+}
+:root[data-style='sticker'] .vista-moon-disc {
+  filter: drop-shadow(2px 0 0 var(--cut-line)) drop-shadow(-2px 0 0 var(--cut-line)) drop-shadow(0 2px 0 var(--cut-line))
+    drop-shadow(0 -2px 0 var(--cut-line)) drop-shadow(-3px 4px 0 var(--cut-line));
+}
+:root[data-style='sticker'] .vista-moon-disc .lit {
+  stroke: white;
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .petals {
+    display: none;
+  }
+  .vista-sky,
+  .vista-stars,
+  .blossoms {
+    animation: none;
+  }
+}

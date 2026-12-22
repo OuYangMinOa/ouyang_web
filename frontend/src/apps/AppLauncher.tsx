@@ -1,6 +1,7 @@
 import { useState, type MouseEvent } from 'react'
 import { Link, useLocation } from 'react-router'
 import { useAuth } from '../auth'
+import { AppsIcon } from '../components/icons'
 import { useMenu } from '../components/useMenu'
 import { appPath, visibleApps, type AppInfo } from './registry'
 
@@ -59,14 +60,14 @@ function LauncherPanel({ id, current, onClick }: { id: string; current?: AppInfo
   )
 }
 
-/** 頁首的「⊞ 應用程式」：列出這個使用者能用的所有 APP */
+/** 頁首的「應用程式」：列出這個使用者能用的所有 APP */
 export default function AppLauncher({ current }: { current?: AppInfo }) {
   const { ref: menuRef, ...menu } = useMenu()
 
   return (
     <div className="menu launcher" ref={menuRef}>
       <button className="menu-button" {...menu.button} title="切換 APP">
-        <span aria-hidden="true">⊞</span>
+        <AppsIcon />
         <span className="launcher-label">應用程式</span>
       </button>
       {menu.open && <LauncherPanel id={menu.panelId} current={current} onClick={menu.onPanelClick} />}

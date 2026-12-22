@@ -1,0 +1,59 @@
+/* 風格「花季」的共用元件：顏色和形狀在 index.css，這裡只調全站共用元件的質感。
+   各頁面自己的花季樣式放在該頁的 CSS 裡（例如 pages/Home.css）。
+
+   花季的原則是柔：圓角大一點、卡片底下一層帶粉的淡影，站名旁邊一朵小小的櫻花，其他不加裝飾。
+
+   權重的規則跟 doodle.css 一樣：每條都跟 App.css 裡對應的那條一樣重（前面的 :where() 不算權重），
+   App.css 沒有的新屬性整條包在 :where() 裡、權重是 0。這個檔案要在 App.css 後面載入。 */
+
+:where(:root[data-style='bloom']) {
+  accent-color: var(--accent);
+}
+:where(:root[data-style='bloom']) ::selection {
+  background: color-mix(in srgb, var(--petal) 55%, transparent);
+}
+
+/* ---- 站名：前面一朵五瓣的櫻花 ---- */
+
+:where(:root[data-style='bloom'] .brand)::before {
+  content: '';
+  display: inline-block;
+  width: 0.92em;
+  height: 0.92em;
+  margin-right: 0.36em;
+  vertical-align: -0.08em;
+  background: var(--accent);
+  -webkit-mask: var(--blossom) center / contain no-repeat;
+  mask: var(--blossom) center / contain no-repeat;
+}
+
+/* ---- 按鈕、輸入框、卡片 ---- */
+
+:where(:root[data-style='bloom']) button {
+  border-radius: var(--radius-ctl);
+}
+:where(:root[data-style='bloom'] button:is(:not([class]), .secondary, .danger)) {
+  transition: background-color 0.15s;
+}
+@media (hover: hover) {
+  :where(:root[data-style='bloom']) button:where(:not([class]):enabled:hover) {
+    background: color-mix(in srgb, var(--accent) 86%, var(--text-h));
+  }
+  :where(:root[data-style='bloom']) button.secondary:where(:enabled:hover),
+  :where(:root[data-style='bloom']) button.danger:where(:enabled:hover) {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+  }
+}
+:where(:root[data-style='bloom'])
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+:where(:root[data-style='bloom']) select,
+:where(:root[data-style='bloom']) textarea {
+  border-radius: var(--radius-ctl);
+  background: var(--surface);
+}
+:where(:root[data-style='bloom']) .card {
+  border-radius: var(--radius-card);
+}
+:where(:root[data-style='bloom'] .card) {
+  box-shadow: var(--shadow-card);
+}

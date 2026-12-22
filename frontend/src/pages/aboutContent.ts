@@ -66,6 +66,14 @@ export const SOURCES: { topic: string; via: Link[]; note?: string }[] = [
     via: [{ name: 'LoL Esports', url: 'https://lolesports.com/' }],
     note: '賽程、戰績和直播都是官方網站的公開資料。',
   },
+  {
+    topic: '首頁的山和夜景',
+    via: [
+      { name: 'Terrain Tiles', url: 'https://registry.opendata.aws/terrain-tiles/' },
+      { name: 'NASA Black Marble', url: 'https://blackmarble.gsfc.nasa.gov/' },
+    ],
+    note: '山是從七星山主峰往南看的實際地形，夜裡的燈照衛星拍到的亮度分布。',
+  },
 ]
 
 export const BUILT_WITH =

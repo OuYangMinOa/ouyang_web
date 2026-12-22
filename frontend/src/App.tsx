@@ -50,6 +50,8 @@ import './App.css'
 import './doodle.css'
 import './mist.css'
 import './sticker.css'
+import './bloom.css'
+import './porcelain.css'
 
 // 天氣與環境的頁面帶著 Leaflet 地圖，進到那一頁才下載
 const WeatherHub = lazyPage(() => import('./weather/WeatherHub'))
