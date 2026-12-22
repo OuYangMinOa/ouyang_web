@@ -43,52 +43,64 @@ const staticProfile = (home) =>
     return `<div><dt>${escapeHtml(row.label)}</dt><dd>${value}</dd></div>`
   }).join('')
 
+/** 一類一組的連結，首頁的遊戲索引和小工具都是這樣 */
+const staticGroup = (className, { category, items }) =>
+  `<div class="${className}"><h3>${escapeHtml(category)}</h3><ul>${items
+    .map(
+      (item) =>
+        `<li><a href="${escapeHtml(item.to)}"><span aria-hidden="true">${escapeHtml(item.icon)}</span>${escapeHtml(item.name)}</a></li>`,
+    )
+    .join('')}</ul></div>`
+
+/** 首頁的一段，跟 pages/home/Section.tsx 一樣 */
+const staticSection = (id, { title, note }, body) => `<section id="${id}" class="home-section">
+            <div class="home-wrap home-section-grid">
+              <h2 class="home-title">${escapeHtml(title)}</h2>
+              <div class="home-content">
+                <p class="home-note">${escapeHtml(note)}</p>
+                ${body}
+              </div>
+            </div>
+          </section>`
+
 /**
- * 沒登入的人看到的首頁（頁首、自我介紹、作品清單、頁尾），寫成 HTML 放進 #root。
- * class 跟 Home.tsx 和 App.tsx 的 Header 一樣，樣式直接套用；React 載入後 createRoot 會換掉 #root 裡的東西。
+ * 沒登入的人看到的首頁（頁首、自我介紹、遊戲、工具、其他 APP、頁尾），寫成 HTML 放進 #root。
+ * 結構和 class 跟 Home.tsx、pages/home/ 和 App.tsx 的 Header 一樣，樣式直接套用；風景、今天、封面和留言牆要等
+ * JavaScript，這裡不放。React 載入後 createRoot 會換掉 #root 裡的東西。
  * 首頁以外的網址拿到的 spa.html 也有這一份（防火牆的網站分類不一定看首頁）：後面那段小程式在首頁以外先清掉，
  * 等 React 畫出那一頁，不會先閃一下首頁。
  */
-function staticHome(home, apps) {
-  const item = (entry) => {
+function staticHome(home, { apps, games, tools }) {
+  const plate = (entry) => {
     const body =
-      `<span class="home-item-glyph" aria-hidden="true">${escapeHtml(entry.glyph)}</span>` +
-      `<h3 class="home-item-name">${escapeHtml(entry.name)}</h3>` +
-      `<span class="home-item-desc">${escapeHtml(entry.desc)}</span>` +
-      `<span class="home-item-tag${entry.live ? ' live' : ''}">${escapeHtml(entry.tag)}</span>`
+      `<span class="plate-glyph" aria-hidden="true">${escapeHtml(entry.glyph)}</span>` +
+      `<h3>${escapeHtml(entry.name)}</h3>` +
+      `<span class="plate-tag${entry.live ? ' live' : ''}">${escapeHtml(entry.tag)}</span>` +
+      `<p>${escapeHtml(entry.desc)}</p>`
     return entry.to
-      ? `<li><a class="home-item" href="${escapeHtml(entry.to)}">${body}<span class="home-item-go" aria-hidden="true">→</span></a></li>`
-      : `<li><div class="home-item">${body}</div></li>`
+      ? `<li><a class="plate" href="${escapeHtml(entry.to)}">${body}</a></li>`
+      : `<li><div class="plate">${body}</div></li>`
   }
+  const { play, tools: shelf, works } = home.SECTIONS
   return `<div id="root">
       ${staticHeader(home)}
       <main>
-        <section class="home-intro">
-          <div class="home-wrap home-intro-grid">
-            <div class="home-intro-copy">
-              <h1 class="home-name">${escapeHtml(home.OWNER)}</h1>
-              <p class="home-lead">${escapeHtml(home.LEAD)}</p>
-              <dl class="home-profile">${staticProfile(home)}</dl>
+        <div class="home">
+          <section class="vista">
+            <div class="vista-stage"><h1 class="vista-name">${escapeHtml(home.OWNER)}</h1></div>
+            <div class="home-wrap hero-ground"><p class="hero-lead">${escapeHtml(home.LEAD)}</p></div>
+          </section>
+          <dl class="home-wrap home-facts">${staticProfile(home)}</dl>
+          ${staticSection('play', play, `<div class="index">${games.map((group) => staticGroup('index-row', group)).join('')}</div>`)}
+          ${staticSection('tools', shelf, `<div class="shelf">${tools.map((group) => staticGroup('shelf-box', group)).join('')}</div>`)}
+          ${staticSection('works', works, `<ul class="plates">${[home.BOT, ...apps].map(plate).join('')}</ul>`)}
+          <footer class="home-foot">
+            <div class="home-wrap home-foot-row">
+              <span>© ${home.UPDATED.slice(0, 4)} ${escapeHtml(home.OWNER)}・更新於 <time datetime="${home.UPDATED}">${home.UPDATED}</time></span>
+              <nav class="home-foot-links" aria-label="關於這個網站"><a href="/about">關於</a><a href="${escapeHtml(home.GITHUB)}">GitHub</a></nav>
             </div>
-          </div>
-        </section>
-        <section id="works" class="home-section">
-          <div class="home-wrap">
-            <header class="home-head">
-              <h2>${escapeHtml(home.WORKS.title)}</h2>
-              <p>${escapeHtml(home.WORKS.note)}</p>
-            </header>
-            <ul class="home-items">
-              ${[home.BOT, ...apps].map(item).join('\n              ')}
-            </ul>
-          </div>
-        </section>
-        <footer class="home-foot">
-          <div class="home-wrap home-foot-row">
-            <span>© ${home.UPDATED.slice(0, 4)} ${escapeHtml(home.OWNER)}・更新於 <time datetime="${home.UPDATED}">${home.UPDATED}</time></span>
-            <nav class="home-foot-links" aria-label="關於這個網站"><a href="/about">關於</a><a href="${escapeHtml(home.GITHUB)}">GitHub</a></nav>
-          </div>
-        </footer>
+          </footer>
+        </div>
         <noscript><p class="home-wrap muted">這個網站的功能要開啟 JavaScript 才能使用。</p></noscript>
       </main>
     </div>
@@ -185,7 +197,7 @@ function llmsTxt(home, about, items) {
     `${about.ABOUT_LEAD}網站是繁體中文，作者${home.OWNER}是${home.PERSON.jobTitle}。`,
     '',
     ...section('主要頁面', [
-      { name: '首頁', url: '/', description: `${home.OWNER}的自我介紹和作品清單。` },
+      { name: '首頁', url: '/', description: `${home.OWNER}的自我介紹，和站上的遊戲、工具、APP。` },
       ...visible.filter((item) => item.kind === 'page'),
       ...visible.filter((item) => item.kind === 'app'),
     ]),
@@ -193,16 +205,24 @@ function llmsTxt(home, about, items) {
     ...section('小工具', visible.filter((item) => item.kind === 'tool')),
     '## Optional',
     '',
-    `- [首頁的 Markdown 版](${home.SITE_URL}/index.md)：自我介紹和作品清單，內容跟首頁一樣。`,
+    `- [首頁的 Markdown 版](${home.SITE_URL}/index.md)：自我介紹、遊戲、工具和 APP，內容跟首頁一樣。`,
     `- [網站地圖](${home.SITE_URL}/sitemap.xml)：所有不用登入的頁面。`,
     '',
   ].join('\n')
 }
 
 /** 首頁的 Markdown 版，內容跟 staticHome 一樣 */
-function indexMd(home, apps) {
+function indexMd(home, { apps, games, tools }) {
   const url = (path) => `${home.SITE_URL}${path}`
   const profile = home.PROFILE.map((row) => `- ${row.label}：${row.to ? `[${row.value}](${url(row.to)})` : row.value}`)
+  const groups = ({ title, note }, list) => [
+    `## ${title}`,
+    '',
+    note,
+    '',
+    ...list.map(({ category, items }) => `- ${category}：${items.map((item) => `[${item.name}](${url(item.to)})`).join('、')}`),
+    '',
+  ]
   const works = [home.BOT, ...apps].map(
     (entry) => `### ${entry.to ? `[${entry.name}](${url(entry.to)})` : entry.name}\n\n${entry.desc}（${entry.tag}）`,
   )
@@ -215,9 +235,11 @@ function indexMd(home, apps) {
     '',
     ...profile,
     '',
-    `## ${home.WORKS.title}`,
+    ...groups(home.SECTIONS.play, games),
+    ...groups(home.SECTIONS.tools, tools),
+    `## ${home.SECTIONS.works.title}`,
     '',
-    home.WORKS.note,
+    home.SECTIONS.works.note,
     '',
     works.join('\n\n'),
     '',
@@ -239,8 +261,8 @@ const server = await createServer({
 try {
   const registry = await server.ssrLoadModule('/src/apps/registry.ts')
   const { APPS } = registry
-  const { TOOLS } = await server.ssrLoadModule('/src/tools/registry.ts')
-  const { GAMES } = await server.ssrLoadModule('/src/games/registry.ts')
+  const { TOOLS, TOOL_CATEGORIES } = await server.ssrLoadModule('/src/tools/registry.ts')
+  const { GAMES, GAME_CATEGORIES } = await server.ssrLoadModule('/src/games/registry.ts')
   const home = await server.ssrLoadModule('/src/pages/homeContent.ts')
   const about = await server.ssrLoadModule('/src/pages/aboutContent.ts')
   if (!/^\d{4}-\d{2}-\d{2}$/.test(home.UPDATED ?? '')) throw new Error(`打包日期不對：${home.UPDATED}（vite.config.ts）`)
@@ -301,14 +323,26 @@ try {
     `site-catalog.json：${count('app')} 個 APP、${count('tool')} 個小工具、${count('game')} 款遊戲、${count('page')} 個頁面`,
   )
 
-  // 首頁的作品清單只放沒登入也看得到的 APP
-  const apps = registry.visibleApps({ user: null, can: () => false }).map((app) => ({
-    glyph: app.glyph,
-    name: app.name,
-    desc: app.blurb,
-    tag: app.tag,
-    to: registry.appPath(app),
-  }))
+  // 首頁「常用的」只放沒登入也看得到的 APP；小遊戲、小工具前面各有一段，不用再列（pages/home/AppPlates.tsx）
+  const apps = registry
+    .visibleApps({ user: null, can: () => false })
+    .filter((app) => !['games', 'tools'].includes(app.id))
+    .map((app) => ({ glyph: app.glyph, name: app.name, desc: app.blurb, tag: app.tag, to: registry.appPath(app) }))
+  /** 照分類分組，空的分類不列 */
+  const byCategory = (categories, entries, base) =>
+    categories
+      .map((category) => ({
+        category,
+        items: entries
+          .filter((entry) => entry.category === category)
+          .map((entry) => ({ name: entry.name, icon: entry.icon, to: `${base}/${entry.id}` })),
+      }))
+      .filter((group) => group.items.length > 0)
+  const content = {
+    apps,
+    games: byCategory(GAME_CATEGORIES, GAMES, '/games'),
+    tools: byCategory(TOOL_CATEGORIES, TOOLS, '/tools'),
+  }
 
   // 結構化資料：網站和作者，首頁、關於頁再加上這一頁本身（dateModified 是打包那天）
   const site = `${home.SITE_URL}/`
@@ -370,11 +404,11 @@ try {
   })
 
   await mkdir(prerender, { recursive: true })
-  await writeFile(indexHtml, page(shell, homeHead, staticHome(home, apps)))
-  await writeFile(resolve(prerender, 'spa.html'), page(shell, spaHead, staticHome(home, apps)))
+  await writeFile(indexHtml, page(shell, homeHead, staticHome(home, content)))
+  await writeFile(resolve(prerender, 'spa.html'), page(shell, spaHead, staticHome(home, content)))
   await writeFile(resolve(prerender, 'about.html'), page(shell, aboutHead, staticAbout(home, about)))
   await writeFile(resolve(prerender, 'llms.txt'), llmsTxt(home, about, items))
-  await writeFile(resolve(prerender, 'index.md'), indexMd(home, apps))
+  await writeFile(resolve(prerender, 'index.md'), indexMd(home, content))
   console.log(`index.html、.prerender/：首頁、關於頁、其他頁面的 HTML（${apps.length} 個 APP），llms.txt、index.md`)
 } finally {
   await server.close()

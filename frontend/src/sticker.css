@@ -1,7 +1,7 @@
 /* 風格「貼紙」的形狀：顏色和字型在 index.css，這裡只換全站共用元件的框線、圓角和影子。
    各頁面自己的貼紙樣式放在該頁的 CSS 裡（例如 pages/Home.css）。
 
-   貼紙的原則：奶油色的點點紙當底，上面的東西都是一張張貼紙：粗框、大圓角、往左下錯開的實心影子。
+   貼紙的原則：天藍色的點點紙當底，上面的東西都是一張張貼紙：粗框、大圓角、往左下錯開的實心影子。
    卡片多一圈白邊（--shadow-card），按鈕和輸入框只有影子（--shadow-ctl）；分隔線用虛線。
    滑過會往右上浮起來一點，按下去貼回紙上。
 
@@ -110,6 +110,14 @@
 }
 :where(:root[data-style='sticker']) .fb-button:hover,
 :where(:root[data-style='sticker']) .fb-button[aria-expanded='true'] {
+  background: var(--pop);
+  color: var(--on-pop);
+}
+/* 「外觀」：跟旁邊的按鈕一樣是一張白貼紙（components/Appearance.css） */
+:root[data-style='sticker'] .appearance-button {
+  background: var(--surface);
+}
+:root[data-style='sticker'] .appearance-button:is(:hover, [aria-expanded='true']) {
   background: var(--pop);
   color: var(--on-pop);
 }
