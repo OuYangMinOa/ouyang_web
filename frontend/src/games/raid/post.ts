@@ -9,6 +9,8 @@
 // 自動收光（`meter`）：四個人的大招疊在一起時，光是加上去的，整個畫面會越疊越白、什麼都看不清楚。
 // 所以每一格量一次「照現在的曝光，整個畫面平均有多亮」，超過 `METER_KNEE` 之後多出來的只算 `METER_SLOPE` 成：
 // 曝光自動壓下來，最亮的芯還是亮的，周圍暗下去，對比留得住。壓下去很快（重擊的那一下還是會閃）、放回來慢一點。
+// 暈開的光另外收：一大片都在發光的時候（火柱、天雷）它像一層霧，蓋掉站在前面的人和火焰自己的層次，
+// 整個畫面平均的光暈超過 `HAZE_KNEE` 就按比例收小；平常和小招式不受影響。
 import {
   Color,
   DepthTexture,
@@ -61,14 +63,19 @@ const METER_TRIES = 8
 const METER_STEP = Math.pow(METER_FLOOR, 1 / (METER_TRIES - 1))
 /** 量的時候用的曲線吃多少曝光才和畫面上實際的色調映射一樣亮（拿截圖的平均亮度對出來的） */
 const METER_GAIN = 0.83
+/** 暈開的光：整個畫面平均超過這麼多就收小，收得多兇 */
+const HAZE_KNEE = 0.12
+const HAZE_SLOPE = 3
 /** 曝光壓下去、放回來各要多久（秒） */
 const METER_ATTACK = 0.1
 const METER_RELEASE = 0.22
+/** 暈開的光收下去要多久（秒） */
+const HAZE_ATTACK = 0.03
 
 /**
  * 量亮度：在整張畫面上取一格一格的點，算出「曝光乘上 e 之後，顯示出來平均有多亮」，
  * e 從 1 一路試到 `METER_FLOOR`，找出剛好落在目標亮度的那個曝光；再和上一格的結果慢慢靠過去。
- * 畫在一張 1×1 的貼圖上：r 是這一格要用的曝光、g 是不壓的話平均有多亮（除錯用）
+ * 畫在一張 1×1 的貼圖上：r 是這一格要用的曝光、g 是不壓的話平均有多亮（除錯用）、a 是暈開的光留幾成
  */
 const meterFragment = /* glsl */ `
   precision highp float;
@@ -78,7 +85,7 @@ const meterFragment = /* glsl */ `
   uniform float uGlow;
   uniform sampler2D tPrev;
   uniform vec2 uJitter;
-  uniform vec2 uRate;
+  uniform vec3 uRate;
   uniform float uReset;
   uniform float uOn;
   uniform float uExposure;
@@ -94,12 +101,25 @@ const meterFragment = /* glsl */ `
     return pow( y, 0.4545 );
   }
   void main() {
+    vec4 last = texture2D( tPrev, vec2( 0.5 ) );
+    float haze = 0.0;
+    for ( int y = 0; y < ${METER_GRID[1]}; y++ ) {
+      for ( int x = 0; x < ${METER_GRID[0]}; x++ ) {
+        vec3 g = texture2D( tGlow, ( vec2( float( x ), float( y ) ) + uJitter ) / vec2( ${METER_GRID[0]}.0, ${METER_GRID[1]}.0 ) ).rgb;
+        float peak = max( g.r, max( g.g, g.b ) );
+        haze += peak >= 0.0 ? min( peak, 16.0 ) : 0.0;
+      }
+    }
+    haze *= uGlow / ${METER_GRID[0] * METER_GRID[1]}.0;
+    float soft = 1.0 / ( 1.0 + max( haze - ${HAZE_KNEE.toFixed(3)}, 0.0 ) * ${HAZE_SLOPE.toFixed(2)} );
+    // 收得比曝光快：火柱砸下來的那一下就要收住；稍微靠一下上一格，取樣的抖動才不會變成閃爍
+    soft = last.a > 0.0 && last.a <= 1.0 ? mix( mix( last.a, soft, soft < last.a ? uRate.z : uRate.x ), soft, uReset ) : soft;
     float sums[ ${METER_TRIES} ];
     for ( int i = 0; i < ${METER_TRIES}; i++ ) sums[ i ] = 0.0;
     for ( int y = 0; y < ${METER_GRID[1]}; y++ ) {
       for ( int x = 0; x < ${METER_GRID[0]}; x++ ) {
         vec2 uv = ( vec2( float( x ), float( y ) ) + uJitter ) / vec2( ${METER_GRID[0]}.0, ${METER_GRID[1]}.0 );
-        float lum = dot( texture2D( tDiffuse, uv ).rgb + texture2D( tGlow, uv ).rgb * uGlow, vec3( 0.2126, 0.7152, 0.0722 ) );
+        float lum = dot( texture2D( tDiffuse, uv ).rgb + texture2D( tGlow, uv ).rgb * uGlow * soft, vec3( 0.2126, 0.7152, 0.0722 ) );
         // 壞掉的像素（無限大、不是數字）當成沒有，不然整張的平均會跟著壞掉
         lum = lum >= 0.0 ? min( lum, 64.0 ) : 0.0;
         // 和調色的時候一樣：周圍暗下來、四個角暗一點、整個畫面的閃光
@@ -136,13 +156,13 @@ const meterFragment = /* glsl */ `
         lastM = m;
       }
     }
-    float prev = mix( texture2D( tPrev, vec2( 0.5 ) ).r, 1.0, uReset );
+    float prev = mix( last.r, 1.0, uReset );
     // 上一格的結果萬一壞了（不在合理的範圍裡）就從頭來
     prev = prev >= ${(METER_FLOOR * 0.9).toFixed(3)} ? min( prev, 1.0 ) : 1.0;
     found = mix( 1.0, found, uOn );
     found = found >= ${METER_FLOOR.toFixed(3)} ? min( found, 1.0 ) : ( found < ${METER_FLOOR.toFixed(3)} ? ${METER_FLOOR.toFixed(3)} : 1.0 );
     float next = mix( prev, found, found < prev ? uRate.x : uRate.y );
-    gl_FragColor = vec4( next, open, found, 1.0 );
+    gl_FragColor = vec4( next, open, found, soft );
   }
 `
 
@@ -187,15 +207,20 @@ const gradeFragment = /* glsl */ `
   #include <tonemapping_pars_fragment>
   #include <colorspace_pars_fragment>
   varying vec2 vUv;
+  float gGlow;
   // 場景（乘上接觸陰影；會發光的東西不受影響）加上暈開的光。場景的透明度是「這裡吃不吃暈開的光」（日蝕的圓盤不吃）
   vec3 finish( vec4 c, vec3 glow, float open ) {
     float lum = dot( c.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
-    return c.rgb * mix( 1.0, open, uAo * ( 1.0 - smoothstep( 0.7, 1.8, lum ) ) ) + glow * uGlow * mix( 0.18, 1.0, clamp( c.a, 0.0, 1.0 ) );
+    return c.rgb * mix( 1.0, open, uAo * ( 1.0 - smoothstep( 0.7, 1.8, lum ) ) ) + glow * gGlow * mix( 0.18, 1.0, clamp( c.a, 0.0, 1.0 ) );
   }
   float hash( vec2 p ) {
     return fract( sin( dot( p, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
   }
   void main() {
+    // 自動收光（見檔頭）：曝光和暈開的光各剩幾成；讀到不合理的數字就當作沒有收
+    vec4 meter = texture2D( tMeter, vec2( 0.5 ) );
+    float expo = meter.r >= ${(METER_FLOOR * 0.9).toFixed(3)} ? min( meter.r, 1.0 ) : 1.0;
+    gGlow = uGlow * ( meter.a > 0.05 ? min( meter.a, 1.0 ) : 1.0 );
     vec2 uv = vUv;
     // 衝擊波：一圈往外推的扭曲（波前面的畫面被往外擠、後面的被往裡拉）
     for ( int i = 0; i < ${RIPPLES}; i++ ) {
@@ -241,9 +266,7 @@ const gradeFragment = /* glsl */ `
     // 閃光：大部分是把場景照亮（乘上去），只有一點點是蓋一層光；全部用加的話，畫面會變成一片牛奶
     vec3 burst = uFlash * vec3( 0.9, 0.85, 0.8 ) + uGlare;
     c = c * ( 1.0 + burst * ${FLASH_LIFT.toFixed(2)} ) + burst * ${FLASH_VEIL.toFixed(2)};
-    // 自動收光：整個畫面太亮的時候曝光壓下來（見檔頭）；讀到不合理的數字就當作沒有壓
-    float expo = texture2D( tMeter, vec2( 0.5 ) ).r;
-    c *= expo >= ${(METER_FLOOR * 0.9).toFixed(3)} ? min( expo, 1.0 ) : 1.0;
+    c *= expo;
     // 色調映射：ACES 會把很亮的顏色一路洗成白的（紫色的閃電、藍色的冰全變成白霧）；
     // 摻一部分「只壓亮度、顏色不變」的版本，亮的地方才留得住自己的顏色
     float peak = max( c.r, max( c.g, c.b ) );
@@ -455,7 +478,7 @@ export class Post {
         uGlow: { value: 1 },
         tPrev: { value: this.meters[0].texture },
         uJitter: { value: new Vector2(0.5, 0.5) },
-        uRate: { value: new Vector2(1, 1) },
+        uRate: { value: new Vector3() },
         uReset: { value: 1 },
         uOn: { value: 1 },
         uExposure: { value: 1 },
@@ -719,7 +742,7 @@ export class Post {
     const n = this.meterFrame++
     ;(m.uJitter.value as Vector2).set((n * 0.618034) % 1, (n * 0.754878) % 1)
     const dt = Math.min(0.1, Math.max(0, this.meterDt))
-    ;(m.uRate.value as Vector2).set(1 - Math.exp(-dt / METER_ATTACK), 1 - Math.exp(-dt / METER_RELEASE))
+    ;(m.uRate.value as Vector3).set(1 - Math.exp(-dt / METER_ATTACK), 1 - Math.exp(-dt / METER_RELEASE), 1 - Math.exp(-dt / HAZE_ATTACK))
     m.uOn.value = this.limit ? 1 : 0
     m.uReset.value = this.meterFresh ? 1 : 0
     this.meterFresh = false

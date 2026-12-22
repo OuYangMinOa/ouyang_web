@@ -17,6 +17,10 @@ const occlusionFragment = /* glsl */ `
   uniform mat4 uProject;
   varying vec2 vUv;
   vec3 at( vec2 uv ) {
+    // 對準深度圖那一格的正中間：這裡是一半解析度，取樣的點剛好落在兩格的交界，
+    // 不對準的話一下算到左邊、一下算到右邊，斜的平面上會出現一條一條的
+    vec2 cells = vec2( textureSize( tDepth, 0 ) );
+    uv = ( floor( uv * cells ) + 0.5 ) / cells;
     vec4 p = uUnproject * vec4( uv * 2.0 - 1.0, texture2D( tDepth, uv ).r * 2.0 - 1.0, 1.0 );
     return p.xyz / p.w;
   }
