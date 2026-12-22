@@ -2,7 +2,6 @@
 // 四周的石柱和拱門、飄在遠處的石碑。三個階段各有一套顏色（黃昏 → 星夜 → 蝕），換階段時慢慢轉過去。
 import {
   AdditiveBlending,
-  BackSide,
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
@@ -26,7 +25,6 @@ import {
   Points,
   Scene,
   ShaderMaterial,
-  SphereGeometry,
   TorusGeometry,
   Vector2,
   Vector3,
@@ -37,8 +35,11 @@ import {
   type Texture,
   type WebGLRenderer,
 } from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { AIR, AIR_PARS, aired } from './air'
 import { Floor, hash2, ISLAND, MEADOW, meadow, noise2, TELE_SPAN, TELE_TONE } from './floor'
 import { Mirror, NO_MIRROR } from './mirror'
+import { CloudSea, Sky } from './sky'
 import type { Quality } from './spec'
 import { createStoneMaps, type StoneMaps } from './stone'
 
@@ -56,123 +57,6 @@ export const BLOCKERS: readonly { x: number; z: number; r: number }[] = [
   ...PILLAR_TURN.map((a) => ({ x: Math.sin(a) * PILLAR_AT, z: Math.cos(a) * PILLAR_AT, r: 1.6 })),
   ...ARCH_TURN.map((a) => ({ x: Math.sin(a) * (ARCH_AT - ARCH_R + 1.7), z: Math.cos(a) * (ARCH_AT - ARCH_R + 1.7), r: 2.6 })),
 ]
-const NOISE = /* glsl */ `
-  float hash3( vec3 p ) {
-    p = fract( p * 0.3183099 + 0.1 );
-    p *= 17.0;
-    return fract( p.x * p.y * p.z * ( p.x + p.y + p.z ) );
-  }
-  float noise3( vec3 x ) {
-    vec3 i = floor( x );
-    vec3 f = fract( x );
-    f = f * f * ( 3.0 - 2.0 * f );
-    return mix(
-      mix( mix( hash3( i ), hash3( i + vec3( 1, 0, 0 ) ), f.x ), mix( hash3( i + vec3( 0, 1, 0 ) ), hash3( i + vec3( 1, 1, 0 ) ), f.x ), f.y ),
-      mix( mix( hash3( i + vec3( 0, 0, 1 ) ), hash3( i + vec3( 1, 0, 1 ) ), f.x ), mix( hash3( i + vec3( 0, 1, 1 ) ), hash3( i + vec3( 1, 1, 1 ) ), f.x ), f.y ),
-      f.z
-    );
-  }
-  float fbm3( vec3 p ) {
-    float a = 0.5;
-    float s = 0.0;
-    for ( int i = 0; i < 4; i++ ) {
-      s += a * noise3( p );
-      p = p * 2.03 + 11.7;
-      a *= 0.5;
-    }
-    return s;
-  }
-`
-
-const skyVertex = /* glsl */ `
-  varying vec3 vDir;
-  void main() {
-    vDir = position;
-    vec4 p = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
-    gl_Position = p.xyww;
-  }
-`
-const skyFragment = /* glsl */ `
-  uniform vec3 uTop;
-  uniform vec3 uMid;
-  uniform vec3 uHorizon;
-  uniform vec3 uMoonDir;
-  uniform vec3 uMoonColor;
-  uniform vec3 uAuroraA;
-  uniform vec3 uAuroraB;
-  uniform float uStars;
-  uniform float uAurora;
-  uniform float uEclipse;
-  uniform float uTime;
-  varying vec3 vDir;
-  ${NOISE}
-  void main() {
-    vec3 d = normalize( vDir );
-    float h = d.y;
-    vec3 col = mix( uHorizon, uMid, smoothstep( -0.06, 0.3, h ) );
-    col = mix( col, uTop, smoothstep( 0.2, 0.9, h ) );
-    // 星雲
-    float neb = fbm3( d * 2.4 + vec3( 0.0, uTime * 0.004, 0.0 ) );
-    col += uMid * smoothstep( 0.5, 0.9, neb ) * 0.7 * smoothstep( 0.05, 0.5, h );
-    // 星星：把方向切成小格子，少數格子裡有一顆
-    vec3 p = d * 150.0;
-    vec3 c = floor( p );
-    vec3 f = fract( p ) - 0.5;
-    float hs = hash3( c );
-    vec3 o = vec3( hash3( c + 1.3 ), hash3( c + 7.1 ), hash3( c + 3.7 ) ) - 0.5;
-    float star = smoothstep( 0.17, 0.0, length( f - o * 0.6 ) ) * step( 0.972, hs );
-    float tw = 0.55 + 0.45 * sin( uTime * ( 1.0 + hs * 6.0 ) + hs * 40.0 );
-    col += mix( vec3( 0.7, 0.85, 1.0 ), vec3( 1.0, 0.9, 0.75 ), fract( hs * 17.0 ) ) * star * tw * uStars * 2.6 * smoothstep( -0.02, 0.22, h );
-    // 極光：投影到頭頂的平面上找帶狀的雜訊，再加上直條的紋路
-    if ( uAurora > 0.001 && h > 0.04 ) {
-      vec2 q = d.xz / ( h + 0.32 );
-      float band = fbm3( vec3( q * 0.85, uTime * 0.035 ) );
-      float curtain = smoothstep( 0.4, 0.56, band ) * smoothstep( 0.82, 0.58, band );
-      float rays = 0.5 + 0.5 * noise3( vec3( q * 8.0, uTime * 0.22 ) );
-      float a = curtain * rays * smoothstep( 0.05, 0.3, h ) * smoothstep( 0.98, 0.5, h );
-      col += mix( uAuroraA, uAuroraB, smoothstep( 0.15, 0.75, h ) ) * a * uAurora * 1.5;
-    }
-    // 月亮；「蝕」的時候是一個黑色的圓、周圍一圈日冕
-    float md = distance( d, uMoonDir );
-    float R = 0.085;
-    float disc = smoothstep( R, R - 0.005, md );
-    vec3 moon = uMoonColor * ( 0.8 + 0.55 * fbm3( d * 26.0 ) ) * 1.7;
-    float halo = exp( -md * 8.0 ) * 0.5 + exp( -md * 38.0 ) * 0.9;
-    float ang = atan( d.x - uMoonDir.x, d.y - uMoonDir.y );
-    float corona = exp( -max( md - R, 0.0 ) * 22.0 ) * ( 0.65 + 0.35 * noise3( vec3( ang * 5.0, uTime * 0.35, 2.0 ) ) );
-    col += uMoonColor * halo * ( 1.0 - uEclipse * 0.5 ) * step( -0.02, h + 0.2 );
-    col += uMoonColor * corona * uEclipse * 3.4 * ( 1.0 - disc );
-    col = mix( col, mix( moon, vec3( 0.012, 0.004, 0.01 ), uEclipse ), disc );
-    gl_FragColor = vec4( col, 1.0 );
-  }
-`
-
-const cloudVertex = /* glsl */ `
-  varying vec3 vW;
-  void main() {
-    vec4 w = modelMatrix * vec4( position, 1.0 );
-    vW = w.xyz;
-    gl_Position = projectionMatrix * viewMatrix * w;
-  }
-`
-const cloudFragment = /* glsl */ `
-  uniform vec3 uLit;
-  uniform vec3 uDark;
-  uniform vec3 uHorizon;
-  uniform float uTime;
-  varying vec3 vW;
-  ${NOISE}
-  void main() {
-    float n = fbm3( vec3( vW.xz * 0.011 + vec2( uTime * 0.012, 0.0 ), uTime * 0.01 ) );
-    float n2 = fbm3( vec3( vW.xz * 0.035 - vec2( 0.0, uTime * 0.02 ), 4.0 ) );
-    float c = smoothstep( 0.28, 0.72, n * 0.72 + n2 * 0.28 );
-    vec3 col = mix( uDark, uLit, c * c );
-    float dist = length( vW.xz - cameraPosition.xz );
-    col = mix( col, uHorizon, smoothstep( 160.0, 1200.0, dist ) );
-    gl_FragColor = vec4( col, 1.0 );
-  }
-`
-
 const grassVertex = /* glsl */ `
   attribute vec4 aOffset;
   attribute vec4 aParam;
@@ -187,7 +71,7 @@ const grassVertex = /* glsl */ `
   varying float vFlower;
   varying float vHue;
   varying vec3 vTele;
-  varying float vDepth;
+  varying vec3 vRay;
   ${TELE_TONE}
   void main() {
     float y = position.y;
@@ -225,7 +109,7 @@ const grassVertex = /* glsl */ `
     vFlower = flower * smoothstep( 0.7, 0.8, y );
     vHue = fract( aParam.z * 7.0 );
     vTele = teleTone( texture2D( uTele, vec2( base.x / uTeleSpan + 0.5, 0.5 - base.z / uTeleSpan ) ).rgb );
-    vDepth = -mv.z;
+    vRay = base + p - cameraPosition;
     // 朝著光看過去時草是透光的：尖端亮一圈
     vThrough = pow( max( dot( normalize( base - cameraPosition ), uKey ) * 0.5 + 0.5, 0.0 ), 5.0 );
   }
@@ -235,15 +119,14 @@ const grassFragment = /* glsl */ `
   uniform vec3 uTip;
   uniform vec3 uLight;
   uniform vec3 uSun;
-  uniform vec3 uFogColor;
-  uniform float uFogDensity;
   varying float vY;
   varying float vShade;
   varying float vFlower;
   varying float vHue;
   varying vec3 vTele;
-  varying float vDepth;
+  varying vec3 vRay;
   varying float vThrough;
+  ${AIR_PARS}
   void main() {
     vec3 col = mix( uBase, uTip, vY * vY ) * vShade * uLight;
     // 草根暗一點：一根一根才分得開
@@ -252,8 +135,8 @@ const grassFragment = /* glsl */ `
     vec3 petal = vHue < 0.34 ? vec3( 0.75, 0.92, 1.0 ) : vHue < 0.67 ? vec3( 1.0, 0.55, 0.85 ) : vec3( 1.0, 0.86, 0.45 );
     col = mix( col, petal * 1.15, vFlower );
     col += vTele * ( 0.25 + vY * 0.9 );
-    float fog = 1.0 - exp( -uFogDensity * uFogDensity * vDepth * vDepth );
-    gl_FragColor = vec4( mix( col, uFogColor, fog ), 1.0 );
+    vec4 mist = air( vRay, cameraPosition.y + vRay.y );
+    gl_FragColor = vec4( mix( col, mist.rgb, mist.a ), 1.0 );
   }
 `
 
@@ -297,6 +180,8 @@ type Mood = {
   key: [number, number, number]
   moonDir: [number, number, number]
   moonColor: number
+  /** 月亮的光束多強 */
+  beams: number
   skyLight: number
   groundLight: number
   hemi: number
@@ -325,8 +210,9 @@ const MOODS: Mood[] = [
     sun: 0xffc59a,
     sunPower: 5,
     key: [-0.42, 0.62, -0.72],
-    moonDir: [-0.42, 0.22, -0.88],
+    moonDir: [-0.1, 0.43, -0.9],
     moonColor: 0xffd2a0,
+    beams: 0.6,
     skyLight: 0xa3a9ff,
     groundLight: 0x5a3c48,
     hemi: 0.58,
@@ -352,8 +238,9 @@ const MOODS: Mood[] = [
     sun: 0xa9c6ff,
     sunPower: 4.2,
     key: [-0.12, 0.62, -0.73],
-    moonDir: [0.36, 0.5, -0.79],
-    moonColor: 0xdfeaff,
+    moonDir: [0.2, 0.36, -0.91],
+    moonColor: 0xb4c8ee,
+    beams: 1.3,
     skyLight: 0x6f8cff,
     groundLight: 0x1b2242,
     hemi: 0.64,
@@ -362,8 +249,8 @@ const MOODS: Mood[] = [
     auroraA: 0x44ffb0,
     auroraB: 0x8a5cff,
     eclipse: 0,
-    cloudLit: 0x4d6cc4,
-    cloudDark: 0x091030,
+    cloudLit: 0x6b84c8,
+    cloudDark: 0x0d1638,
     glow: 0x7f9dff,
     grassBase: 0x10323f,
     grassTip: 0x52b8a4,
@@ -379,8 +266,9 @@ const MOODS: Mood[] = [
     sun: 0xffa28c,
     sunPower: 2.7,
     key: [-0.32, 0.62, -0.74],
-    moonDir: [0.0, 0.6, -0.8],
+    moonDir: [0.0, 0.38, -0.92],
     moonColor: 0xff9c68,
+    beams: 2.4,
     skyLight: 0xc0567a,
     groundLight: 0x220c18,
     hemi: 0.62,
@@ -389,8 +277,8 @@ const MOODS: Mood[] = [
     auroraA: 0xff4a6a,
     auroraB: 0xb04aff,
     eclipse: 1,
-    cloudLit: 0xa02c3e,
-    cloudDark: 0x180614,
+    cloudLit: 0xb8434a,
+    cloudDark: 0x1c0716,
     glow: 0xff4f72,
     grassBase: 0x2a1c36,
     grassTip: 0xb8627c,
@@ -439,6 +327,74 @@ function roughen(geometry: BufferGeometry, amount: number, seed: number) {
   geometry.computeVertexNormals()
 }
 
+/** 遠處的浮島：亂數種子、多大、在哪裡 */
+const ISLES = [
+  [1.3, 34, -150, 26, -190],
+  [4.1, 22, 118, 44, -170],
+  [7.7, 44, 236, 36, -262],
+  [9.2, 15, -72, 52, -150],
+  [12.5, 40, -290, 20, 40],
+  [15.1, 30, 210, 30, 120],
+  [18.4, 44, -110, 14, 250],
+  [21.9, 20, 90, 48, 190],
+] as const
+/** 一座浮島：上半壓平當地面，下半拉成一條一條的尖岩（大小是 1，顏色寫在頂點上） */
+function isle(seed: number, detail: number): BufferGeometry {
+  const geometry = new IcosahedronGeometry(1, detail)
+  const p = geometry.getAttribute('position')
+  const colors = new Float32Array(p.count * 3)
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i)
+    const y = p.getY(i)
+    const z = p.getZ(i)
+    const rim = 1 + (noise2(x * 2 + seed, z * 2 + 3) - 0.5) * 0.7
+    const ridge = 1 - Math.abs(noise2(x * 4 + seed, z * 4 + 9) * 2 - 1)
+    const fine = noise2(x * 9 + y * 5 + seed, z * 9 - y * 7)
+    const drop = y < 0 ? -((-y) ** 1.25) * (0.7 + ridge * ridge * 1.9) : y * (0.05 + 0.3 * noise2(x * 3 + seed, z * 3) ** 2)
+    p.setXYZ(i, x * rim * (1 + fine * 0.08), drop + (fine - 0.5) * 0.06, z * rim * (1 + fine * 0.08))
+    const tone = 0.6 + fine * 0.5
+    if (y > 0.04) colors.set([0.09 * tone, 0.16 * tone, 0.1 * tone], i * 3)
+    else colors.set([0.17 * tone, 0.16 * tone, 0.21 * tone], i * 3)
+  }
+  geometry.setAttribute('color', new BufferAttribute(colors, 3))
+  geometry.deleteAttribute('uv')
+  // 島上的廢墟：幾根殘柱、一道門、一座塔
+  const parts: BufferGeometry[] = [geometry]
+  const block = (w: number, h: number, x: number, y: number, z: number, lean = 0) => {
+    const box = new BoxGeometry(w, h, w).toNonIndexed()
+    box.deleteAttribute('uv')
+    box.rotateZ(lean)
+    box.translate(x, y + h / 2, z)
+    const tint = new Float32Array(box.getAttribute('position').count * 3)
+    for (let i = 0; i < tint.length; i += 3) tint.set([0.2, 0.19, 0.24], i)
+    box.setAttribute('color', new BufferAttribute(tint, 3))
+    parts.push(box)
+  }
+  const ground = (x: number, z: number) => 0.05 + 0.25 * noise2(x * 3 + seed, z * 3) ** 2
+  for (let i = 0; i < 9; i++) {
+    const a = hash2(seed, i) * Math.PI * 2
+    const r = 0.2 + hash2(i, seed) * 0.5
+    const x = Math.sin(a) * r
+    const z = Math.cos(a) * r
+    block(0.035 + hash2(i, 3) * 0.02, 0.12 + hash2(seed + i, 7) * 0.26, x, ground(x, z) - 0.03, z, (hash2(i, 11) - 0.5) * 0.2)
+  }
+  const gate = (hash2(seed, 5) - 0.5) * 0.7
+  for (const side of [-1, 1]) block(0.06, 0.34, gate + side * 0.13, 0.04, 0.12)
+  const beam = new BoxGeometry(0.42, 0.05, 0.08)
+  beam.translate(gate, 0.4, 0.12)
+  block(0.11, 0.62, gate * -0.8, 0.02, -0.1)
+  block(0.15, 0.05, gate * -0.8, 0.62, -0.1)
+  const lintel = beam.toNonIndexed()
+  lintel.deleteAttribute('uv')
+  lintel.setAttribute('color', new BufferAttribute(new Float32Array(lintel.getAttribute('position').count * 3).fill(0.2), 3))
+  parts.push(lintel)
+  const whole = mergeGeometries(parts)
+  for (const part of parts) part.dispose()
+  beam.dispose()
+  whole.computeVertexNormals()
+  return whole
+}
+
 const GRASS = { low: 18000, medium: 54000, high: 108000 } as const
 
 export class World {
@@ -447,9 +403,8 @@ export class World {
   private readonly hemi: HemisphereLight
   private readonly scene: Scene
   private readonly renderer: WebGLRenderer
-  private readonly sky: Mesh
-  private readonly skyMaterial: ShaderMaterial
-  private readonly cloudMaterial: ShaderMaterial
+  private readonly heaven: Sky
+  private readonly sea: CloudSea
   private readonly maps: StoneMaps
   private readonly floor: Floor
   /** 地板的倒影（只有「高」畫質） */
@@ -485,6 +440,7 @@ export class World {
     key: new Vector3(),
     moonDir: new Vector3(),
     fogDensity: 0,
+    beams: 0,
     sunPower: 0,
     hemi: 0,
     stars: 0,
@@ -492,6 +448,8 @@ export class World {
     eclipse: 0,
     exposure: 1,
   }
+  /** 月亮現在的方向、顏色、光束多強（後製要用） */
+  readonly moon = { dir: this.cur.moonDir, color: this.cur.moonColor, beams: 0 }
   private target = 0
   private envIndex = -1
   private readonly heroUniform = [new Vector3(), new Vector3(), new Vector3(), new Vector3()]
@@ -507,43 +465,9 @@ export class World {
     scene.add(this.group)
     scene.fog = this.fog
 
-    // 天空
-    this.skyMaterial = new ShaderMaterial({
-      vertexShader: skyVertex,
-      fragmentShader: skyFragment,
-      uniforms: {
-        uTop: { value: this.cur.top },
-        uMid: { value: this.cur.mid },
-        uHorizon: { value: this.cur.horizon },
-        uMoonDir: { value: this.cur.moonDir },
-        uMoonColor: { value: this.cur.moonColor },
-        uAuroraA: { value: this.cur.auroraA },
-        uAuroraB: { value: this.cur.auroraB },
-        uStars: { value: 0 },
-        uAurora: { value: 0 },
-        uEclipse: { value: 0 },
-        uTime: { value: 0 },
-      },
-      side: BackSide,
-      depthWrite: false,
-      fog: false,
-    })
-    this.sky = new Mesh(this.own(new SphereGeometry(50, 32, 20)), this.skyMaterial)
-    this.sky.frustumCulled = false
-    this.sky.renderOrder = -10
-    this.group.add(this.sky)
-
-    // 雲海
-    this.cloudMaterial = new ShaderMaterial({
-      vertexShader: cloudVertex,
-      fragmentShader: cloudFragment,
-      uniforms: { uLit: { value: this.cur.cloudLit }, uDark: { value: this.cur.cloudDark }, uHorizon: { value: this.cur.horizon }, uTime: { value: 0 } },
-      fog: false,
-    })
-    const clouds = new Mesh(this.own(new PlaneGeometry(3600, 3600)), this.cloudMaterial)
-    clouds.rotation.x = -Math.PI / 2
-    clouds.position.y = -38
-    this.group.add(clouds)
+    this.heaven = new Sky(renderer, quality, this.cur)
+    this.sea = new CloudSea(renderer, this.cur)
+    this.group.add(this.heaven.mesh, this.sea.mesh)
 
     // 光
     this.hemi = new HemisphereLight(0xffffff, 0x222222, 1)
@@ -570,8 +494,8 @@ export class World {
     this.floor = new Floor(tele, this.maps, this.heroUniform, this.cur.grassBase, this.mirror)
     this.group.add(this.floor.mesh)
 
-    const stone = this.own(new MeshStandardMaterial({ color: 0x7d829c, roughness: 0.92, flatShading: true }))
-    const darkStone = this.own(new MeshStandardMaterial({ color: 0x4b4d63, roughness: 0.95, flatShading: true }))
+    const stone = this.own(aired(new MeshStandardMaterial({ color: 0x7d829c, roughness: 0.92, flatShading: true })))
+    const darkStone = this.own(aired(new MeshStandardMaterial({ color: 0x4b4d63, roughness: 0.95, flatShading: true })))
 
     // 浮島的底：往下收成尖的岩石
     const profile = [
@@ -661,19 +585,11 @@ export class World {
       this.floaters.push({ mesh, y: 7 + hash2(i, 12) * 12, phase: i * 2.3, orbit: 0.03 + hash2(i, 13) * 0.02, radius: ISLAND + 9 + hash2(i, 14) * 9, angle: (i / 8) * Math.PI * 2, spin: 0.2 })
       this.group.add(mesh)
     }
-    // 遠處的浮島
-    for (let i = 0; i < 6; i++) {
-      const size = 18 + hash2(i, 21) * 30
-      const far = this.own(
-        new LatheGeometry([new Vector2(size, 0), new Vector2(size * 0.94, -size * 0.12), new Vector2(size * 0.5, -size * 0.7), new Vector2(0.2, -size * 1.5)], 14),
-      )
-      roughen(far, 0.3, i * 5.3)
-      const mesh = new Mesh(far, darkStone)
-      const a = (i / 6) * Math.PI * 2 + 0.5
-      const d = 190 + hash2(i, 22) * 260
-      mesh.position.set(Math.sin(a) * d, -20 + hash2(i, 23) * 60, Math.cos(a) * d)
-      this.group.add(mesh)
-    }
+    // 遠處的浮島：上面長著草、下面是一條一條往下垂的岩石，一半化在霧裡
+    const crag = this.own(aired(new MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true })))
+    const isles = ISLES.map(([seed, size, x, y, z]) => isle(seed, { low: 9, medium: 13, high: 18 }[quality]).scale(size, size * 0.9, size).translate(x, y, z))
+    this.group.add(new Mesh(this.own(mergeGeometries(isles)), crag))
+    for (const one of isles) one.dispose()
 
     // 草
     const count = GRASS[quality]
@@ -716,8 +632,7 @@ export class World {
         uBase: { value: this.cur.grassBase },
         uTip: { value: this.cur.grassTip },
         uLight: { value: this.light },
-        uFogColor: { value: this.cur.fog },
-        uFogDensity: { value: 0.004 },
+        ...AIR,
       },
       side: DoubleSide,
     })
@@ -752,9 +667,8 @@ export class World {
     this.group.add(points)
 
     // 倒影裡不用畫的：地板自己、草、光點、雲海和島的底（在地板下面）
-    for (const mesh of [this.floor.mesh, this.grass, points, clouds, belly]) mesh.layers.set(NO_MIRROR)
+    for (const mesh of [this.floor.mesh, this.grass, points, this.sea.mesh, belly]) mesh.layers.set(NO_MIRROR)
 
-    this.setPhase(1, true)
     this.bakeEnvironments()
   }
 
@@ -767,25 +681,16 @@ export class World {
   private bakeEnvironments() {
     const pmrem = new PMREMGenerator(this.renderer)
     const scene = new Scene()
-    const material = this.skyMaterial.clone()
-    const dome = new Mesh(this.sky.geometry, material)
-    scene.add(dome)
-    for (const mood of MOODS) {
-      const u = material.uniforms
-      u.uTop.value = new Color(mood.top)
-      u.uMid.value = new Color(mood.mid)
-      u.uHorizon.value = new Color(mood.horizon)
-      u.uMoonDir.value = new Vector3(...mood.moonDir).normalize()
-      u.uMoonColor.value = new Color(mood.moonColor)
-      u.uAuroraA.value = new Color(mood.auroraA)
-      u.uAuroraB.value = new Color(mood.auroraB)
-      u.uStars.value = 0
-      u.uAurora.value = mood.aurora * 0.5
-      u.uEclipse.value = mood.eclipse
+    scene.add(this.heaven.mesh)
+    this.heaven.mesh.position.set(0, 0, 0)
+    for (let i = 1; i <= MOODS.length; i++) {
+      this.setPhase(i, true)
+      this.heaven.update(0, 0, this.cur.aurora * 0.5, this.cur.eclipse, 1)
       this.envs.push(pmrem.fromScene(scene, 0, 1, 200).texture)
     }
-    material.dispose()
+    this.group.add(this.heaven.mesh)
     pmrem.dispose()
+    this.setPhase(1, true)
     this.applyEnvironment()
   }
 
@@ -826,6 +731,7 @@ export class World {
     c.key.lerp(this.dir.set(...m.key).normalize(), k).normalize()
     c.fogDensity += (m.fogDensity - c.fogDensity) * k
     c.sunPower += (m.sunPower - c.sunPower) * k
+    c.beams += (m.beams - c.beams) * k
     c.hemi += (m.hemi - c.hemi) * k
     c.stars += (m.stars - c.stars) * k
     c.aurora += (m.aurora - c.aurora) * k
@@ -842,17 +748,16 @@ export class World {
     this.blend(1 - Math.exp(-dt * 0.9))
     if (Math.abs(c.eclipse - MOODS[this.target].eclipse) < 0.5) this.applyEnvironment()
 
-    this.sky.position.copy(camera.position)
-    const sky = this.skyMaterial.uniforms
-    sky.uStars.value = c.stars
-    sky.uAurora.value = c.aurora
-    sky.uEclipse.value = c.eclipse
-    sky.uTime.value = time
-    this.cloudMaterial.uniforms.uTime.value = time
-
     const dim = 1 - dread * 0.55
+    this.moon.beams = c.beams
+    this.sky.position.copy(camera.position)
+    this.heaven.update(time, c.stars, c.aurora, c.eclipse, dim)
+    this.sea.update(time, dim)
     this.fog.color.copy(c.fog).multiplyScalar(dim)
-    this.fog.density = c.fogDensity
+    this.fog.density = AIR.uAirDensity.value = c.fogDensity
+    AIR.uAirFog.value.copy(this.fog.color)
+    AIR.uAirGlow.value.copy(c.moonColor).multiplyScalar(dim)
+    AIR.uAirMoon.value.copy(c.moonDir)
     this.sun.position.copy(c.key).multiplyScalar(130)
     this.sun.color.copy(c.sun)
     this.sun.intensity = c.sunPower * dim
@@ -881,7 +786,6 @@ export class World {
 
     const grass = this.grassMaterial.uniforms
     grass.uTime.value = time
-    grass.uFogDensity.value = c.fogDensity
     this.light.copy(c.skyLight).multiplyScalar(0.6 * c.hemi).add(this.tmp.copy(c.sun).multiplyScalar(0.11 * c.sunPower)).multiplyScalar(dim)
     this.shine.copy(c.sun).multiplyScalar(0.3 * c.sunPower * dim)
     for (let i = 0; i < 4; i++) {
@@ -893,6 +797,11 @@ export class World {
     mote.uTime.value = time
     mote.uScale.value = scale
     ;(mote.uColor.value as Color).copy(c.mote).multiplyScalar(1.8)
+  }
+
+  /** 天空（跟著鏡頭走） */
+  get sky(): Mesh {
+    return this.heaven.mesh
   }
 
   /** 開關地板的倒影（只有「高」畫質做得出來） */
@@ -921,7 +830,9 @@ export class World {
     this.mirror?.dispose()
     this.maps.dispose()
     this.sun.shadow.map?.dispose()
-    for (const m of [this.skyMaterial, this.cloudMaterial, this.grassMaterial, this.moteMaterial] as Material[]) m.dispose()
+    this.heaven.dispose()
+    this.sea.dispose()
+    for (const m of [this.grassMaterial, this.moteMaterial] as Material[]) m.dispose()
     this.scene.environment = null
     this.scene.fog = null
     this.group.removeFromParent()

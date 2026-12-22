@@ -15,12 +15,13 @@ import {
   WebGLRenderTarget,
   type Texture,
   type WebGLRenderer,
+  type Wrapping,
 } from 'three'
 
 export type StoneMaps = { detail: Texture; cracks: Texture; dispose(): void }
 
 /** 接得起來的雜訊：格點每 `period` 格重複一次 */
-const TILING = /* glsl */ `
+export const TILING = /* glsl */ `
   varying vec2 vUv;
   float cellHash( ivec2 c, int period, uint seed ) {
     uvec2 q = uvec2( ( ( c % period ) + period ) % period );
@@ -148,12 +149,12 @@ const vertex = /* glsl */ `
 `
 
 /** 在顯示卡上算一張貼圖。`fragment` 用 `vUv` 知道自己在哪、`uTexel` 是一格多大，`from` 是上一道的結果（`tIn`）；`half` 是中間結果（半精度浮點、不做縮小版） */
-export function drawTexture(renderer: WebGLRenderer, fragment: string, width: number, height: number, from: Texture | null = null, half = false): WebGLRenderTarget {
+export function drawTexture(renderer: WebGLRenderer, fragment: string, width: number, height: number, from: Texture | null = null, half = false, wrapT: Wrapping = RepeatWrapping): WebGLRenderTarget {
   const target = new WebGLRenderTarget(width, height, {
     type: half ? HalfFloatType : UnsignedByteType,
     depthBuffer: false,
     wrapS: RepeatWrapping,
-    wrapT: RepeatWrapping,
+    wrapT,
     minFilter: half ? LinearFilter : LinearMipmapLinearFilter,
     magFilter: LinearFilter,
     generateMipmaps: !half,

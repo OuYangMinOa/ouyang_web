@@ -6,6 +6,7 @@
 //   - 外圈的草地底下是泥土；角色和巨像腳下暗一圈
 // 地上的預告畫在另一張貼圖（`zones.ts` 的 `Tele`），這裡疊上去：預告蓋住的地方不反光、石頭也暗一階，紅圈才看得清楚。
 import { CircleGeometry, Color, DataTexture, FloatType, LinearFilter, Mesh, MeshStandardMaterial, NearestFilter, RedFormat, RGBAFormat, UnsignedByteType, type Texture, type Vector3 } from 'three'
+import { breathe } from './air'
 import type { Mirror } from './mirror'
 import type { StoneMaps } from './stone'
 
@@ -425,6 +426,8 @@ export class Floor {
     this.material = new MeshStandardMaterial({ emissive: new Color(1, 1, 1) })
     if (mirror) this.material.defines = { ...this.material.defines, MIRROR: '' }
     this.material.onBeforeCompile = (shader) => {
+      // 預告蓋住的地方霧淡一點：遠處的紅圈也要看得清楚
+      breathe(shader, '1.0 - 0.7 * gDanger')
       Object.assign(shader.uniforms, this.uniforms)
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vGround;')

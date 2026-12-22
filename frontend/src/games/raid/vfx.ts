@@ -43,6 +43,7 @@ import {
 } from 'three'
 import { noiseMap, rand, type Fx, type Trail } from './fx'
 import type { Post } from './post'
+import { aired } from './air'
 import { TELE_SPAN } from './floor'
 import { NO_MIRROR } from './mirror'
 import type { Tele } from './zones'
@@ -1119,7 +1120,7 @@ export class Vfx {
     const cone = new ConeGeometry(0.5, 1, 5).toNonIndexed()
     cone.translate(0, 0.5, 0)
     cone.computeVertexNormals()
-    this.rockMaterial = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, flatShading: true })
+    this.rockMaterial = aired(new MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, flatShading: true }))
     this.rock = this.instanced(cone, this.rockMaterial, ROCK_MAX)
     this.rock.castShadow = true
   }

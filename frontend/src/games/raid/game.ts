@@ -166,7 +166,7 @@ type Seat = {
 
 type Num = { el: HTMLSpanElement; pos: Vector3; age: number; life: number; dx: number; dy: number; scale: number }
 
-/** 三檔畫質。`samples` 是反鋸齒每個像素取幾個樣（1080p 的內顯上，4 個要 8 毫秒）、`rich` 是地板倒影和接觸陰影 */
+/** 三檔畫質。`samples` 是反鋸齒每個像素取幾個樣（1080p 的內顯上，4 個要 8 毫秒）、`rich` 是地板倒影、接觸陰影和月亮的光束 */
 const PRESETS: Record<Quality, { ratio: number; shadows: boolean; density: number; samples: number; rich: boolean }> = {
   low: { ratio: 0.85, shadows: false, density: 0.55, samples: 2, rich: false },
   medium: { ratio: 1.25, shadows: true, density: 0.8, samples: 2, rich: false },
@@ -577,7 +577,7 @@ export class RaidGame {
     this.applyPixelRatio()
     this.post.glow = !step.bare
     this.post.samples = step.bare ? 0 : preset.samples
-    this.post.ao = preset.rich && step.rich
+    this.post.rich = preset.rich && step.rich
     this.world.setMirror(preset.rich && step.rich)
     this.post.resize()
   }
@@ -1846,6 +1846,7 @@ export class RaidGame {
 
     this.tele.render(this.renderer)
     this.world.reflect(this.camera)
+    post.moon = this.world.moon
     post.render(this.scene, cam, this.time)
 
     this.audio.tick()

@@ -19,7 +19,7 @@ export class Mirror {
   readonly matrix = new Matrix4()
   /** 倒影有多明顯（0 是沒有，也就不用畫） */
   readonly amount = { value: 1 }
-  private readonly target = new WebGLRenderTarget(4, 4, { type: HalfFloatType, generateMipmaps: true, minFilter: LinearMipmapLinearFilter })
+  private readonly target = new WebGLRenderTarget(4, 4, { type: HalfFloatType, samples: 4, generateMipmaps: true, minFilter: LinearMipmapLinearFilter })
   private readonly camera = new PerspectiveCamera()
 
   get texture(): Texture {

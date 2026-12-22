@@ -34,6 +34,7 @@ import {
   type Object3D,
   type Texture,
 } from 'three'
+import { breathe } from './air'
 import { clamp, wrapAngle, type HeroBody } from './online'
 import { CLASSES, type ClassId, type SpellDef } from './spec'
 
@@ -48,6 +49,7 @@ export function rim(material: MeshStandardMaterial, color: number | Color, power
   // 傳 Color 進來的話直接用那一個（之後改它的值，輪廓光就跟著變）
   const value = typeof color === 'number' ? new Color(color).multiplyScalar(power) : color
   material.onBeforeCompile = (shader) => {
+    breathe(shader)
     shader.uniforms.uRim = { value }
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform vec3 uRim;')
@@ -506,6 +508,7 @@ function heroMaterial(rimColor: Color, drape: Texture | null = null): MeshStanda
     material.alphaToCoverage = true
   }
   material.onBeforeCompile = (shader) => {
+    breathe(shader)
     shader.uniforms.uRim = { value: rimColor }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 surf;\nvarying vec3 vSurf;')

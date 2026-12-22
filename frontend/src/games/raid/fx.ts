@@ -37,6 +37,7 @@ import {
   type Camera,
   type Scene,
 } from 'three'
+import { aired } from './air'
 
 const UP = new Vector3(0, 1, 0)
 const tmpColor = new Color()
@@ -707,7 +708,7 @@ export class Fx {
     }
     this.group.add(this.strips.mesh)
 
-    this.rockMesh = new InstancedMesh(new DodecahedronGeometry(1, 0), new MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), ROCKS)
+    this.rockMesh = new InstancedMesh(new DodecahedronGeometry(1, 0), aired(new MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true })), ROCKS)
     this.rockMesh.instanceMatrix.setUsage(DynamicDrawUsage)
     this.rockMesh.setColorAt(0, tmpColor.setHex(0x6a6f82))
     this.rockMesh.count = 0
