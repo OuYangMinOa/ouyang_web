@@ -1,0 +1,55 @@
+.ink-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 22px clamp(16px, 5cqi, 30px);
+  border: 1px solid var(--sheet-line);
+  border-radius: 10px;
+  background: var(--sheet);
+  color: var(--sheet-ink);
+  font-family: var(--serif);
+  font-size: 22px;
+  transition: background 0.5s;
+  overflow-wrap: anywhere;
+}
+.ink-note p {
+  max-width: 100%;
+}
+.ink-secret {
+  min-height: 1.6em;
+  color: transparent;
+  font-family: var(--hand, var(--serif));
+  font-size: 26px;
+  transition: color 0.5s, text-shadow 0.5s;
+  white-space: pre-wrap;
+  user-select: none;
+}
+.ink-note.lit {
+  border-color: transparent;
+  background: radial-gradient(circle at 35% 45%, color-mix(in srgb, var(--crt-blue) 45%, var(--crt-bg)), var(--crt-bg) 75%);
+  color: color-mix(in srgb, var(--crt-white) 65%, transparent);
+}
+.ink-note.lit .ink-secret {
+  color: var(--crt-text);
+  text-shadow: 0 0 14px var(--crt-text);
+  user-select: text;
+}
+/* 紙和紫外線燈的底色都跟主題無關，按鈕的字跟著這塊走 */
+.ink-note button.secondary {
+  border-color: color-mix(in srgb, currentColor 45%, transparent);
+  background: transparent;
+  color: inherit;
+  font-family: var(--sans);
+  font-size: 16px;
+}
+.ink-note.lit button.secondary {
+  color: var(--crt-white);
+}
+.ink-check > * + * {
+  margin-top: 10px;
+}
+.ink-check ul {
+  margin: 0;
+  padding-left: 1.4em;
+}

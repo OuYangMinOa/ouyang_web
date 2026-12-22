@@ -14,6 +14,8 @@ export type AppInfo = {
   blurb: string
   /** 首頁卡片上的標籤 */
   tag: string
+  /** 在「應用程式」選單搜尋時也比對這些字，不會顯示 */
+  keywords?: string
   live?: boolean
   /** 沒有這個權限就不出現在切換面板與首頁 */
   permission?: string
@@ -71,8 +73,10 @@ export const APPS: AppInfo[] = [
     name: '小工具',
     icon: '🧰',
     glyph: '具',
-    blurb: `${TOOLS.map((t) => t.name).join('、')}。全部在瀏覽器裡執行。`,
+    blurb:
+      '正經的有圖片去背、證件照、發票對獎、房貸和薪資試算，不正經的有擲筊求籤、電子木魚、長輩圖產生器、摸魚計算機、假來電。全部在瀏覽器裡執行，不用登入，檔案也不會上傳。',
     tag: `${TOOLS.length} 個`,
+    keywords: TOOLS.map((t) => t.name).join(' '),
     live: true,
     nav: [
       { items: [{ to: '/tools', label: '全部工具', icon: '▦' }] },
@@ -82,6 +86,7 @@ export const APPS: AppInfo[] = [
           to: `/tools/${t.id}`,
           label: t.name,
           icon: t.icon,
+          keywords: `${t.tags.join(' ')} ${t.keywords ?? ''}`,
         })),
       })),
     ],

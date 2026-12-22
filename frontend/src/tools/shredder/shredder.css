@@ -1,0 +1,25 @@
+.kit textarea.shred-paper {
+  flex: none;
+  align-self: center;
+  width: min(420px, 100%);
+  height: 340px;
+  padding: 18px 22px;
+  border: 1px solid var(--sheet-line);
+  border-radius: 2px;
+  background: repeating-linear-gradient(transparent 0 31px, color-mix(in srgb, var(--sheet-line) 60%, transparent) 31px 32px) 0 12px local, var(--sheet);
+  color: var(--sheet-ink);
+  font-size: 18px;
+  line-height: 32px;
+  box-shadow: 0 8px 22px rgb(0 0 0 / 0.14);
+  resize: none;
+}
+.shred-canvas {
+  align-self: center;
+  width: min(640px, 100%);
+  border-radius: 12px;
+}
+.shred-line {
+  color: var(--text-h);
+  font-size: 20px;
+  text-align: center;
+}

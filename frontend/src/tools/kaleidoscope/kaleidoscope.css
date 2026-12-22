@@ -1,0 +1,29 @@
+.kaleido {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  touch-action: none;
+  cursor: crosshair;
+}
+.kaleido-inks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.kaleido-inks button,
+.kaleido-inks button:hover {
+  width: 40px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
+.kaleido-inks button.rainbow {
+  background: conic-gradient(var(--tet-7), var(--tet-3), var(--tet-4), var(--tet-5), var(--tet-1), var(--tet-2), var(--tet-6), var(--tet-7));
+}
+.kaleido-inks button.active {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

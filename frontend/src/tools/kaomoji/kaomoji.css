@@ -1,0 +1,74 @@
+.kao-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 45%), 1fr));
+  gap: 8px;
+}
+button.kao-face,
+button.kao-face:hover {
+  height: auto;
+  min-width: 0;
+  min-height: 56px;
+  padding: 8px 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-h);
+  font-family: var(--sans);
+  font-weight: 400;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+button.kao-face:hover {
+  border-color: var(--accent);
+}
+button.kao-face.done {
+  border-color: var(--ok);
+  color: var(--ok);
+  font-size: 15px;
+}
+.kit .kao-big {
+  display: grid;
+  place-items: center;
+  min-height: 130px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text-h);
+  font-size: clamp(28px, 9cqi, 60px);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.kao-parts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.kao-parts li {
+  display: grid;
+  grid-template-columns: 3em 44px minmax(0, 1fr) 44px 44px;
+  align-items: center;
+  gap: 6px;
+}
+.kao-parts button {
+  padding: 0;
+  font-size: 20px;
+}
+.kao-parts strong {
+  color: var(--text-h);
+  font-size: 20px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+button.kao-lock,
+button.kao-lock:hover {
+  border: 1px solid transparent;
+  background: transparent;
+}
+button.kao-lock.on {
+  border-color: var(--accent);
+}
+.kao-more {
+  margin-top: 10px;
+}

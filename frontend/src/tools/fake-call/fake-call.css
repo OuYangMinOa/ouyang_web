@@ -1,0 +1,127 @@
+.call {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  padding: calc(12vh + env(safe-area-inset-top, 0px)) 24px calc(9vh + env(safe-area-inset-bottom, 0px));
+  background: radial-gradient(circle at 50% 30%, var(--ww-night-border), var(--ww-night) 70%);
+  color: var(--ww-night-text-h);
+  text-align: center;
+}
+.call header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.call header strong {
+  font-size: clamp(34px, 9vmin, 64px);
+  font-weight: 500;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.call header span {
+  color: var(--ww-night-text);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.call-avatar {
+  display: grid;
+  place-items: center;
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  background: var(--ww-night-surface);
+  font-size: 76px;
+  line-height: 1;
+}
+.call-ringing .call-avatar {
+  animation: call-pulse 1.4s infinite;
+}
+@keyframes call-pulse {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ww-night-text-h) 35%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 46px transparent;
+  }
+}
+.call-line {
+  min-height: 3em;
+  margin: 0;
+}
+.call-line small {
+  color: var(--ww-night-text);
+  font-size: 15px;
+}
+.call-buttons {
+  display: flex;
+  justify-content: space-evenly;
+  width: min(100%, 420px);
+}
+.call-buttons button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  margin-bottom: 28px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--lot-ink);
+}
+/* 按鈕的名字放在圓圈底下，還是按鈕的一部分，點字也算點到 */
+.call-buttons small {
+  position: absolute;
+  top: calc(100% + 8px);
+  color: var(--ww-night-text-h);
+  font-size: 15px;
+  white-space: nowrap;
+}
+.call-buttons .no {
+  background: var(--tet-7);
+}
+.call-buttons .yes {
+  background: var(--tet-5);
+  animation: call-shake 1.4s infinite;
+}
+.call-buttons .aux {
+  background: var(--ww-night-surface);
+}
+.call-buttons .aux span {
+  font-size: 26px;
+}
+.call-buttons .aux[aria-pressed='true'] {
+  background: var(--ww-night-text-h);
+}
+@keyframes call-shake {
+  0%,
+  60%,
+  100% {
+    transform: none;
+  }
+  70%,
+  90% {
+    transform: rotate(-14deg);
+  }
+  80% {
+    transform: rotate(14deg);
+  }
+}
+
+.call-waiting {
+  justify-content: center;
+  gap: 8px;
+  background: var(--crt-bg);
+  color: var(--crt-white);
+}
+.call-waiting time {
+  font-size: clamp(64px, 20vw, 140px);
+  font-weight: 300;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.call-waiting button.kit-full-close {
+  opacity: 0.35;
+  background: transparent;
+}

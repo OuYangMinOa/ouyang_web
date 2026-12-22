@@ -1,0 +1,78 @@
+.life-sheet {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.life-sheet canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.life-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 14px;
+}
+.life-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.life-legend i {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+}
+.life-legend i.now {
+  background: var(--text-h);
+}
+.life-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.life-add input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.life-marks {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 4px 20px;
+}
+.life-marks li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.life-marks li > span {
+  min-width: 0;
+}
+.life-marks strong {
+  color: var(--text-h);
+}
+.life-marks small {
+  display: block;
+}
+.life-parent {
+  display: grid;
+  gap: 12px;
+}
+.kit .life-parent {
+  margin-top: 12px;
+}
+.life-parent strong {
+  color: var(--accent);
+  font-size: 1.5em;
+}

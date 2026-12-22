@@ -1,0 +1,137 @@
+.almanac-nav input {
+  flex: 1 1 150px;
+}
+.almanac {
+  --main: var(--sheet-ink);
+  container-type: inline-size;
+  border: 3px double var(--sheet-red);
+  background: var(--sheet);
+  color: var(--sheet-ink);
+  font-family: var(--serif);
+}
+.almanac.off {
+  --main: var(--sheet-red);
+}
+.almanac header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding: 8px 16px;
+  background: var(--sheet-red);
+  color: var(--sheet);
+}
+.almanac-day {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  color: var(--main);
+}
+.almanac-day strong {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: clamp(88px, 26cqi, 170px);
+  line-height: 1;
+}
+.almanac-day span:last-child {
+  text-align: right;
+}
+.almanac-yiji {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-block: 1px solid var(--sheet-line);
+}
+.almanac-yiji section {
+  min-width: 0;
+  padding: 14px 12px;
+  text-align: center;
+}
+.almanac-yiji section + section {
+  border-left: 1px solid var(--sheet-line);
+}
+.almanac h2 {
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin: 0 0 8px;
+  border-radius: 50%;
+  background: var(--sheet-red);
+  color: var(--sheet);
+  font-size: 28px;
+}
+.almanac .ji h2 {
+  background: var(--sheet-ink);
+}
+.almanac ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.almanac li strong {
+  display: block;
+  font-size: 19px;
+}
+.almanac-yiji li + li {
+  margin-top: 10px;
+}
+.almanac-yiji li span {
+  font-size: 14px;
+  opacity: 0.85;
+}
+.almanac-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: 4px 20px;
+  margin: 0;
+  padding: 12px 16px;
+}
+.almanac-facts div {
+  display: flex;
+  gap: 10px;
+}
+.almanac-facts dt {
+  flex: none;
+  width: 5em;
+  color: var(--sheet-red);
+}
+.almanac-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.almanac-hours {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  border-top: 1px solid var(--sheet-line);
+}
+.almanac-hours li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 2px;
+  border: 0 solid var(--sheet-line);
+  border-width: 0 1px 1px 0;
+  text-align: center;
+}
+.almanac-hours small {
+  font-size: 12px;
+  line-height: 1.35;
+  opacity: 0.8;
+}
+.almanac-hours .good strong {
+  color: var(--sheet-red);
+}
+.almanac-hours .bad strong {
+  opacity: 0.55;
+}
+@container (max-width: 520px) {
+  .almanac-hours {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}

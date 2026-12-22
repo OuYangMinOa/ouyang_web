@@ -1,0 +1,8 @@
+.shop-sign {
+  display: block;
+  width: 100%;
+  max-width: 760px;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 12px;
+}

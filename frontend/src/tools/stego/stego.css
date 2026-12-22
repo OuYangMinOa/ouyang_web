@@ -1,0 +1,22 @@
+.stego-view {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.stego-view canvas,
+.stego-view img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.stego-found {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.stego-found p {
+  color: var(--text-h);
+  font-size: 20px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

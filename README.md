@@ -180,7 +180,7 @@ cd ~/ouyang_web/<env> && docker compose exec -T app /app/backend create-admin ad
 - **今天**：日曆紙（農曆、節日）和天氣、下一個連假、最近的地震、下一個節氣，用的是日曆和天氣 APP 的資料。紙上的每日一句從幹話語錄照日期輪流挑，
   不挑政治類、太長的，和讚不到倒讚兩倍的。
 - **來玩**：六張封面是遊戲自己的畫面（`pages/home/covers/<遊戲 id>.webp`，1200×750），順序在 `covers.ts`，第一張最大。底下的索引照 `games/registry.ts` 的分類自動產生。
-- **小工具**：每個分類最多列 5 個，其他的收成「還有 N 個」，照 `tools/registry.ts` 自動產生。
+- **小工具**：每個分類最多列 5 個，其他的收成「還有 N 個」（連到大廳的那個分類），照 `tools/registry.ts` 自動產生。
 - **常用的**：`apps/registry.ts` 裡列在首頁的 APP（小遊戲和小工具上面已經有了）。需要權限的 APP 有權限的人才看得到。
 - 還沒捲到的段落先不排版（`content-visibility`），慢一點的手機打開首頁快很多。段落的內容超出範圍會被裁掉，加有影子或會歪的東西時注意下緣。
 
@@ -1316,11 +1316,37 @@ DELETE /api/calendar/events/{id}
 
 除了統一發票對獎要後端代抓中獎號碼，其他都在瀏覽器裡執行。工具登記在 `frontend/src/tools/registry.ts`，每個工具各自打包、進到那一頁才下載。
 
+### 大廳：搜尋與分類
+
+`/tools`（`tools/ToolsHub.tsx`）：上面是搜尋框和分類，下面照分類排。沒在搜尋時，釘選和最近用過的六個排在最前面。
+
+- **搜尋**（`tools/search.ts`）：用空白分開的字每一個都要符合，名稱、標籤、說明、分類和看不到的 `keywords` 都比對，名稱符合的排前面。
+  按 `/` 跳到搜尋框，Enter 開第一個結果，Esc 清掉。搜尋字和分類放在網址（`?q=`、`?c=`），按上一頁回來還在。
+  選字選到一半的注音不算，清單才不會每打一個字就閃一下變空的。
+- 找不到東西、而且看起來是**忘了切輸入法**時（例如 `aj4m6`），用注音救援的字庫猜出「木魚」，按一下就改找那個字（`zhuyin-rescue/guess.ts`）。
+- **釘選**跟側邊欄共用同一份（有登入就跟著帳號），**最近用過**只存在瀏覽器（`tools/recent.ts`）。側邊欄和「應用程式」選單的搜尋也會比對 `keywords`。
+
+### 新增工具
+
+1. 在 `tools/<id>/index.tsx` 寫元件，樣式的 class 一律加自己的前綴：CSS 載入後不會卸載，換到別的工具時還在。
+2. 在 `registry.ts` 的 `TOOLS` 加一筆。`keywords` 是使用者可能會打、但名稱和說明裡沒有的說法；`added` 是上架日期，一個月內會標「新」。
+   大廳、側邊欄、AI 助手的「搜尋本站功能」和網站地圖都從這裡產生。
+
+共用的東西在 `tools/kit/`：`ui.tsx`（分頁、選項、複製和下載圖片的按鈕、全螢幕）、`store.ts`（記住設定）、`random.ts`（同一個名字每次結果都一樣的亂數）、
+`audio.ts`（合成音效）、`canvas.ts` 和 `draw.ts`（畫成品圖）、`gif.ts`（GIF 編碼）、`useRecorder.ts`（錄音）、`link.ts`（把內容放進網址的 `#` 後面，不會送到伺服器）、`ics.ts`（行事曆檔）。
+用到 `kit` 的 class、但沒有從 `ui.tsx` 引入元件時，要自己 `import '../kit/kit.css'`。
+成品圖用 `canvas.ts` 的 `paintWithFonts` 等字型（太慢就先用後備字型畫，載好再畫一次）；要調色就用 `paintTinted`，Safari 的畫布沒有 `ctx.filter`。
+
+工具執行到一半出錯時，只有那一塊會換成「這個工具出錯了」（`tools/ToolBoundary.tsx`），頁首、側邊欄和其他工具照常能用。
+
+### 正經的工具
+
 - **圖片去背**：模型在 Web Worker 裡用 transformers.js 跑，從 Hugging Face 下載後存在瀏覽器快取。
   自動去背用 `Ko033/isnet-general-use-onnx`（WebGPU 用 fp16 約 88 MB，CPU 用 int8 約 46 MB），點選用 `Xenova/slimsam-77-uniform`（第一次點選才下載），兩者都是 Apache-2.0。
   onnxruntime 的 wasm（27 MB，gzip 後約 7 MB）跟著網站部署，不走 CDN；只有舊版 Safari 沒有 WebGPU 時才從 jsdelivr 載入另一個版本。
   Docker 打包時會把大於 1 KB 的 JS／CSS／wasm 等另存一份 `.gz`，後端看到瀏覽器支援 gzip 就直接送壓縮版。
 - **匯率計算機**：瀏覽器直接呼叫 Frankfurter v2（`api.frankfurter.dev/v2`，彙整各國央行匯率，含 TWD），最新匯率存在 localStorage，離線時顯示上次的資料。
+  API 也會回傳加密貨幣，只列瀏覽器認得名稱的幣別（`currencies.ts`）。
 - **ASCII 藝術字**：figlet 的 `.flf` 字型當成靜態檔輸出，選到才 fetch。
 - **Emoji 選擇器**：資料來自 `emojibase-data`（繁中＋英文）。**編碼與雜湊**：雜湊用 `hash-wasm`。
 - **證件照產生器**：直接用圖片去背的 worker 和模型，兩邊共用瀏覽器快取。圖片類工具共用的上傳、拖曳、貼上、下載放在 `tools/image-kit/`。
@@ -1345,6 +1371,37 @@ DELETE /api/calendar/events/{id}
 - **計時器**：番茄鐘、碼表、倒數。時間都存開始／結束的時間戳（`performance.timeOrigin + performance.now()`），顯示時才相減，背景分頁也不會慢；
   時間到只排一個 `setTimeout` 等到結束那一刻，響 Web Audio 合成的鈴聲並發系統通知（第一次按開始時詢問權限），分頁標題顯示剩餘時間。進行中的計時存在 localStorage，重新整理會接著跑。
 - **抽籤・分組**：分成 N 組或每組 M 人，人數差不超過 1；「一定要分開」的人先放，衝突時整個重來，最多試 300 次。
+
+### 奇怪的工具
+
+上班摸魚、玄學、舒壓、惡搞、暗號、測試這幾類，還有其他分類裡的一部分。大多看程式就懂，下面只記容易忘的地方。
+
+- **音效**（電子木魚、罐頭音效板、環境音混音器、音樂格子…）：全部用 Web Audio 當場合成，沒有音檔。
+- **紙和螢幕**：籤詩、農民曆、信這類紙張用 `--sheet*`，每種風格一組；終端機、跑馬燈用 `--crt-*`，本來就是黑的，不跟著風格換。場景固定是晚上的（數羊、放煙火）只用深淺主題都差不多的 `--ww-night*`。
+- **成品圖**（長輩圖、春聯、告示牌、印章、店名招牌…）：圖上的顏色是成品的一部分，寫死色碼，跟網站主題無關。印章產生器不刻像機關、公司、銀行的章。
+- **交換禮物抽籤、時光膠囊**：內容整包放在連結的 `#` 後面，伺服器收不到也沒有備份，連結不見就沒了。只是攪亂，**不是加密**。
+- **圖片藏密**：通關密語用 PBKDF2 算出金鑰，AES-GCM 加密後藏在每個顏色的最後一個位元。圖片被重新壓縮就毀了，要用檔案傳。
+- **藏寶圖碎片**：Shamir 秘密共享。碎片不夠時什麼都推不出來。**隱形墨水**用零寬字元，只是看不見，不是加密。
+- **幻影圖**：每個像素的顏色和透明度一起算，讓它在白底、黑底各顯示一張圖。一定要存 PNG。
+- **抽卡運氣鑑定**：直接算出每一抽達成的機率（`gacha/odds.ts`），不是模擬出來的。
+- **變聲器、把圖畫進聲音、裝置健檢**用麥克風，**圖片轉文字畫**用相機：錄到、拍到的只留在記憶體，不會上傳。
+- **瀏覽器知道你什麼**：列出網站不用問就讀得到的東西，只在那一頁顯示，沒有送回後端。
+- **上班族農民曆、出生那天的月亮、奇怪紀念日**：農曆和節氣沿用日曆的 `calendar/`，月亮的位置用 Meeus 的公式推算，誤差約半小時。
+
+會過期、要偶爾看一下的數字：`world-now/counters.ts`（此刻的地球，每項都是平均速度）、`odd-units/units.ts`（新聞單位換算的面積、重量、價錢）、`reincarnation/births.ts`（出生人數）。
+
+### 資料檔
+
+產生好的資料檔直接放在 repo 裡，平常不用重跑。要更新時下載來源檔，再跑 `node scripts/tool-data.mjs <種類> <檔案>`（在 `frontend/`，用法寫在檔案開頭）。
+
+| 種類 | 用在哪裡 | 來源與授權 |
+| --- | --- | --- |
+| `zhuyin` | 注音救援、國字加注音、押韻諧音字典、文字接龍 | [小麥注音](https://github.com/openvanilla/McBopomofo)（MIT，© Mengjuei Hsieh 等人） |
+| `poems` | 藏頭詩產生器 | [chinese-poetry](https://github.com/chinese-poetry/chinese-poetry)（MIT，© 2016 JackeyGao） |
+| `strokes`、`telegraph` | 姓名緣分的筆畫、摩斯密碼的中文電碼 | [Unicode Unihan](https://www.unicode.org/charts/unihan.html)（Unicode License） |
+| `births` | 投胎模擬器 | 聯合國 [World Population Prospects 2024](https://population.un.org/wpp/)，[Our World in Data](https://ourworldindata.org/grapher/number-of-births-per-year) 整理（CC BY 4.0） |
+
+擲筊求籤的六十甲子籤是流傳已久的籤詩，白話解釋是自己寫的。
 
 ## Threads 影片下載
 

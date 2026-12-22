@@ -3,14 +3,20 @@ import { NavLink, useLocation, useNavigate } from 'react-router'
 import { useNavPins } from './navPins'
 import './SideNav.css'
 
-export type NavItem = { to: string; label: string; icon: string }
+export type NavItem = {
+  to: string
+  label: string
+  icon: string
+  /** 搜尋時也比對這些字，不會顯示出來 */
+  keywords?: string
+}
 export type NavGroup = { label?: string; items: NavItem[] }
 
 /** 頁面多到一眼看不完時才出現搜尋框和釘選 */
 const SEARCH_FROM = 10
 
 /** 圖示來自 Lucide（ISC）；顏色跟著文字走，亮色深色都不用另外設定 */
-function PinIcon({ filled }: { filled: boolean }) {
+export function PinIcon({ filled }: { filled: boolean }) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -61,7 +67,7 @@ export default function SideNav({ label, groups, pinScope, collapsed = false }: 
       .map((group) => ({
         ...group,
         items: group.items.filter((item) =>
-          `${item.label} ${item.to} ${group.label ?? ''}`.toLowerCase().includes(keyword),
+          `${item.label} ${item.to} ${group.label ?? ''} ${item.keywords ?? ''}`.toLowerCase().includes(keyword),
         ),
       }))
       .filter((group) => group.items.length > 0)

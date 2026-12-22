@@ -1,0 +1,14 @@
+.wreck-view {
+  display: grid;
+  place-items: center;
+  min-height: 200px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--cell);
+}
+.wreck-view canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 600px;
+}

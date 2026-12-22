@@ -1,0 +1,27 @@
+.bs-paper {
+  padding: 24px clamp(16px, 5cqi, 44px);
+  border: 1px solid var(--sheet-line);
+  border-radius: 4px;
+  background: var(--sheet);
+  color: var(--sheet-ink);
+  font-family: var(--serif);
+  font-size: 17px;
+  line-height: 2;
+}
+.bs-paper h2 {
+  margin: 0 0 12px;
+  color: var(--sheet-ink);
+  text-align: center;
+}
+.bs-paper p {
+  margin: 0 0 10px;
+  text-align: justify;
+  text-indent: 2em;
+}
+.bs-paper footer {
+  margin-top: 18px;
+  color: var(--sheet-red);
+  font-family: var(--hand, var(--serif));
+  font-size: 19px;
+  text-align: right;
+}

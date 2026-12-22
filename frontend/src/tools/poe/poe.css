@@ -1,0 +1,192 @@
+.poe-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 230px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: radial-gradient(ellipse at 50% 75%, color-mix(in srgb, var(--board) 55%, var(--surface)), var(--surface) 75%);
+  perspective: 700px;
+}
+.poe-block {
+  position: absolute;
+  width: 136px;
+  height: 68px;
+  transform-style: preserve-3d;
+}
+.poe-block svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  backface-visibility: hidden;
+}
+/* 平面是淺色的木紋，凸面是上了漆的紅色 */
+.poe-flat path {
+  fill: var(--board);
+  stroke: var(--board-line);
+  stroke-width: 2;
+}
+.poe-flat .grain {
+  fill: none;
+  stroke-width: 1.2;
+  opacity: 0.6;
+}
+.poe-round {
+  transform: rotateX(180deg) scaleY(-1);
+}
+.poe-round path {
+  fill: var(--sheet-red);
+  stroke: var(--board-line);
+  stroke-width: 2;
+}
+.poe-round .shine {
+  fill: var(--sheet);
+  stroke: none;
+  opacity: 0.3;
+}
+
+.poe-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 72px;
+  color: var(--text-h);
+  text-align: center;
+}
+.poe-result strong {
+  color: var(--accent);
+  font-family: var(--serif);
+  font-size: 30px;
+  line-height: 1.2;
+}
+.poe-actions {
+  justify-content: center;
+}
+.poe-actions > button:first-child {
+  min-width: 160px;
+}
+
+.poe-lots {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 280px;
+}
+.poe-lots .poe-stage {
+  position: absolute;
+  inset: 50px 0 0;
+  height: auto;
+  overflow: visible;
+  background: none;
+}
+.lot-tube {
+  height: 270px;
+  overflow: visible;
+}
+.lot-sticks rect {
+  fill: var(--board);
+  stroke: var(--board-line);
+}
+.lot-cup {
+  fill: var(--sheet-red);
+  stroke: var(--board-line);
+  stroke-width: 3;
+}
+.lot-word {
+  fill: var(--sheet);
+  font: 700 56px var(--serif);
+  text-anchor: middle;
+}
+.lot-picked {
+  animation: lot-rise 0.5s ease-out;
+}
+.lot-picked rect {
+  fill: var(--sheet);
+  stroke: var(--board-line);
+}
+.lot-picked text {
+  fill: var(--sheet-red);
+  font: 700 13px var(--serif);
+  text-anchor: middle;
+}
+@keyframes lot-rise {
+  from {
+    transform: translateY(60px);
+  }
+}
+.poe-lots.shaking .lot-tube {
+  animation: lot-shake 0.2s infinite;
+  transform-origin: 50% 90%;
+}
+.poe-lots.shaking .lot-sticks {
+  animation: lot-jump 0.17s infinite alternate;
+}
+@keyframes lot-shake {
+  0%,
+  100% {
+    transform: rotate(-9deg);
+  }
+  50% {
+    transform: rotate(9deg) translateY(-6px);
+  }
+}
+@keyframes lot-jump {
+  to {
+    transform: translateY(-9px);
+  }
+}
+
+.lot-paper {
+  width: min(100%, 460px);
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 18px 20px;
+  border: 4px double var(--sheet-red);
+  background: var(--sheet);
+  color: var(--sheet-ink);
+  font-family: var(--serif);
+  animation: lot-open 0.6s ease-out;
+}
+@keyframes lot-open {
+  from {
+    clip-path: inset(0 0 100% 0);
+  }
+}
+.lot-paper header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--sheet-red);
+  color: var(--sheet-red);
+}
+.lot-paper header strong {
+  font-size: 32px;
+  line-height: 1.3;
+}
+/* 直排，第一句在最右邊 */
+.lot-poem {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-evenly;
+  margin: 18px 0;
+  font-size: clamp(24px, 7.5cqi, 30px);
+  font-weight: 700;
+}
+.lot-poem p {
+  writing-mode: vertical-rl;
+  letter-spacing: 0.22em;
+  line-height: 1.3;
+}
+.lot-paper footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sheet-red);
+}
+.lot-paper footer strong {
+  color: var(--sheet-red);
+}

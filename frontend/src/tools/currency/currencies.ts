@@ -6,8 +6,9 @@ export const POPULAR = ['TWD', 'USD', 'JPY', 'EUR', 'CNY', 'HKD', 'KRW', 'GBP', 
 /** 不列出的代碼：加密貨幣、貴金屬（單位是盎司），還有沒有中文名稱的區域記帳單位 */
 const EXCLUDED = new Set(['BTC', 'BCH', 'ETH', 'LTC', 'XRP', 'XAU', 'XAG', 'XPT', 'XPD', 'CMD'])
 
+/** 只列真的貨幣：匯率 API 裡的加密貨幣會一直變多，瀏覽器說不出名稱的就不列 */
 export function isListed(code: string) {
-  return !EXCLUDED.has(code)
+  return !EXCLUDED.has(code) && (!displayNames || currencyName(code) !== '')
 }
 
 // Intl 沒有中文名稱的幾個
@@ -27,7 +28,12 @@ try {
 }
 
 export function currencyName(code: string): string {
-  const name = displayNames?.of(code)
+  let name: string | undefined
+  try {
+    name = displayNames?.of(code)
+  } catch {
+    // 不是 3 個字母的代碼（AAVE、USDT）會直接丟例外
+  }
   if (name && name !== code) return name
   return FALLBACK_NAMES[code] ?? ''
 }
