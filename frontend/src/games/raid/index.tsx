@@ -23,6 +23,8 @@ type Banner = { title: string; sub: string; tone: 'danger' | 'good'; id: number 
 type UltCard = { cls: ClassId; name: string; who: string | null; top: number | null; id: number }
 /** 大招的字卡留多久（毫秒，和 raid.css 的動畫一樣長） */
 const ULT_CARD = 1700
+/** 結尾最多等多久（毫秒）：正常六秒左右就演完了 */
+const FINALE_LIMIT = 15_000
 
 export default function Raid() {
   const navigate = useNavigate()
@@ -36,6 +38,11 @@ export default function Raid() {
   const [toast, setToast] = useState<{ text: string; id: number } | null>(null)
   const [banner, setBanner] = useState<Banner | null>(null)
   const [ult, setUlt] = useState<UltCard | null>(null)
+  /** 正在運鏡（開場、結尾）：儀表收起來、上下加黑邊 */
+  const [cine, setCine] = useState(false)
+  /** 結尾的大字；結尾演完了沒（演完才出結算面板） */
+  const [title, setTitle] = useState<{ title: string; sub: string; won: boolean } | null>(null)
+  const [finale, setFinale] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [menu, setMenu] = useState(false)
   const [board, setBoard] = useState(false)
@@ -120,6 +127,16 @@ export default function Raid() {
         case 'revive':
           setCanRevive(e.can)
           break
+        case 'cine':
+          setCine(e.on)
+          break
+        case 'title':
+          setTitle({ title: e.title, sub: e.sub, won: e.won })
+          break
+        case 'finale':
+          setTitle(null)
+          setFinale(true)
+          break
         case 'zoom':
           setZoom(e.dist)
           save('raid:zoom', Math.round(e.dist * 10) / 10)
@@ -196,6 +213,8 @@ export default function Raid() {
     setBanner(null)
     setUlt(null)
     setToast(null)
+    setTitle(null)
+    setFinale(false)
     setCanRevive(false)
     game.unlockAudio()
     game.start(
@@ -279,6 +298,13 @@ export default function Raid() {
     }
   }, [])
 
+  // 結尾演完遊戲會說一聲；分頁在背景時畫面不會動，等太久就直接出結算面板
+  useEffect(() => {
+    if (!ended) return
+    const timer = window.setTimeout(() => setFinale(true), FINALE_LIMIT)
+    return () => window.clearTimeout(timer)
+  }, [ended])
+
   // 打開選單時放開所有按鍵
   useEffect(() => {
     if (ready) gameRef.current?.setHold(menu)
@@ -300,6 +326,8 @@ export default function Raid() {
         return
       }
       if (e.repeat) return
+      // 運鏡的時候按什麼都是跳過（Esc、靜音照原本的用）
+      if (cine && !['Escape', 'KeyP', 'KeyM'].includes(e.code)) gameRef.current?.skip()
       switch (e.code) {
         case 'Escape':
         case 'KeyP':
@@ -420,11 +448,18 @@ export default function Raid() {
   const me = view?.you ?? null
   const meDown = view && me !== null ? view.players[me]?.down === true : false
   const live = inBattle && !ended && (phase === 'battle' || phase === 'countdown')
-  const showClick = live && me !== null && !touch && !pointer && !menu
+  const showClick = live && me !== null && !touch && !pointer && !menu && !cine
   const exitLabel = lobby.code ? '回到遊戲室' : '回到小遊戲'
 
   return (
-    <div className={`raid-root${touch ? ' touch' : ''}`} ref={rootRef}>
+    <div
+      className={`raid-root${touch ? ' touch' : ''}${cine ? ' cine' : ''}`}
+      ref={rootRef}
+      onPointerDown={(e) => {
+        // 運鏡的時候點一下畫面就跳過；上面那一排按鈕照原本的用
+        if (cine && !(e.target instanceof Element && e.target.closest('.raid-top'))) gameRef.current?.skip()
+      }}
+    >
       <div
         className="raid-view"
         ref={mountGame}
@@ -506,13 +541,22 @@ export default function Raid() {
         </div>
       )}
 
+      {inBattle && <div className={`raid-bars${ended ? '' : ' open'}`} aria-hidden="true" />}
+      {inBattle && cine && <div className="raid-skip">{touch ? '點一下跳過' : '按任意鍵跳過'}</div>}
+      {ended && title && (
+        <div className={`raid-intro${title.won ? ' won' : ' lost'}`} role="status">
+          <strong>{title.title}</strong>
+          <span>{title.sub}</span>
+        </div>
+      )}
+
       {inBattle && !ended && countdown !== null && (
         <div className="raid-countdown" key={countdown} role="status">
           {countdown === 0 ? '開戰！' : countdown}
         </div>
       )}
       {inBattle && !ended && phase === 'countdown' && countdown === null && (
-        <div className="raid-intro" role="status">
+        <div className={`raid-intro${cine ? '' : ' high'}`} key={cine ? 'low' : 'high'} role="status">
           <strong>{BOSS_NAME}</strong>
           <span>{view.dummy ? '木樁練習：不會出招、打不死' : '即將甦醒'}</span>
         </div>
@@ -535,7 +579,7 @@ export default function Raid() {
           {toast.text}
         </div>
       )}
-      {inBattle && phase === 'countdown' && me !== null && !ended && (
+      {inBattle && phase === 'countdown' && me !== null && !ended && !cine && (
         <div className="raid-chip raid-ready-note">開打前可以先走動、熟悉操作；{touch ? '按住右下的按鈕施法' : '左鍵施法、Shift 衝刺、空白鍵跳'}</div>
       )}
 
@@ -614,7 +658,7 @@ export default function Raid() {
         />
       )}
 
-      {ended && view && <Results party={party} view={view} onLeave={leaveRoom} />}
+      {ended && view && (finale || error !== null) && <Results party={party} view={view} onLeave={leaveRoom} />}
 
       {inBattle && (party.error || !party.connected) && (
         <div className="raid-chip raid-offline" role="alert">

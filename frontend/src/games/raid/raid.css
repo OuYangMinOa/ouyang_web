@@ -23,6 +23,8 @@
   --r-on-heal: #9dffb4;
   --r-on-hurt: #ff7b7b;
   --r-on-warn: #ffd166;
+  /* 運鏡時上下的黑邊 */
+  --r-bar: #040408;
   position: fixed;
   inset: 0;
   z-index: 1200;
@@ -907,21 +909,131 @@ button.raid-icon.on {
   font-weight: 800;
   animation: raid-pop 0.9s ease-out both;
 }
+/* 巨像的名字、結尾的大字：放在畫面下面三分之一，中間留給巨像；字從很開慢慢收攏，底下一條往兩邊淡掉的線 */
 .raid-intro {
-  top: 30%;
-  animation: raid-fade 1.2s ease-out both;
+  top: 76%;
+  gap: 8px;
 }
-.raid-intro strong,
+.raid-intro strong {
+  font-size: clamp(38px, 10vmin, 96px);
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: 0.34em;
+  margin-right: -0.34em;
+  text-shadow:
+    0 0 28px color-mix(in srgb, var(--r-tone, var(--r-on-light)) 55%, transparent),
+    0 4px 18px var(--r-ink-shadow);
+  animation: raid-name 1.6s cubic-bezier(0.16, 0.84, 0.3, 1) both;
+}
+.raid-intro::after {
+  content: '';
+  grid-row: 2;
+  width: min(560px, 74vw);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--r-tone, var(--r-on-light)), transparent);
+  animation: raid-line 1.4s 0.2s cubic-bezier(0.16, 0.84, 0.3, 1) both;
+}
+.raid-intro span {
+  font-size: clamp(14px, 2.4vmin, 20px);
+  letter-spacing: 0.42em;
+  margin-right: -0.42em;
+  animation: raid-in-soft 0.9s 0.55s ease-out both;
+}
+/* 沒有運鏡的時候（減少動態、按了跳過）下面是血條和提示，名字改放上面；直的手機要再讓開隊伍名單 */
+.raid-intro.high {
+  top: 30%;
+}
+@media (orientation: portrait) {
+  .raid-intro.high {
+    top: 47%;
+  }
+  .raid-intro.high strong {
+    font-size: clamp(30px, 8vmin, 64px);
+  }
+}
+.raid-intro.won strong {
+  color: var(--r-on-light);
+}
+.raid-intro.lost {
+  --r-tone: var(--r-on-hurt);
+}
+.raid-intro.lost strong {
+  color: var(--r-on-hurt);
+}
 .raid-banner strong {
   font-size: clamp(30px, 7vmin, 64px);
   letter-spacing: 0.2em;
   margin-right: -0.2em;
 }
-.raid-intro span,
 .raid-banner span {
   font-size: clamp(14px, 2.6vmin, 20px);
   letter-spacing: 0.3em;
   margin-right: -0.3em;
+}
+
+/* 運鏡：儀表、數字、觸控按鈕淡掉，上下滑進黑邊；開場（`.open`）從全黑淡進來 */
+.raid-hud,
+.raid-numbers,
+.raid-touch,
+.raid-watch {
+  transition: opacity 0.3s ease-out;
+}
+.raid-root.cine .raid-hud,
+.raid-root.cine .raid-numbers,
+.raid-root.cine .raid-touch,
+.raid-root.cine .raid-watch {
+  opacity: 0;
+  /* 鏡頭是直接切過去的，儀表也馬上收掉；擺回來的時候才慢慢浮出來 */
+  transition: none;
+}
+.raid-bars {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+}
+.raid-bars::before,
+.raid-bars::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: min(11vh, 96px);
+  background: var(--r-bar);
+  transition: transform 0.45s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+.raid-bars::before {
+  top: 0;
+  transform: translateY(-101%);
+}
+.raid-bars::after {
+  bottom: 0;
+  transform: translateY(101%);
+}
+.raid-root.cine .raid-bars::before,
+.raid-root.cine .raid-bars::after {
+  transform: none;
+}
+.raid-root.cine .raid-bars.open {
+  animation: raid-cut 0.8s ease-out both;
+}
+/* 開場的倒數和名字放同一個地方，不要蓋住巨像的臉 */
+.raid-root.cine .raid-countdown {
+  top: 76%;
+  font-size: clamp(56px, 13vmin, 110px);
+}
+.raid-skip {
+  position: absolute;
+  right: calc(var(--r-right) + 6px);
+  bottom: calc(var(--r-bottom) + 10px);
+  z-index: 5;
+  color: var(--r-ink);
+  opacity: 0.6;
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  text-shadow: 0 1px 4px var(--r-ink-shadow);
+  pointer-events: none;
 }
 .raid-banner {
   top: 21%;
@@ -1713,10 +1825,27 @@ button.raid-btn.on {
     opacity: 0;
   }
 }
-@keyframes raid-fade {
+@keyframes raid-name {
   from {
     opacity: 0;
-    letter-spacing: 0.6em;
+    letter-spacing: 0.95em;
+    margin-right: -0.95em;
+    filter: blur(8px);
+  }
+}
+@keyframes raid-cut {
+  from {
+    background: var(--r-bar);
+  }
+}
+@keyframes raid-line {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes raid-in-soft {
+  from {
+    opacity: 0;
   }
 }
 @keyframes raid-banner {
@@ -1794,7 +1923,9 @@ button.raid-btn.on {
     opacity: 0.5;
   }
   .raid-countdown,
-  .raid-intro,
+  .raid-intro strong,
+  .raid-intro::after,
+  .raid-intro span,
   .raid-banner,
   .raid-ult,
   .raid-ult-band,
