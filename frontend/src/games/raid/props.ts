@@ -220,7 +220,7 @@ type Relic = { parts: number[]; metal: number[] }
 /** 聖槍、盾徽、光翼：象牙白、白金、羽毛、金、光 */
 const HOLY: Relic = { parts: [0xd8c8a0, 0xf4dc9c, 0xfff0cc, 0xffb030, 0xffffff], metal: [0.35, 0.65, 0, 0.8, 0] }
 /** 雷鼓、金剛杵：鼓皮、黑漆、蓮瓣、金、光 */
-const THUNDER: Relic = { parts: [0x4a2ca8, 0x2a1a62, 0x8a52ff, 0xffc456, 0xffffff], metal: [0, 0.55, 0.2, 0.85, 0] }
+const THUNDER: Relic = { parts: [0x4a2ca8, 0x2a1a62, 0x8a52ff, 0xffae30, 0xffffff], metal: [0, 0.55, 0.2, 0.85, 0] }
 
 export function relicMaterial(kind: 'holy' | 'thunder', pal: Palette, near: [number, number] = [2.5, 9]): ShaderMaterial {
   const r = kind === 'holy' ? HOLY : THUNDER

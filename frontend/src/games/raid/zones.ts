@@ -357,16 +357,11 @@ class Kit {
   readonly gem = new OctahedronGeometry(1, 0)
   readonly orb = new SphereGeometry(1, 20, 14)
   readonly bar = new PlaneGeometry(2.6, 0.3)
-  /** 聖裁的光槍：和聖光槍同一把，放大（粗的比例多一點，遠看才有份量）、挪到槍尖在 `LANCE_TIP`、槍尾在 `LANCE_TAIL` */
-  readonly spear: BufferGeometry
   /** 流星的石頭、外面兩層往後掃的火（玩家的隕火是橘的，巨像的流星偏紅） */
   private readonly fires = new Map<Palette, [ShaderMaterial, ShaderMaterial, ShaderMaterial]>()
   private readonly halo: SpriteMaterial
 
   constructor(fx: Fx) {
-    const { spear } = theMagic().props
-    const k = (LANCE_TIP - LANCE_TAIL) / 14
-    this.spear = spear.clone().scale(k * 1.6, k * 1.6, k).translate(0, 0, LANCE_TIP - 7 * k)
     this.tube = new CylinderGeometry(1, 1, 1, 40, 1, true)
     this.tube.translate(0, 0.5, 0)
     this.halo = new SpriteMaterial({ map: fx.texture, color: new Color(0xff5a10).multiplyScalar(0.6), blending: AdditiveBlending, transparent: true, depthWrite: false })
@@ -400,7 +395,7 @@ class Kit {
   lance(): Mesh {
     const material = relicMaterial('holy', LIGHT, [3, 13])
     material.uniforms.uShow.value = 0
-    const mesh = new Mesh(this.spear, material)
+    const mesh = new Mesh(theMagic().props.pike, material)
     mesh.frustumCulled = false
     return mesh
   }
@@ -458,7 +453,7 @@ class Kit {
   }
 
   dispose() {
-    for (const g of [this.dome, this.tube, this.gem, this.orb, this.bar, this.spear]) g.dispose()
+    for (const g of [this.dome, this.tube, this.gem, this.orb, this.bar]) g.dispose()
     this.halo.dispose()
     for (const set of this.fires.values()) for (const m of set) m.dispose()
   }
@@ -604,10 +599,15 @@ const SWORD_REST = 700
 const TEMPEST_ORB = 40
 /** 萬雷最後那一道留下來的光柱一開始多粗（公尺） */
 const LAST_BEAM = 4
-/** 萬雷的金剛杵放大幾倍（原本十公尺長）、插進巨像之後中心在多高、蓄力的那半秒過了幾成才往下掉 */
+/**
+ * 萬雷的金剛杵：放大幾倍（原本十公尺長）、插進巨像之後中心在多高、蓄力的那半秒過了幾成才往下掉、掉之前先往上提幾公尺。
+ * 從第一道雷開始就在天上的法陣底下一點一點凝出來；劈中之後在光柱裡 `VAJRA_BURN` 秒燒光（插著不走的話，看起來像巨像戴了一頂帽子）
+ */
 const VAJRA_SIZE = 2.1
 const VAJRA_REST = CORE_Y - 1.5 + 5 * VAJRA_SIZE
-const VAJRA_DROP = 0.78
+const VAJRA_DROP = 0.72
+const VAJRA_LIFT = 2.5
+const VAJRA_BURN = 0.7
 /** 離得越遠，畫面的反應越小（0～1） */
 const nearness = (fx: Fx, at: Vector3, reach: number) => 1 / (1 + at.distanceTo(fx.listener) / reach)
 
@@ -1405,7 +1405,7 @@ export class Fields {
       // 萬雷最後那一道留下來的光柱（劈下去之前藏著）
       v.beam = new Beam(0xa070ff, 2.6, true, true)
       this.scene.add(v.beam.group)
-      // 和那一道一起劈下來的金剛杵（最後半秒才在天上現形）
+      // 和那一道一起劈下來的金剛杵
       const vajra = (v.vajra = add(this.kit.vajra()))
       vajra.rotation.order = 'YXZ'
       vajra.rotation.x = Math.PI / 2
@@ -1908,7 +1908,7 @@ export class Fields {
       const a = Math.random() * 6.283
       const r = rand(8, f.r - 1)
       const p = tmpA.set(f.x + Math.cos(a) * r, 0, f.z + Math.sin(a) * r)
-      vfx.pillar(p, { r0: 0.7, r1: 1.4, h0: 3, h1: rand(9, 15), life: 0.65, pal: FIRE, pow: 1, rag: 1, cut: 0.4, tile: [2, 1], scroll: [0.3, 3], top: 0.5, ends: [0.02, 0.5], occlude: 0.9, crisp: 1 })
+      vfx.pillar(p, { r0: 0.7, r1: 1.4, h0: 3, h1: rand(9, 15), life: 0.65, pal: FIRE, pow: 1, rag: 1, cut: 0.4, tile: [2, 1], scroll: [0.3, 3], top: 0.5, ends: [0.02, 0.35], occlude: 0.9, crisp: 1, lick: 1, sway: 0.5 })
       vfx.flames(p.setY(0.4), 6, 1.5, FIRE, 0.8, 8, 1)
     }
     // 整個場地到處著火：固定幾處（照編號排好位置）一直冒火；離鏡頭太近的不畫，不然一團火糊在鏡頭上
@@ -2215,7 +2215,7 @@ export class Fields {
    * 萬雷（照伺服器的時間演）：每 0.25 秒一道雷劈在巨像身上，一道比一道大；最後半秒天上的電全部往巨像頭上聚、越來越暗（`stage` 1），
    * 收掉的那一刻劈下最大的一道（`lastBolt`），之後留一根慢慢散掉的光柱，地上、牠身上的電還在亂竄（2）
    */
-  private tempest(v: FieldVis, clock: number, time: number, boss: Boss | null) {
+  private tempest(v: FieldVis, clock: number, dt: number, time: number, boss: Boss | null) {
     const fx = this.fx
     const vfx = this.vfx
     const post = this.post
@@ -2278,17 +2278,20 @@ export class Fields {
     }
     if (v.stage < 2 && clock >= f.t1) this.lastBolt(v, boss)
     const vajra = v.vajra
-    if (vajra && v.stage > 0) {
-      // 在那團電裡現形、越轉越快，最後一瞬間砸下來插進巨像；之後從尾端燒掉
-      const k = v.stage === 1 ? clamp(1 - (f.t1 - clock) / TEMPEST_HUSH, 0, 1) : 1
+    if (vajra) {
+      // 每劈一道雷就多凝出一截；最後停住的那半秒往上提一下，一瞬間砸下來插進巨像
+      const k = v.stage === 1 ? clamp(1 - (f.t1 - clock) / TEMPEST_HUSH, 0, 1) : v.stage ? 1 : 0
       const drop = clamp((k - VAJRA_DROP) / (1 - VAJRA_DROP), 0, 1)
-      vajra.visible = true
-      vajra.position.set(f.x, TEMPEST_ORB + (VAJRA_REST - TEMPEST_ORB) * drop * drop, f.z)
-      vajra.rotation.z = v.stage === 1 ? time * (3 + 9 * k) : vajra.rotation.z
+      const lift = VAJRA_LIFT * Math.sin(Math.min(1, k / VAJRA_DROP) * 1.571) * (1 - drop)
+      const grown = clamp((clock - f.t0) / Math.max(1, f.t1 - TEMPEST_HUSH - f.t0), 0, 1)
+      const burnt = v.stage === 2 ? clamp(v.tick4 / VAJRA_BURN, 0, 1) : 0
+      vajra.visible = burnt < 1 && (v.stage === 2 || v.alive)
+      vajra.position.set(f.x, TEMPEST_ORB + lift + (VAJRA_REST - TEMPEST_ORB) * drop * drop, f.z)
+      if (v.stage < 2) vajra.rotation.z += dt * (1.2 + 3 * grown + 14 * k)
       const u = (vajra.material as ShaderMaterial).uniforms
       u.uTime.value = time
-      u.uShow.value = v.stage === 1 ? clamp(k / (VAJRA_DROP * 0.8), 0, 1) : clamp(1.35 - v.tick4 / 1.25, 0, 1)
-      u.uPower.value = v.stage === 1 ? 0.6 + k : 1 + 0.7 * Math.exp(-v.tick4 * 3)
+      u.uShow.value = v.stage === 2 ? 1 - burnt : grown
+      u.uPower.value = v.stage === 2 ? 1.7 : 0.45 + 0.3 * grown + 0.8 * k
     }
     if (v.stage !== 2) return
     // 劈完之後：光柱慢慢散掉，巨像身上、地上的電還在亂竄
@@ -2705,7 +2708,7 @@ export class Fields {
           break
         }
         case 'tempest': {
-          this.tempest(v, clock, time, boss)
+          this.tempest(v, clock, dt, time, boss)
           break
         }
         case 'heal': {

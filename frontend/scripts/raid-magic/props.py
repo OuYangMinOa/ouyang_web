@@ -1,4 +1,4 @@
-"""技能裡看得到形狀的東西：冰晶、冰槍、冰劍、隕石、聖槍、金剛杵、雷鼓、盾徽、光翼、蓮瓣、火龍。
+"""技能裡看得到形狀的東西：冰晶、冰槍、冰劍、隕石、聖槍、神槍、金剛杵、雷鼓、盾徽、光翼、蓮瓣、火龍。
 
 座標跟遊戲一樣（y 往上、東西的尖端朝 +z）。每個頂點除了位置和法線還有：
 - `s`：沿著東西的哪裡（0 在根部、1 在尖端），長出來、消失、流動都看它；龍的話是在路徑上的位置
@@ -41,6 +41,11 @@ def flat(m, crease=20):
 def point(m):
     """把長在 +y 的東西轉成朝 +z"""
     return m.move([[1, 0, 0], [0, 0, -1], [0, 1, 0]])
+
+
+def rise(m):
+    """`point` 反過來：把朝 +z 的東西轉成長在 +y（之後才能用 `aim` 擺）"""
+    return m.move([[1, 0, 0], [0, 0, 1], [0, -1, 0]])
 
 
 def aim(m, at, way, roll=0.0, up=(0, 1, 0)):
@@ -234,27 +239,28 @@ def glacier():
 
 
 def sword():
-    """永冬的巨劍：寬刃、中間一道血槽，雪花和兩片羽翼形的護手。劍尖 z = 7.2，劍柄末端 z = −3.4"""
-    parts = []
-    side = [(0.34, 0.1), (0.52, 0.5), (0.46, 1.0), (0.6, 1.5), (0.56, 3.6), (0.62, 5.0), (0.44, 6.1), (0.0, 7.2)]
-    parts.append(point(blade(side, 0.17, waist=[0.1, 0.12, 0.13, 0.13, 0.11, 0.08, 0.03, 0.0])))
+    """永冬的巨劍：寬厚的冰刃，兩側各兩道往後的缺口，中間一道透光的血槽；一對張開的大冰晶當護手，柄尾一顆大水晶。
+    遠看靠的是輪廓，所以每一樣都做得粗、不放細碎的東西。劍尖 z = 7.2，柄尾 z = −3.8"""
+    side = [(0.46, 0.0), (0.84, 0.6), (0.7, 1.3), (0.74, 2.2), (0.96, 2.7), (0.76, 3.25), (0.78, 4.3), (0.94, 4.8), (0.7, 5.5), (0.4, 6.4), (0.0, 7.2)]
+    parts = [point(blade(side, 0.32, waist=[0.1, 0.16, 0.18, 0.18, 0.18, 0.17, 0.16, 0.14, 0.1, 0.05, 0.0]))]
     # 血槽裡的一條亮線
-    core = blade([(0.045, 0.4), (0.075, 1.4), (0.06, 4.6), (0.0, 5.9)], 0.185)
+    core = blade([(0.06, 0.5), (0.11, 1.4), (0.09, 4.7), (0.0, 6.0)], 0.345)
     parts.append(mark(point(core), 0.5, 1.0, core.uv[:, 0]))
     for sx in (-1, 1):
-        for i, (l, w, up, y) in enumerate(((2.0, 0.24, 0.36, 0.05), (1.55, 0.2, -0.02, -0.12), (1.05, 0.17, -0.45, -0.26))):
-            q = blade(np.array([(0.35, 0), (1.0, 0.24), (0.7, 0.62), (0.0, 1.0)]) * [w, l], 0.085)
-            parts.append(aim(q, (sx * 0.12, 0, y), (sx, 0, up), 0, (0, 1, 0)))
-    # 握把
-    z = np.linspace(-2.5, -0.1, 12)
-    parts.append(flat(mark(tube(np.column_stack([z * 0, z * 0, z]), 0.105, 6, twist=TAU * 0.6)), 20))
-    parts.append(double(0.24, 0.5, 0.72, 6, 12).move(offset=[0, 0, -2.75]))
-    parts += spray(4, -2.7, 1.0, 0.62, 0.1, -0.5, 14, math.pi / 4, 0.08)
+        parts.append(aim(rise(double(0.32, 1.9, 0.45, 6, 21 + sx)), (sx * 0.2, 0, -0.02), (sx, 0, 0.42)))
+        parts.append(aim(rise(double(0.2, 1.05, 0.3, 6, 25 + sx)), (sx * 0.16, 0, -0.34), (sx, 0, -0.36)))
+        # 前後也有：從側面看才不是一片
+        parts.append(aim(quartz(0.24, 0.7, 6, 6 + sx, 0.8), (0, sx * 0.1, -0.05), (0, sx, 0.3), 0, (0, 0, 1)))
+    # 握把：六角、慢慢扭，兩頭各一圈箍
+    z = np.linspace(-2.6, -0.2, 9)
+    parts.append(flat(mark(tube(np.column_stack([z * 0, z * 0, z]), 0.16, 6, twist=TAU * 0.4)), 20))
+    parts += [double(0.29, 0.2, 0.2, 6, 30 + i).move(offset=[0, 0, z0]) for i, z0 in enumerate((-0.55, -2.2))]
+    parts.append(double(0.46, 0.6, 0.95, 6, 12).move(offset=[0, 0, -2.85]))
     # 護手中間的寶石
     for sy in (-1, 1):
-        parts.append(mark(aim(quartz(0.2, 0.3, 6, 2, 1.0, 0), (0, sy * 0.06, 0.02), (0, sy, 0), 0, (0, 0, 1)), 0.5, 0.8))
+        parts.append(mark(aim(quartz(0.26, 0.36, 6, 2, 1.0, 0), (0, sy * 0.2, 0.25), (0, sy, 0), 0, (0, 0, 1)), 0.5, 0.8))
     m = join(*parts)
-    m.uv[:, 0] = (m.p[:, 2] + 3.4) / 10.6
+    m.uv[:, 0] = (m.p[:, 2] + 3.8) / 11
     return m
 
 
@@ -405,6 +411,80 @@ def spear():
     return m
 
 
+def fluted(z, r, flutes=8, deep=0.16, twist=0.0):
+    """有稜的長柄：一圈 `flutes` 道凹槽，沿著 z 慢慢扭"""
+    n = flutes * 2
+    a = np.arange(n + 1) / n * TAU
+    k = np.where(np.arange(n + 1) % 2, 1 - deep, 1.0)
+    rows = np.stack([np.stack([np.sin(a + twist * i / (len(z) - 1)) * k * r[i], np.cos(a + twist * i / (len(z) - 1)) * k * r[i], np.full(n + 1, z[i])], 1) for i in range(len(z))])
+    return flat(grid(n, len(z) - 1, lambda u, v: rows, flip=True), 12)
+
+
+def pike():
+    """聖裁的神槍（一格就是一公尺）：闊葉形的槍頭中間鏤空一道光，頸子上一圈日輪和一對往後掠的翅膀；
+    有稜的象牙白槍桿，兩條金帶和一條光繞著它轉，三道金箍，槍尾四片羽翼夾著一顆長水晶。
+    插進巨像之後看得到的只有後半支，所以後半支也要粗、也要有東西看。槍尖 z = 14，槍尾 z = −20"""
+    parts = []
+    head = [(0.5, 0.0), (1.35, 1.3), (2.0, 3.2), (1.42, 5.0), (1.7, 6.6), (1.4, 9.0), (0.7, 12.0), (0.0, 14.0)]
+    parts.append(mark(point(blade(head, 0.55, waist=[0.1, 0.35, 0.5, 0.48, 0.48, 0.36, 0.14, 0])), 0.25, 0.25))
+    parts.append(mark(point(blade([(0.12, 0.8), (0.36, 3.0), (0.3, 7.6), (0.0, 11.4)], 0.64)), 1.0, 1.0))
+    cross = [(0.2, 0.0), (0.7, 0.9), (0.46, 2.4), (0.0, 5.0)]
+    parts.append(mark(point(blade(cross, 0.3)).move(turn([0, 0, 1], math.pi / 2), (0, 0, 0.4)), 0.25, 0.3))
+    # 一對翅膀：往後掠，每邊兩層、一根比一根短
+    for sx in (-1, 1):
+        for layer, (n, l0, w, z0) in enumerate(((6, 7.4, 1.15, 0.6), (4, 4.6, 1.0, 0.4))):
+            for i in range(n):
+                t = i / (n - 1)
+                a = lerp(0.36, 1.26, t)
+                m = feather(l0 * lerp(1.0, 0.55, t), w * lerp(1.25, 1.0, t), -0.12)
+                d = unit(np.array([sx * math.cos(a), 0, 0.5 * (1 - t) - math.sin(a)]))
+                b = np.stack([np.cross(d, UP) * -sx, d, UP], 1)
+                if np.linalg.det(b) < 0:
+                    b[:, 0] *= -1
+                m.move(b, (sx * 0.5, 0.22 * layer - 0.04 * i, z0 - 0.3 * i))
+                m.look[:, 1] = 0.5
+                parts.append(m)
+    # 日輪：一圈細的、外面一圈長短不一的光芒
+    a = np.linspace(0, TAU, 49)[:-1]
+    parts.append(mark(tube(np.column_stack([np.cos(a), np.sin(a), a * 0]) * 3.5, 0.13, 5, closed=True, up=(0, 0, 1)).normals(), 0.75, 0.7).move(offset=(0, 0, -1.4)))
+    for i in range(16):
+        t = i / 16 * TAU
+        d = np.array([math.cos(t), math.sin(t), 0])
+        parts.append(mark(aim(blade([(0.2, 0), (0.0, (2.2, 0.9, 1.3, 0.9)[i % 4])], 0.1), d * 3.55 + [0, 0, -1.4], d, 0, (0, 0, 1)), 0.75, 0.7))
+    # 槍桿
+    z = np.array([-18.2, -16.6, -15.0, -13.0, -11.0, -9.4, -7.0, -5.0, -3.4, -2.0, 0.3])
+    wide = lambda q: np.interp(q, [-18.2, -16.6, -13.0, -6.0, -2.0, 0.3], [0.5, 0.74, 1.0, 0.94, 0.62, 0.5])
+    parts.append(mark(fluted(z, wide(z), 8, 0.17, -1.3), 0.0, 0.12))
+    t = np.linspace(0, 1, 64)
+    for k, (part, glow, thick) in enumerate(((0.75, 0.35, 0.2), (1.0, 1.0, 0.1), (0.75, 0.35, 0.2), (1.0, 1.0, 0.1))):
+        q, b = lerp(-16.4, -2.4, t), t * TAU * 2.4 + k * TAU / 4
+        ribbon = tube(np.column_stack([np.sin(b), np.cos(b), b * 0]) * (wide(q)[:, None] + 0.02) + np.column_stack([q * 0, q * 0, q]), thick, 5)
+        parts.append(mark(ribbon.normals(), part, glow))
+    # 金箍：後面兩道帶一圈往後斜的光芒，中間那道外面再浮一圈光環
+    for z0, rays in ((-2.1, 0), (-9.4, 10), (-16.6, 8)):
+        r = float(wide(z0))
+        parts.append(mark(point(lathe([(r * 0.9, 0.55), (r + 0.22, 0.34), (r + 0.42, 0.0), (r + 0.22, -0.34), (r * 0.9, -0.55)], 16)).move(offset=(0, 0, z0)).normals(crease=30), 0.75, 0.4))
+        for i in range(rays):
+            b = (i + 0.5) / rays * TAU
+            d = np.array([math.sin(b), math.cos(b), 0])
+            parts.append(mark(aim(blade([(0.26, 0), (0.16, 0.8), (0.0, 1.9 if i % 2 else 1.3)], 0.12), d * (r + 0.3) + [0, 0, z0], d + [0, 0, -0.75], 0, (0, 0, 1)), 0.75, 0.6))
+    a = np.linspace(0, TAU, 41)[:-1]
+    parts.append(mark(tube(np.column_stack([np.cos(a), np.sin(a), a * 0]) * 2.9, 0.1, 5, closed=True, up=(0, 0, 1)).normals(), 1.0, 0.9).move(offset=(0, 0, -9.4)))
+    # 槍尾：四片羽翼、一顆長水晶
+    for i in range(4):
+        b = i * TAU / 4 + TAU / 8
+        out, across = np.array([math.sin(b), math.cos(b), 0]), np.array([math.cos(b), -math.sin(b), 0])
+        for l, w, c in ((4.4, 1.2, 0.72), (3.5, 1.0, 1.0), (2.7, 0.85, 1.28)):
+            d = out * math.cos(c) + np.array([0, 0, -math.sin(c)])
+            m = feather(l, w, -0.1).move(np.stack([np.cross(d, across), d, across], 1), out * 0.45 + [0, 0, -16.9])
+            m.look[:, 1] = 0.5
+            parts.append(m)
+    parts.append(mark(double(0.6, 1.0, 2.6, 6, 3).move(offset=(0, 0, -17.3)), 1.0, 0.9))
+    m = join(*parts)
+    m.uv[:, 0] = np.clip((m.p[:, 2] + 20) / 34, 0, 1)
+    return m
+
+
 def crest():
     """聖盾正面的徽：鳶形盾、中間一顆十字星、兩側一對小翅膀、上面一圈光環。高大約 2，正面朝 +z"""
     parts = []
@@ -514,7 +594,7 @@ def vajra():
             z = np.array([1.05, 1.35, 2.1, 3.0, 3.7, 4.25]) * s
             path = spline(np.stack([np.sin(a) * r, np.cos(a) * r, z], 1), 14)
             claw = tube(path, np.interp(np.linspace(0, 1, 14), [0, 0.3, 0.75, 1], [0.13, 0.19, 0.14, 0.01]), 5, flat=0.8, up=(np.sin(a), np.cos(a), 0))
-            parts.append(mark(flat(claw, 40), 0.25, np.clip(np.abs(claw.p[:, 2]) / 4.4 - 0.25, 0, 1)))
+            parts.append(mark(flat(claw, 40), 0.75, np.clip(np.abs(claw.p[:, 2]) / 4.4 - 0.25, 0, 1)))
             # 爪背上的火焰形凸起
             barb = blade([(0.1, 0), (0.13, 0.18), (0.0, 0.62)], 0.06)
             out = np.array([np.sin(a), np.cos(a), 0])
@@ -704,9 +784,9 @@ def dragon():
     return whole
 
 
-PROPS = dict(shard=shard, lance=lance, glacier=glacier, sword=sword, meteor=meteor, spear=spear, wing=wing, crest=crest, petal=petal, drum=drum, vajra=vajra, dragon=dragon)
+PROPS = dict(shard=shard, lance=lance, glacier=glacier, sword=sword, meteor=meteor, spear=spear, pike=pike, wing=wing, crest=crest, petal=petal, drum=drum, vajra=vajra, dragon=dragon)
 #: 算遮蔽時多遠以內的東西才算擋到（沒列的不算）
-SHADE = dict(glacier=1.4, sword=0.6, spear=0.8, crest=0.4, drum=0.4, vajra=1.2, meteor=0.3)
+SHADE = dict(glacier=1.4, sword=0.8, spear=0.8, pike=2.2, crest=0.4, drum=0.4, vajra=1.2, meteor=0.3)
 
 
 def ridges(m, crease=24):

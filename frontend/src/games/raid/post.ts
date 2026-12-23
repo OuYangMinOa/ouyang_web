@@ -231,7 +231,8 @@ const gradeFragment = /* glsl */ `
         float dist = length( d );
         float x = ( dist - rp.z ) / ( 0.03 + rp.z * 0.16 );
         float wave = x * exp( -x * x * 1.6 );
-        uv -= d / max( dist, 0.0001 ) / vec2( uAspect, 1.0 ) * wave * rp.w * 0.075;
+        // 中心附近推得越來越少：每個方向都往外推一樣多的話，正中央會拉出一朵放射狀的花
+        uv -= d / max( dist, 0.06 ) / vec2( uAspect, 1.0 ) * wave * rp.w * 0.075;
       }
     }
     vec2 q = uv - 0.5;

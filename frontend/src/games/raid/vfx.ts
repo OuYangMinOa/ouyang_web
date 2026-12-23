@@ -339,7 +339,10 @@ const spriteFragment = /* glsl */ `
       float cool = 1.0 - smoothstep( 0.0, 0.55, k );
       // 煙是同一個顏色的極深色；火還旺的時候從裡面透出光
       vec3 soot = mix( vec3( 0.062, 0.052, 0.066 ), vColB * 0.09, 0.3 );
-      col = soot * ( 0.4 + 2.6 * lit.x * lit.x ) + vColB * lit.y * lit.y * ( 0.015 + 0.3 * cool );
+      // 還在燒的時候煙跟著火的顏色走，冷掉才是灰的（紫灰的煙混到橘光會變成粉紅色）
+      soot *= mix( vec3( 1.0 ), 0.3 + vColB / max( max( vColB.r, vColB.g ), max( vColB.b, 0.01 ) ), cool );
+      // 被火照亮的煙偏橘褐（直接用 vColB 的話火的煙是一片暗紅，看起來像肉）
+      col = soot * ( 0.5 + 2.8 * lit.x * lit.x ) + mix( vColB, vColA, 0.3 ) * lit.y * lit.y * ( 0.012 + 0.24 * cool );
       col += blaze( fire * 1.02 - 0.1 - 0.12 * k, vColA, vColB ) * smoothstep( 0.14 + 0.2 * k, 0.6 + 0.12 * k, fire );
       float gone = smoothstep( 0.5, 1.0, k );
       a = smoothstep( gone * 0.92, gone * 0.8 + 0.22, t.a ) * ( 1.0 - gone * gone * gone );
@@ -648,6 +651,7 @@ const pillarFragment = /* glsl */ `
   uniform float uOcclude;
   uniform float uSeed;
   uniform float uTeeth;
+  uniform float uLick;
   uniform float uTwist;
   varying vec2 vUv;
   varying vec3 vN;
@@ -667,6 +671,11 @@ const pillarFragment = /* glsl */ `
     float heat = n * 0.6 + body * 0.6;
     // uTeeth：越往上越容易被咬掉，頂端是一根根長短不一的尖齒（往外推的震波）
     float shape = min( 1.0, body * streak ) * ( 1.0 - uTeeth * vUv.y * 0.86 );
+    // uLick：火柱的兩側和頂端被往上竄的火舌咬開，越高剩得越少（不然是一根直直的、頂端平平的圓柱）
+    if ( uLick > 0.0 ) {
+      float lick = texture2D( uNoise, vec2( vUv.x * uTile.x + uSeed * 3.1, vUv.y * 0.5 - uTime * uScroll.y * 0.4 ) ).g;
+      shape -= uLick * ( ( lick - 0.28 ) * ( 0.35 + 1.5 * vUv.y ) + 0.5 * vUv.y * vUv.y );
+    }
     // uCrisp 0：一片柔和的光（聖光、寒氣）；1：火（火柱、往外推的火牆），顏色照溫度連續地變
     vec3 soft = mix( uMid, uHot, 0.1 + 0.6 * smoothstep( 0.78, 1.2, heat ) ) * 0.8;
     float gone = ( 1.0 - uAlpha ) * 0.8;
@@ -768,7 +777,8 @@ const decalFragment = /* glsl */ `
       float px = max( length( dx ), length( dy ) ) * 0.475 * size.x / 3.0;
       float dist = r < 1.05 ? ( textureGrad( uCircles, cell + ( rot * p ) * fit, dx * fit, dy * fit ).r - 0.5 ) * 22.0 * size.x / 2304.0 : -11.0;
       float soft = clamp( px * 0.75, 0.55, 5.0 );
-      float line = smoothstep( -soft, soft, dist + px * 0.3 );
+      // 很小或側著看的時候，線條比一個像素還細：照平均的濃度淡掉，不然整面糊成一塊白
+      float line = smoothstep( -soft, soft, dist + min( px, 3.0 ) * 0.3 ) * ( 1.0 - 0.72 * smoothstep( 3.0, 11.0, px ) );
       float halo = exp( min( dist, 0.0 ) * 0.38 );
       // 畫出來：外圈先開始，裡面的晚一點；方向一圈正、一圈反
       float start = band * 0.13;
@@ -894,6 +904,9 @@ export type PillarOptions = {
   crisp?: number
   /** 1 的話頂端是一根根尖齒（要搭配 `crisp`） */
   teeth?: number
+  /** 火柱：兩側和頂端被火舌咬開多少、整根左右擺多少 */
+  lick?: number
+  sway?: number
   fadeIn?: number
   fadePow?: number
   /** 朝哪個方向（預設往上） */
@@ -1142,6 +1155,7 @@ export class Vfx {
           uSeed: { value: 0 },
           uTop: { value: 1 },
           uTeeth: { value: 0 },
+          uLick: { value: 0 },
           uCurve: { value: 1 },
           uSway: { value: 0 },
           uPhase: { value: 0 },
@@ -1348,6 +1362,9 @@ export class Vfx {
     u.uSeed.value = Math.random()
     u.uTop.value = o.top ?? 1
     u.uTeeth.value = o.teeth ?? 0
+    u.uLick.value = o.lick ?? 0
+    u.uSway.value = o.sway ?? 0
+    u.uPhase.value = Math.random()
     u.uAlpha.value = 0
   }
 
@@ -1536,8 +1553,8 @@ export class Vfx {
       if (size >= 2 && o.debris !== false) fx.debris(a3.set(at.x, 0.2, at.z), 3 + size * 2.5, 6 + size * 1.1, { size: 0.8 + size * 0.1 })
     }
     if (o.pillar ?? size >= 4) {
-      // 往上竄的火柱
-      this.pillar(a3.set(at.x, ground ? 0 : at.y - size, at.z), { r0: size * 0.5, r1: size * 0.95, h0: size * 2, h1: size * 5.5, life: 0.75, pal, pow: 1.1, rag: 1, cut: 0.4, tile: [2, 1], scroll: [0.3, 2.6], top: 0.55, ends: [0.02, 0.5], occlude: 0.9, crisp: 1 })
+      // 往上竄的火柱（在半空中的話從雲的中間長出來，根部才不會從下面露出來）
+      this.pillar(a3.set(at.x, ground ? 0 : at.y - size * 0.3, at.z), { r0: size * 0.5, r1: size * 0.95, h0: size * 2, h1: size * 5.5, life: 0.75, pal, pow: 1.1, rag: 1, cut: 0.4, tile: [2, 1], scroll: [0.3, 2.6], top: 0.5, ends: [0.02, 0.35], occlude: 0.9, crisp: 1, lick: 1, sway: 0.5 })
     }
     if (o.shake) fx.shake(o.shake, at)
     if (size >= 1.5) this.post.ripple(at, size * (o.ripple ?? 4.5), 0.45, Math.min(1, 0.35 + size * 0.09))

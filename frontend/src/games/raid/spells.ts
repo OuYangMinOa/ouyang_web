@@ -1,8 +1,9 @@
 // 玩家的法術：飛出去的彈（爆炎彈、冰河槍、貫星冰槍、聖光槍）和瞬間命中的落雷。四個大招和放在場上的東西在 zones.ts（照伺服器的時間畫）。
 // 每個人的瀏覽器都畫所有人的法術，但只有施法的人自己的那一份會判定打中（回報給伺服器），別人的只是畫面。
 //
-// 每一招都是大招的份量，連按住連發的那一招也是：爆炎彈是一顆拖著火舌的彗星、打中炸出一根火柱；
-// 冰河槍打中竄出一叢冰晶，貫星冰槍炸出一座冰山；落雷是天上劈下來的一道粗雷；聖光槍打中降下一道光柱。
+// 每一招都是大招的份量，連按住連發的那一招也是：爆炎彈是一顆拖著火舌的彗星、打中炸出一朵翻捲的火雲和一根火柱；
+// 冰河槍打中竄出一叢冰晶，貫星冰槍炸出一座冰山；落雷從天上的法陣裡劈下來、炸開一小朵帶電的雲；
+// 聖光槍打中插著停一下、蓋上一個聖印，降下一道光柱。
 // 彈體是建好的模型（`magic/props.bin`）加 props.ts 的材質，外面包一層迎風的火焰罩；
 // 飛的時候後面有拖尾（fx.ts 的光帶），打中時的爆炸在 vfx.ts。
 import { AdditiveBlending, Color, Group, Mesh, Sprite, SpriteMaterial, Vector3, type BufferGeometry, type Material, type Scene, type ShaderMaterial } from 'three'
@@ -75,6 +76,10 @@ const GROW_FROM = 0.3
 const GROW_TIME = 0.12
 /** 落雷打完留在原地的那一根細光：整根都是紫的 */
 const STORM_DIM: Palette = { ...STORM, hot: STORM.mid }
+/** 落雷的法陣開在落點上面幾公尺 */
+const ZAP_GATE = 13
+/** 聖光槍打中之後插著幾秒（最後慢慢收成一絲光） */
+const STUCK_TIME = 0.55
 const a = new Vector3()
 const b = new Vector3()
 const c = new Vector3()
@@ -93,6 +98,8 @@ export class Spells {
   private readonly audio: RaidAudio
   private readonly targets: Targets
   private readonly shots: Shot[] = []
+  /** 打中之後還插在那裡的聖光槍 */
+  private readonly stuck: { node: Group; age: number }[] = []
   private readonly free: Record<ShotKind, Group[]> = { fire: [], lance: [], glacier: [], spear: [] }
   private readonly materials: Material[] = []
   /** 紋路會動的材質（每一格要告訴它們現在幾秒） */
@@ -315,6 +322,19 @@ export class Spells {
     vfx.pillar(c.set(at.x, ground ? 0 : at.y, at.z), { r0: 0.25, r1: 0.6, h0: 46, h1: 46, life: 0.6, pal: STORM_DIM, pow: 2.2, rag: 0.7, cut: 0.4, tile: [2, 2], scroll: [0.2, -4], ends: [0, 0.5], fadeIn: 0.05, fadePow: 1.2, alpha: 0.5 })
     vfx.pop(at, 4.6, STORM, 0.26)
     vfx.sparks(at, 16, 15, STORM, 0.24, 0.3)
+    // 雷是從天上的法陣裡劈出來的，打到的地方也蓋上一個；閃光退掉之後露出一小朵帶電的雲，電弧一根接一根往外竄
+    vfx.sigil(c.set(at.x, at.y + ZAP_GATE, at.z), UP, 5.2, 0.7, STORM, { spin: 2.4, reveal: 0.05 })
+    if (ground) vfx.decal('sigil', at.x, at.z, 4, 0.8, STORM.hot, STORM.mid, { spin: -3, reveal: 0.07 })
+    else vfx.sigil(c.copy(at).addScaledVector(direction, -1.6), direction, 3.4, 0.55, STORM, { spin: -4, reveal: 0.07 })
+    vfx.boom(at, 2.1, STORM, 1, ground, 0.62)
+    const core = at.clone()
+    for (let i = 0; i < 6; i++) {
+      vfx.later(0.05 + i * 0.05, () => {
+        side.set(rand(-1, 1), rand(ground ? 0 : -1, 1), rand(-1, 1)).normalize().multiplyScalar(rand(2.6, 5.4)).add(core)
+        if (side.y < 0.1) side.y = 0.1
+        fx.bolt(core, side, 0xb79cff, { width: 0.1, life: 0.2, jag: 1, fork: 1, glow: 3.4 })
+      })
+    }
     fx.burst(at, 18, 0xfff07a, { speed: 10, size: 0.24, life: 0.4, gravity: 6 })
     if (ground) {
       vfx.wave(at, 0.6, 6, 0.4, STORM, { height: 2.4 })
@@ -341,13 +361,43 @@ export class Spells {
     this.free[s.kind].push(s.node)
   }
 
+  private drop(spear: Group) {
+    spear.removeFromParent()
+    this.free.spear.push(spear)
+  }
+
+  /** 打中了：聖光槍先插著不收，其他的彈已經炸開了 */
+  private spend(s: Shot, at: Vector3) {
+    if (s.kind !== 'spear') return this.retire(s)
+    s.ribbon.end()
+    for (const c of s.coils) c.end()
+    s.node.position.copy(at).addScaledVector(s.dir, -1.4)
+    s.node.scale.setScalar(1)
+    this.stuck.push({ node: s.node, age: 0 })
+  }
+
   clear() {
     for (const s of this.shots) this.retire(s)
     this.shots.length = 0
+    for (const { node } of this.stuck) this.drop(node)
+    this.stuck.length = 0
   }
 
   update(dt: number) {
-    if (this.shots.length) for (const m of this.timed) m.uniforms.uTime.value = this.fx.time
+    if (this.shots.length + this.stuck.length) for (const m of this.timed) m.uniforms.uTime.value = this.fx.time
+    for (let i = this.stuck.length - 1; i >= 0; i--) {
+      const { node } = this.stuck[i]
+      const k = (this.stuck[i].age += dt) / STUCK_TIME
+      if (k >= 1) {
+        this.drop(node)
+        this.stuck.splice(i, 1)
+        continue
+      }
+      // 後半段越收越細、越拉越長，最後是一絲光
+      const e = Math.max(0, k * 2 - 1) ** 2
+      node.scale.set(1 - e, 1 - e, 1 + e * 0.8)
+      ;(node.userData.halo as SpriteMaterial).opacity = this.haloAt(node.position) * (1 - k)
+    }
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i]
       const spec = SHOTS[s.kind]
@@ -365,7 +415,8 @@ export class Spells {
           this.impact(s, at, ground)
         }
         if (hit) this.report(s.local, s.id, part, add)
-        this.retire(s)
+        if (hit || ground) this.spend(s, at)
+        else this.retire(s)
         this.shots.splice(i, 1)
         continue
       }
@@ -542,6 +593,8 @@ export class Spells {
           vfx.pillar(at, { r0: 0.26, r1: 0.6, h0: 10, h1: 13, life: 0.34, pal: LIGHT, pow: 2.2, rag: 0.2, ends: [0, 0.6], fadeIn: 0.03, fadePow: 1.6, alpha: 0.8, dir: c.copy(side).multiplyScalar(k) })
         }
         fx.ring(at, 0.4, 7, 0.36, 0xffc83a, { face: true, width: 0.3, glow: 2.8 })
+        // 槍插著的地方蓋上一個聖印（打在地上的話 `holy` 已經畫了一個）
+        if (!ground) vfx.sigil(c.copy(at).addScaledVector(s.dir, -1.8), s.dir, 3.5, 0.95, LIGHT, { spin: 1.6, reveal: 0.09 })
         vfx.sparks(at, 22, 13, LIGHT, 0.22, 0.3)
         this.post.ripple(at, 12, 0.4, 0.5)
         fx.burst(at, 16, 0xfff3c0, { speed: 8, size: 0.22, life: 0.6, up: 2 })

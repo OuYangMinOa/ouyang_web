@@ -7,7 +7,7 @@ const FILES = import.meta.glob<string>('./magic/*', { eager: true, query: '?url&
 const url = (name: string) => FILES[`./magic/${name}`]
 
 /** 道具的名字；長什麼樣、怎麼擺看 `props.py` */
-export type PropName = 'shard' | 'lance' | 'glacier' | 'sword' | 'meteor' | 'spear' | 'wing' | 'crest' | 'petal' | 'drum' | 'vajra' | 'dragon'
+export type PropName = 'shard' | 'lance' | 'glacier' | 'sword' | 'meteor' | 'spear' | 'pike' | 'wing' | 'crest' | 'petal' | 'drum' | 'vajra' | 'dragon'
 
 /** 屬性除了 `position`、`normal`，還有 `along`（沿著東西的哪裡，0～1）、`look`（遮蔽、哪一種零件、多亮）、
  * `edge`（內插之後是離三條稜線多遠，不是稜線的邊一直是 1） */
