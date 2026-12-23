@@ -12,6 +12,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import threading
 import urllib.parse
 import urllib.request
 import zlib
@@ -65,18 +66,25 @@ STORM = NPS + 'imr/avElement/romo-ThunderstormAmbientROMO6716SunriseSiteFinalwav
 WIND = NPS + 'imr/avElement/romo-TundraAmbientROMO6916MedicineBowTrailFinal1.mp3'
 
 
+_locks = {}
+_guard = threading.Lock()
+
+
 def fetch(url):
-    """抓下來放在暫存資料夾，回傳檔案路徑"""
+    """抓下來放在暫存資料夾，回傳檔案路徑。好幾個聲音會同時要同一份錄音：一條執行緒下載，其他的等它"""
     file = CACHE / urllib.parse.unquote(url.split('://')[1]).replace('/', '_').replace(' ', '_').replace('#', 's')
-    if not file.exists():
-        CACHE.mkdir(parents=True, exist_ok=True)
-        head, path = url.split('://', 1)
-        request = urllib.request.Request(f'{head}://{urllib.parse.quote(path)}', headers={'User-Agent': 'Mozilla/5.0 (compatible; raid-sfx/1.0)'})
-        with urllib.request.urlopen(request, timeout=120) as r:
-            data = r.read()
-        part = file.with_suffix(f'.{os.getpid()}.{zlib.crc32(url.encode())}.part')
-        part.write_bytes(data)
-        part.replace(file)
+    with _guard:
+        lock = _locks.setdefault(url, threading.Lock())
+    with lock:
+        if not file.exists():
+            CACHE.mkdir(parents=True, exist_ok=True)
+            head, path = url.split('://', 1)
+            request = urllib.request.Request(f'{head}://{urllib.parse.quote(path)}', headers={'User-Agent': 'Mozilla/5.0 (compatible; raid-sfx/1.0)'})
+            with urllib.request.urlopen(request, timeout=120) as r:
+                data = r.read()
+            part = file.with_suffix(f'.{os.getpid()}.part')
+            part.write_bytes(data)
+            part.replace(file)
     return file
 
 
