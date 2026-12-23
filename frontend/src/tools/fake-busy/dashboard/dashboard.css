@@ -1,0 +1,414 @@
+/* 假裝很忙的戰情室：墨色的底，一輪橘色的太陽 */
+.dash {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: radial-gradient(120% 70% at 50% -10%, var(--dash-glow), transparent 70%), var(--dash-bg);
+  color: var(--dash-text);
+  font: 13px/1.4 var(--mono);
+}
+.dash button {
+  cursor: pointer;
+}
+.dash button:focus-visible {
+  outline: 2px solid var(--dash-sun);
+  outline-offset: -2px;
+}
+
+.dash-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 26px;
+  height: 52px;
+  padding-left: 16px;
+  border-bottom: 1px solid var(--dash-line);
+}
+.dash-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+.dash-brand circle {
+  fill: var(--dash-sun);
+}
+.dash-brand path {
+  stroke: var(--dash-text);
+  stroke-width: 1.6;
+}
+.dash-brand b {
+  font: 900 19px/1 'Noto Serif TC', serif;
+  letter-spacing: 0.08em;
+}
+.dash-brand span {
+  color: var(--dash-muted);
+  font-size: 12px;
+}
+.dash-top nav {
+  display: flex;
+  align-self: stretch;
+  gap: 4px;
+  margin: 0 auto;
+}
+.dash-top nav button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  color: var(--dash-muted);
+  font-family: var(--sans);
+  white-space: nowrap;
+}
+.dash-top nav small {
+  font: 10px var(--mono);
+  letter-spacing: 0.12em;
+  opacity: 0.7;
+}
+.dash-top nav button:hover,
+.dash-top nav [aria-current] {
+  color: var(--dash-text);
+}
+/* 選到的那頁底下有一條線，慢慢長滿就換下一頁 */
+.dash-top nav [aria-current]::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--dash-sun);
+  transform-origin: left;
+  animation: dash-stay 40s linear;
+}
+.dash-top nav [aria-current][data-held]::after {
+  animation: none;
+}
+@keyframes dash-stay {
+  from {
+    transform: scaleX(0);
+  }
+}
+.dash-clock {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  white-space: nowrap;
+}
+.dash-clock span {
+  color: var(--dash-muted);
+  font-size: 12px;
+}
+.dash-clock b {
+  font-size: 17px;
+  font-weight: 500;
+}
+.dash-top .sham-exit {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  width: 52px;
+  margin-left: -10px;
+  color: var(--dash-muted);
+}
+.dash-top .sham-exit:hover {
+  background: var(--win-close);
+  color: var(--win-on-paper);
+}
+
+.dash-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.25fr) minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+  padding: 8px;
+}
+.dash-column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+.dash-column > .dash-panel {
+  flex: 1 1 0;
+}
+.dash-column > .dash-hero {
+  flex-grow: 1.9;
+}
+.dash-pair {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-height: 0;
+}
+.dash-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--dash-line);
+  border-radius: 6px;
+  background: var(--dash-panel);
+}
+.dash-panel,
+.dash-kpis {
+  animation: dash-in 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  animation-delay: calc(var(--order) * 55ms);
+}
+@keyframes dash-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+.dash .dash-panel > h3 {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 28px;
+  padding: 0 11px;
+  font: 500 12.5px var(--sans);
+  white-space: nowrap;
+}
+.dash-panel small {
+  overflow: hidden;
+  color: var(--dash-muted);
+  font: 11px var(--sans);
+  text-overflow: ellipsis;
+}
+.dash-panel > canvas {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  height: 0;
+}
+.dash-panel > canvas[data-drag] {
+  cursor: grab;
+  touch-action: pan-y;
+}
+.dash-panel > canvas[data-drag]:active {
+  cursor: grabbing;
+}
+.dash-headline {
+  position: absolute;
+  top: 40px;
+  left: 18px;
+  pointer-events: none;
+}
+.dash .dash-headline h2 {
+  font: 900 clamp(24px, 2.7vw, 46px) / 1.15 'Noto Serif TC', serif;
+  letter-spacing: 0.04em;
+}
+.dash .dash-headline p {
+  margin-top: 6px;
+  color: var(--dash-muted);
+  font: 12px/1.6 var(--sans);
+  white-space: pre-line;
+}
+
+.dash-kpis {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.dash-kpi {
+  position: relative;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--dash-line);
+  border-radius: 6px;
+  background: var(--dash-panel);
+}
+.dash .dash-kpi p {
+  color: var(--dash-muted);
+  font: 12px var(--sans);
+}
+.dash-kpi b {
+  display: block;
+  font-size: clamp(19px, 1.75vw, 28px);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.dash-kpi:last-child b {
+  color: var(--dash-sun);
+}
+.dash-kpi svg {
+  width: 100%;
+  height: 20px;
+}
+.dash-kpi polyline {
+  fill: none;
+  stroke: var(--dash-sun);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.dash-kpi small {
+  display: block;
+  overflow: hidden;
+  color: var(--dash-muted);
+  font: 11px/1.5 var(--sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dash-meter {
+  display: block;
+  height: 4px;
+  margin: 8px 0;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--dash-sun) calc(var(--done) * 100%), var(--dash-line) 0);
+}
+
+.dash-log > ol {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 11px 8px;
+  font-size: 11px;
+  line-height: 1.75;
+  /* 最上面那行捲出去的時候淡掉 */
+  -webkit-mask-image: linear-gradient(transparent, black 34px);
+  mask-image: linear-gradient(transparent, black 34px);
+}
+.dash-log li {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  white-space: nowrap;
+}
+.dash-log time {
+  color: var(--dash-muted);
+  font-size: inherit;
+}
+.dash-log i {
+  color: var(--dash-muted);
+  font-style: normal;
+  white-space: pre;
+}
+.dash-log .ok {
+  color: var(--dash-3);
+}
+.dash-log .warn {
+  color: var(--dash-heat-5);
+}
+.dash-log .bad {
+  color: var(--dash-up);
+}
+.dash-log li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dash-ticker {
+  display: flex;
+  flex: none;
+  overflow: hidden;
+  height: 30px;
+  align-items: center;
+  border-top: 1px solid var(--dash-line);
+  color: var(--dash-muted);
+  font: 12px var(--sans);
+}
+.dash .dash-ticker p {
+  display: flex;
+  flex: none;
+  gap: 44px;
+  padding-right: 44px;
+  white-space: nowrap;
+  animation: dash-run 60s linear infinite;
+}
+.dash-ticker .up {
+  color: var(--dash-up);
+}
+.dash-ticker .down {
+  color: var(--dash-down);
+}
+@keyframes dash-run {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+/* 平板直的：主角一整排，其他兩個一排；手機：一個一個往下排，整頁可以捲 */
+@media (max-width: 1100px) {
+  .dash-body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 260px;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+  .dash-column,
+  .dash-pair {
+    display: contents;
+  }
+  .dash-body .dash-hero {
+    grid-column: 1 / -1;
+    grid-row: 1 / span 2;
+  }
+  .dash-body .dash-kpis {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    height: max-content;
+    margin-bottom: auto;
+  }
+  .dash-body .dash-log {
+    grid-column: 1 / -1;
+  }
+  .dash-body {
+    grid-template-rows: 260px 260px auto;
+  }
+  .dash-brand span,
+  .dash-clock span {
+    display: none;
+  }
+  .dash-top {
+    gap: 14px;
+  }
+}
+@media (max-width: 640px) {
+  .dash-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 200px 200px auto;
+    grid-auto-rows: 236px;
+  }
+  .dash-body .dash-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dash-brand b,
+  .dash-clock,
+  .dash-top nav small {
+    display: none;
+  }
+  .dash-top {
+    padding-left: 12px;
+  }
+  .dash-top nav {
+    flex: 1;
+    margin: 0;
+  }
+  .dash-top nav button {
+    flex: 1;
+    justify-content: center;
+    padding: 0 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash-panel,
+  .dash-kpis,
+  .dash .dash-ticker p,
+  .dash-top nav [aria-current]::after {
+    animation: none;
+  }
+}

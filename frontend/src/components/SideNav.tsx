@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router'
 import { useNavPins } from './navPins'
+import { navTarget } from './navTarget'
 import './SideNav.css'
 
 export type NavItem = {
@@ -9,6 +10,8 @@ export type NavItem = {
   icon: string
   /** 搜尋時也比對這些字，不會顯示出來 */
   keywords?: string
+  /** 從同一個 APP 的其他頁回來時改去這裡，接著上次看到一半的樣子；人已經在這一頁時還是去 to */
+  resume?: () => string
 }
 export type NavGroup = { label?: string; items: NavItem[] }
 
@@ -80,7 +83,7 @@ export default function SideNav({ label, groups, pinScope, collapsed = false }: 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Enter') {
       const first = shown[0]?.items[0]
-      if (first) navigate(first.to)
+      if (first) navigate(navTarget(first, pathname))
     } else if (e.key === 'Escape' && query) {
       // 先清搜尋字，再按一次才關掉手機選單
       e.stopPropagation()
@@ -111,7 +114,7 @@ export default function SideNav({ label, groups, pinScope, collapsed = false }: 
               const pinned = pins.paths.includes(item.to)
               return (
                 <li key={item.to} className={canPin ? 'pinnable' : undefined}>
-                  <NavLink to={item.to} end className="side-nav-link" title={collapsed ? item.label : undefined}>
+                  <NavLink to={navTarget(item, pathname)} end className="side-nav-link" title={collapsed ? item.label : undefined}>
                     <span className="side-nav-icon" aria-hidden="true">
                       {item.icon}
                     </span>

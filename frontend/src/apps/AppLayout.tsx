@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router'
+import { navTarget } from '../components/navTarget'
 import SideNav from '../components/SideNav'
 import { useMenu } from '../components/useMenu'
 import { appPath, findAppByPath, findNavItem, type AppInfo } from './registry'
@@ -71,6 +72,8 @@ export default function AppLayout() {
 
   if (!app) return <Outlet />
 
+  const home = findNavItem(app, appPath(app))
+
   function toggle() {
     setCollapsed(!collapsed)
     saveCollapsed(!collapsed)
@@ -80,7 +83,7 @@ export default function AppLayout() {
     <div className={['app-layout', collapsed && 'collapsed', app.wide && 'wide'].filter(Boolean).join(' ')}>
       <aside className="app-sidebar">
         <div className="app-sidebar-head">
-          <Link to={appPath(app)} className="app-sidebar-title" title={collapsed ? app.name : undefined}>
+          <Link to={home ? navTarget(home, pathname) : appPath(app)} className="app-sidebar-title" title={collapsed ? app.name : undefined}>
             <span className="side-nav-icon" aria-hidden="true">
               {app.icon}
             </span>

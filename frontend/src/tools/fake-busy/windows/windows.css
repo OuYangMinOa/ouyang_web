@@ -1,0 +1,688 @@
+/* 假裝很忙：Windows 11 的桌面。對話框（.win-copy）的位置和顏色是照真品量的，改之前先跟真的比對 */
+
+.win-desktop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--win-sky);
+  color: var(--win-text);
+  font: 12px/15px 'Microsoft JhengHei UI', 'Microsoft JhengHei', 'PingFang TC', 'Noto Sans TC', system-ui, sans-serif;
+  letter-spacing: 0;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.win-wallpaper {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.win-desktop button:focus-visible {
+  outline: 2px solid var(--win-text);
+  outline-offset: -2px;
+}
+
+/* ---- 桌面圖示 ---- */
+
+.win-icons {
+  position: absolute;
+  inset: 4px auto 52px 4px;
+  display: flex;
+  flex-flow: column wrap;
+  gap: 6px;
+}
+.win-icons button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 78px;
+  min-height: 84px;
+  padding: 6px 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--win-on-paper);
+  text-align: center;
+  text-shadow: 0 1px 3px var(--win-shade), 0 0 2px var(--win-shade);
+}
+.win-icons span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.win-icons button:hover,
+.win-icons button[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--win-on-paper) 25%, transparent);
+  background: color-mix(in srgb, var(--win-on-paper) 16%, transparent);
+}
+
+/* ---- 視窗 ---- */
+
+.win-frame {
+  position: absolute;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--win-surface);
+  box-shadow: 0 0 0 1px var(--win-edge), 0 2px 10px color-mix(in srgb, var(--win-shade) 12%, transparent);
+  transition: opacity 0.14s, scale 0.18s;
+  transform-origin: 50% 100%;
+}
+.win-frame[data-active] {
+  box-shadow: 0 0 0 1px var(--win-edge), 0 14px 38px color-mix(in srgb, var(--win-shade) 32%, transparent), 0 3px 10px color-mix(in srgb, var(--win-shade) 16%, transparent);
+}
+.win-frame[data-hidden] {
+  opacity: 0;
+  scale: 0.7;
+  pointer-events: none;
+}
+.win-frame[data-maximized] {
+  inset: 0 0 48px !important;
+  width: auto !important;
+  height: auto !important;
+  border-radius: 0;
+}
+.win-bar {
+  display: flex;
+  align-items: center;
+  height: 31px;
+  box-sizing: border-box;
+  padding: 0 0 1px 8px;
+  background: var(--win-foot);
+  color: var(--win-faint);
+  touch-action: none;
+}
+[data-active] > .win-bar {
+  background: var(--win-bar);
+  color: var(--win-text);
+}
+.win-title {
+  margin-left: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.win-controls {
+  display: flex;
+  align-self: stretch;
+  margin-left: auto;
+}
+.win-controls button {
+  display: grid;
+  place-items: center;
+  width: 46px;
+}
+.win-controls button:disabled {
+  opacity: 0.22;
+}
+.win-controls button:enabled:hover {
+  background: var(--win-hover);
+}
+.win-controls button.close:hover {
+  background: var(--win-close);
+  color: var(--win-on-paper);
+}
+
+/* ---- 複製檔案 ---- */
+
+.win-copy {
+  top: calc(50% - 190px);
+  left: calc(50% - 223px);
+  left: round(calc(50% - 223px), 1px);
+  width: 447px;
+}
+.win-copy-body {
+  position: relative;
+  height: 254px;
+}
+.win-copy-body.folded {
+  height: 132px;
+}
+.win-copy-body.clash {
+  height: 249px;
+}
+.win-copy-body > * {
+  position: absolute;
+}
+.win-copy-route {
+  top: 12px;
+  left: 26px;
+  right: 26px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.win-copy-route a {
+  color: var(--win-link);
+}
+.win-copy-big {
+  top: 29px;
+  left: 26px;
+  font-size: 16px;
+  line-height: 21px;
+  white-space: nowrap;
+}
+.clash > .win-copy-big {
+  top: 36px;
+}
+.win-copy-button {
+  top: 32px;
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 18px;
+}
+.win-copy-button.pause {
+  right: 72px;
+}
+.win-copy-button.cancel {
+  right: 25px;
+}
+/* 真品的按鈕很小，看起來一樣大，但是手指按得到旁邊 */
+.win-copy-button::after {
+  content: '';
+  position: absolute;
+  inset: -12px -11px;
+}
+.win-copy-button:enabled:hover {
+  background: var(--win-pick);
+  outline: 1px solid var(--win-blue);
+}
+.win-copy-button:disabled {
+  opacity: 0.35;
+}
+.win-copy-chart {
+  top: 58px;
+  left: 26px;
+  right: 26px;
+  height: 80px;
+  box-sizing: border-box;
+  border: 1px solid var(--win-frame);
+  box-shadow: inset 0 0 0 1px var(--win-inset);
+  padding: 1px;
+}
+.win-copy-chart canvas {
+  display: block;
+  width: 100%;
+  height: 76px;
+}
+.win-copy-chart hr {
+  position: absolute;
+  inset: 0 1px auto;
+  height: 1px;
+  margin: 1px 0 0;
+  border: 0;
+  background: var(--win-text);
+}
+.win-copy-chart span {
+  position: absolute;
+  right: 6px;
+  white-space: nowrap;
+}
+.win-copy-facts {
+  top: 148px;
+  left: 26px;
+  right: 26px;
+}
+.win-copy-facts div {
+  display: flex;
+  gap: 5px;
+  height: 16px;
+  white-space: nowrap;
+}
+.win-copy-facts dd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.win-copy-more {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 44px;
+  padding-left: 29px;
+  border-top: 1px solid var(--win-line);
+}
+.win-copy-more:disabled {
+  color: var(--win-off);
+  opacity: 1;
+}
+.win-copy-more:disabled .win-chevron {
+  opacity: 0.55;
+}
+.win-chevron {
+  color: var(--win-muted);
+}
+
+.win-copy-bar {
+  top: 58px;
+  left: 26px;
+  right: 26px;
+  height: 15px;
+  box-sizing: border-box;
+  border: 1px solid var(--win-frame);
+  background: var(--win-inset);
+}
+.win-copy-bar span {
+  position: relative;
+  display: block;
+  height: 100%;
+  overflow: hidden;
+  background: var(--win-progress);
+}
+/* 真品的進度條上有一道光慢慢掃過去 */
+.win-copy-bar span::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--win-progress-shine), transparent) 0 0 / 120px 100% no-repeat;
+  animation: win-shine 3s linear infinite;
+}
+.win-copy-bar[data-paused] span {
+  background: var(--win-hold);
+}
+.win-copy-bar[data-paused] span::after {
+  animation: none;
+  background: none;
+}
+@keyframes win-shine {
+  from {
+    background-position-x: -120px;
+  }
+  to {
+    background-position-x: 420px;
+  }
+}
+
+.win-copy-choices {
+  top: 70px;
+  left: 26px;
+  right: 26px;
+}
+.win-copy-choices button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  color: var(--win-choice);
+  font-size: 16px;
+  line-height: 21px;
+}
+.win-copy-choices button:hover,
+.win-copy-choices:not(:hover, :focus-within) li:first-child button,
+.win-copy-choices button:focus-visible {
+  outline: none;
+  border-color: var(--win-text);
+  background: var(--win-pick);
+}
+
+/* ---- 檔案使用中 ---- */
+
+.win-inuse {
+  top: calc(50% - 110px);
+  left: round(calc(50% - 190px), 1px);
+  width: 430px;
+}
+.win-inuse-body {
+  display: grid;
+  gap: 8px;
+  padding: 16px 26px 20px;
+}
+.win-inuse-text {
+  color: var(--win-choice);
+  font-size: 16px;
+  line-height: 22px;
+}
+.win-inuse-file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+.win-inuse-file span {
+  display: grid;
+  gap: 4px;
+}
+.win-inuse-file small {
+  color: var(--win-muted);
+  font-size: 12px;
+}
+.win-inuse-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--win-line);
+  background: var(--win-foot);
+}
+.win-inuse-buttons button {
+  min-width: 88px;
+  height: 32px;
+  border-radius: 4px;
+  background: var(--win-surface);
+  box-shadow: inset 0 0 0 1px var(--win-frame);
+  text-align: center;
+}
+.win-inuse-buttons button:hover {
+  background: var(--win-pick);
+}
+
+/* ---- 檔案總管 ---- */
+
+.win-files {
+  top: 5%;
+  left: max(100px, calc(50% - 540px));
+  display: flex;
+  flex-direction: column;
+  width: min(1040px, calc(100% - 124px));
+  height: min(660px, calc(100% - 48px - 9%));
+}
+.win-files > .win-bar {
+  flex: none;
+  height: 41px;
+}
+.win-tab {
+  display: flex;
+  align-items: center;
+  align-self: flex-end;
+  gap: 8px;
+  width: 230px;
+  height: 33px;
+  padding: 0 12px;
+  border-radius: 8px 8px 0 0;
+  background: var(--win-tab);
+}
+.win-tab > span {
+  flex: 1;
+}
+.win-tab > svg:last-child {
+  width: 8px;
+}
+.win-tab-add {
+  align-self: center;
+  margin: 4px 0 0 14px;
+  font-size: 18px;
+}
+.win-files-nav,
+.win-files-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  height: 48px;
+  padding: 0 14px;
+  background: var(--win-tab);
+  white-space: nowrap;
+}
+.win-files-nav .off {
+  display: grid;
+  opacity: 0.35;
+}
+.win-files-path,
+.win-files-find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 4px;
+  background: var(--win-field);
+  overflow: hidden;
+}
+.win-files-path {
+  flex: 1;
+  min-width: 0;
+}
+.win-files-path i {
+  color: var(--win-muted);
+  font-style: normal;
+}
+.win-files-path b {
+  font-weight: 400;
+}
+.win-files-find {
+  justify-content: space-between;
+  width: 200px;
+  color: var(--win-muted);
+}
+.win-files-tools {
+  gap: 20px;
+  height: 46px;
+  border-bottom: 1px solid var(--win-line);
+}
+.win-files-tools .wide {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.win-files-tools .win-chevron {
+  width: 9px;
+}
+.win-files-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.win-files-places {
+  flex: none;
+  width: 190px;
+  padding: 8px 6px;
+  box-sizing: border-box;
+  border-right: 1px solid var(--win-line);
+  overflow: hidden;
+}
+.win-files-places > li + li {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--win-line);
+}
+.win-files-places ul > li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 4px;
+}
+.win-files-places li[data-here] {
+  background: var(--win-hover);
+}
+.win-files-list {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+  overflow: hidden;
+}
+.win-files-list [role='row'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 164px 176px 96px;
+  align-items: center;
+  height: 28px;
+  border-radius: 4px;
+}
+.win-files-list [role='row'] > * {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.win-files-list svg {
+  flex: none;
+}
+.win-files-list [role='row'] > :last-child {
+  justify-content: flex-end;
+}
+.win-files-list [role='row']:not(.head) > :not(:first-child) {
+  color: var(--win-muted);
+}
+.win-files-list [role='row']:not(.head):hover {
+  background: var(--win-hover);
+}
+.win-files-list .head {
+  color: var(--win-muted);
+}
+.win-files-list .head > * + * {
+  box-shadow: inset 1px 0 var(--win-line);
+}
+.win-files-status {
+  flex: none;
+  padding: 5px 14px;
+}
+
+/* ---- 工作列 ---- */
+
+.win-taskbar {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: center;
+  height: 48px;
+  border-top: 1px solid var(--win-edge);
+  background: var(--win-taskbar);
+  backdrop-filter: blur(30px) saturate(1.6);
+  -webkit-backdrop-filter: blur(30px) saturate(1.6);
+}
+.win-taskbar-apps,
+.win-taskbar-tray {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.win-taskbar-apps > * {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 4px;
+}
+.win-taskbar-apps > :hover,
+.win-taskbar-apps > [data-open] {
+  background: var(--win-task-hover);
+}
+.win-taskbar-apps > .win-taskbar-find {
+  display: flex;
+  gap: 8px;
+  width: 170px;
+  height: 32px;
+  padding: 0 14px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--win-field);
+  color: var(--win-muted);
+}
+.win-taskbar-run {
+  position: absolute;
+  bottom: 1px;
+  width: 6px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--win-faint);
+  overflow: hidden;
+}
+.win-taskbar-run span {
+  display: block;
+  height: 100%;
+}
+[data-open] > .win-taskbar-run {
+  width: 16px;
+  background: var(--win-accent);
+}
+.win-taskbar-apps .win-taskbar-run[data-busy] {
+  width: 30px;
+  background: var(--win-frame);
+}
+.win-taskbar-run[data-busy] span {
+  background: var(--win-speed);
+}
+.win-taskbar-run[data-paused] span {
+  background: var(--win-hold);
+}
+.win-taskbar-tray {
+  position: absolute;
+  right: 12px;
+  height: 100%;
+  gap: 12px;
+}
+.win-taskbar-tray time {
+  line-height: 16px;
+  text-align: right;
+}
+.win-taskbar-tray span {
+  display: grid;
+}
+
+/* ---- 平板：少一欄類型，檔名才看得到 ---- */
+
+@media (max-width: 1000px) {
+  .win-files-list [role='row'] {
+    grid-template-columns: minmax(0, 1fr) 164px 96px;
+  }
+  .win-files-list [role='row'] > :nth-child(3) {
+    display: none;
+  }
+}
+
+/* ---- 窄的螢幕：檔案總管鋪滿，對話框縮短 ---- */
+
+@media (max-width: 760px) {
+  .win-files {
+    inset: 0 0 48px;
+    width: auto;
+    height: auto;
+    border-radius: 0;
+  }
+  /* 檔案總管鋪滿之後，它的 ✕ 就是離開：網站的離開按鈕疊在上面，看不見但按得到 */
+  .busy-full.busy-copy > .busy-close {
+    top: 0;
+    right: 0;
+    width: 46px;
+    height: 40px;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    opacity: 0;
+  }
+  .busy-full.busy-copy > .busy-close:focus-visible {
+    opacity: 1;
+  }
+  .win-files-places,
+  .win-files-tools,
+  .win-files-find,
+  .win-taskbar .extra,
+  .win-taskbar-apps > .win-taskbar-find {
+    display: none;
+  }
+  .win-files-list [role='row'] {
+    grid-template-columns: minmax(0, 1fr) 150px;
+    height: 40px;
+  }
+  .win-files-list [role='row'] > :nth-child(n + 3) {
+    display: none;
+  }
+  .win-taskbar-apps {
+    margin-right: auto;
+    padding-left: 8px;
+  }
+  .win-copy,
+  .win-inuse {
+    left: 8px;
+    width: calc(100% - 16px);
+  }
+  .win-copy {
+    top: calc(50% - 170px);
+  }
+  .win-copy-choices button {
+    gap: 4px;
+    padding: 0 6px;
+  }
+}

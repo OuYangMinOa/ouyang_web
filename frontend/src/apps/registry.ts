@@ -2,6 +2,7 @@ import { PERMISSIONS } from '../api'
 import type { NavGroup, NavItem } from '../components/SideNav'
 import { GAME_CATEGORIES, GAMES } from '../games/registry'
 import { GUIDE_EDITION, REGIONS } from '../michelin/regions'
+import { hubPath } from '../tools/hubLink'
 import { TOOL_CATEGORIES, TOOLS } from '../tools/registry'
 
 export type AppInfo = {
@@ -79,7 +80,7 @@ export const APPS: AppInfo[] = [
     keywords: TOOLS.map((t) => t.name).join(' '),
     live: true,
     nav: [
-      { items: [{ to: '/tools', label: '全部工具', icon: '▦' }] },
+      { items: [{ to: '/tools', label: '全部工具', icon: '▦', resume: hubPath }] },
       ...TOOL_CATEGORIES.map((category) => ({
         label: category,
         items: TOOLS.filter((t) => t.category === category).map((t) => ({
