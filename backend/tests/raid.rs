@@ -76,7 +76,7 @@ async fn two_mages_fight_the_colossus_through_the_server() {
     assert_eq!(room["min"], 1);
     assert_eq!(room["max"], 4);
     assert_eq!(room["maxBots"], 3);
-    assert_eq!(room["options"], json!({ "difficulty": "normal", "dummy": false }));
+    assert_eq!(room["options"], json!({ "boss": "colossus", "difficulty": "normal", "dummy": false }));
     let mut b = Client::connect(&addr, &code, "bob").await;
     a.until(|m| m["type"] == "room" && m["players"].as_array().unwrap().len() == 2).await;
     a.send(json!({ "type": "start" })).await;
@@ -146,6 +146,35 @@ async fn two_mages_fight_the_colossus_through_the_server() {
     assert_eq!(b.until(|m| m["type"] == "notice").await["message"], "已經開打了，這局不能換流派");
     b.act(json!({ "type": "reset" })).await;
     assert_eq!(b.until(|m| m["type"] == "notice").await["message"], "只有木樁模式可以把冷卻歸零");
+}
+
+#[tokio::test]
+async fn the_twins_can_be_chosen_in_the_lobby() {
+    let (app, addr) = serve().await;
+    let reply = app.call("POST", "/api/games/raid/party", None, None).await;
+    let code = reply.body["code"].as_str().unwrap().to_owned();
+
+    let mut a = Client::connect(&addr, &code, "alice").await;
+    a.until(|m| m["type"] == "room").await;
+    a.send(json!({ "type": "options", "options": { "boss": "twins", "difficulty": "normal", "dummy": false } })).await;
+    a.until(|m| m["type"] == "room" && m["options"]["boss"] == "twins").await;
+    a.send(json!({ "type": "start" })).await;
+    let view = a.until(|m| m["type"] == "view" && !m["view"].is_null()).await["view"].clone();
+    assert_eq!(view["foe"], "twins");
+    assert_eq!(view["boss"]["maxHp"], 69_000.0);
+    a.act(json!({ "type": "class", "class": "pyro" })).await;
+    a.act(json!({ "type": "ready" })).await;
+    let view = a.until(|m| m["type"] == "view" && m["view"]["select"].is_null()).await["view"].clone();
+    // 開場：商在天，參伏在祭壇上，背上三顆星都亮著，時間還沒開始倒數
+    assert_eq!(view["boss"]["phase"], 1);
+    assert_eq!(view["boss"]["twins"]["stars"], json!([1.0, 1.0, 1.0]));
+    assert!(view["boss"]["twins"]["dawn"].is_null());
+    // 第一招一定是火雨：地上一排一排的圓
+    let view =
+        a.until(|m| m["type"] == "view" && m["view"]["zones"].as_array().is_some_and(|z| !z.is_empty())).await["view"]
+            .clone();
+    assert_eq!(view["boss"]["atk"]["kind"], "rain");
+    assert_eq!(view["zones"][0]["k"], "circle");
 }
 
 /// 場上有沒有這個座位放的聖裁
