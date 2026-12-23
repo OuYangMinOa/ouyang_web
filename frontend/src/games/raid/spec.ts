@@ -6,8 +6,8 @@ export const ARENA = 48
 /** boss 身體擋住的範圍：走不進去 */
 export const BOSS_BLOCK = 8.5
 /** boss 核心、頭的高度 */
-export const CORE_Y = 9
-export const HEAD_Y = 14.2
+export const CORE_Y = 11.4
+export const HEAD_Y = 18.35
 
 export type ClassId = 'pyro' | 'cryo' | 'storm' | 'lumen'
 export const CLASS_IDS: ClassId[] = ['pyro', 'cryo', 'storm', 'lumen']

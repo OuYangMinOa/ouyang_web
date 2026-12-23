@@ -109,6 +109,8 @@ export class RaidAudio {
     const t = ctx.currentTime + delay
     const src = ctx.createBufferSource()
     src.buffer = this.noise
+    // 雜訊只有一秒：比它長的聲音要接著播，不然尾巴會被切掉
+    src.loop = true
     src.playbackRate.value = 0.8 + Math.random() * 0.4
     const filter = ctx.createBiquadFilter()
     filter.type = type
@@ -356,6 +358,29 @@ export class RaidAudio {
     this.tone('sawtooth', 320, 40, 1.1, 0.3)
     this.tone('sine', 70, 24, 1.2, 0.7)
     for (let i = 0; i < 5; i++) this.tone('sine', 1760 - i * 220, 880 - i * 110, 0.2, 0.09, i * 0.07)
+  }
+
+  /** 巨像醒過來：地底的轟隆聲、石頭和金屬一節一節撐開，眼睛亮起來時一聲往上揚的嗡鳴 */
+  wake() {
+    this.burst(2.8, 90, 0.6, 'lowpass', 0.8, 2.6, 0, 240)
+    this.tone('sine', 34, 58, 2.6, 0.5, 0, this.master, 1.1)
+    this.tone('triangle', 196, 784, 1.1, 0.12, 0, this.master, 0.5)
+    this.tone('sine', 294, 1176, 1.1, 0.07, 0.06, this.master, 0.5)
+    for (let i = 0; i < 6; i++) this.burst(0.16, 700 + Math.random() * 1500, 4, 'bandpass', 0.24, 0.13, 0.35 + i * 0.36 + Math.random() * 0.12)
+  }
+
+  /** 巨像的吼聲：幾個差一點點的低音疊在一起會打拍子，聽起來像喉嚨在抖 */
+  roar(delay = 0) {
+    for (const hz of [58, 61.5, 87, 92.5]) this.tone('sawtooth', hz * 1.5, hz * 0.72, 1.7, 0.13, delay, this.master, 0.14)
+    this.burst(1.7, 620, 1.1, 'bandpass', 0.75, 1.5, delay, 170)
+    this.burst(1.2, 2200, 0.8, 'bandpass', 0.16, 0.9, delay + 0.05, 700)
+    this.tone('sine', 52, 30, 1.8, 0.6, delay, this.master, 0.08)
+  }
+
+  /** 最後炸開之前：所有的聲音往上收成一點 */
+  implode() {
+    this.tone('sine', 80, 1500, 0.5, 0.26, 0, this.master, 0.42)
+    this.tone('sawtooth', 40, 420, 0.5, 0.1, 0, this.master, 0.44)
   }
 
   phaseShift() {

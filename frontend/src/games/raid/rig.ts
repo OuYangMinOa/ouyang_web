@@ -34,6 +34,7 @@ import {
   type Object3D,
   type Texture,
 } from 'three'
+import { breathe } from './air'
 import { clamp, wrapAngle, type HeroBody } from './online'
 import { CLASSES, type ClassId, type SpellDef } from './spec'
 
@@ -48,6 +49,7 @@ export function rim(material: MeshStandardMaterial, color: number | Color, power
   // 傳 Color 進來的話直接用那一個（之後改它的值，輪廓光就跟著變）
   const value = typeof color === 'number' ? new Color(color).multiplyScalar(power) : color
   material.onBeforeCompile = (shader) => {
+    breathe(shader)
     shader.uniforms.uRim = { value }
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform vec3 uRim;')
@@ -506,6 +508,7 @@ function heroMaterial(rimColor: Color, drape: Texture | null = null): MeshStanda
     material.alphaToCoverage = true
   }
   material.onBeforeCompile = (shader) => {
+    breathe(shader)
     shader.uniforms.uRim = { value: rimColor }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 surf;\nvarying vec3 vSurf;')
@@ -2176,6 +2179,19 @@ function release(kit: Kit) {
   kit.face.dispose()
 }
 
+const shieldLook = () =>
+  new ShaderMaterial({
+    vertexShader: shieldVertex,
+    fragmentShader: shieldFragment,
+    uniforms: { uColor: { value: new Color(0xffb020).multiplyScalar(1.5) }, uAlpha: { value: 0 }, uTime: { value: 0 } },
+    blending: AdditiveBlending,
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+  })
+/** 開場先編好著色器用的樣本（護盾要等第一次有人開才看得到） */
+export const heroSamples = (): Object3D[] => [new Mesh(new IcosahedronGeometry(1, 0), shieldLook())]
+
 /** 護盾的晶殼：所有角色共用一個 */
 let shell: BufferGeometry | null = null
 let shellUses = 0
@@ -2391,6 +2407,7 @@ export class HeroRig {
   flare = 0
   private cls: ClassId
   private kit: Kit
+  private lastKit: Kit | null = null
   private readonly body = new Group()
   private readonly hips = new Group()
   private readonly torso = new Group()
@@ -2530,15 +2547,7 @@ export class HeroRig {
     })
     this.halo = new Mesh(this.haloGeometry, this.haloMaterial)
     this.staff.add(this.crystal, this.halo)
-    this.shieldMaterial = new ShaderMaterial({
-      vertexShader: shieldVertex,
-      fragmentShader: shieldFragment,
-      uniforms: { uColor: { value: new Color(0xffb020).multiplyScalar(1.5) }, uAlpha: { value: 0 }, uTime: { value: 0 } },
-      blending: AdditiveBlending,
-      transparent: true,
-      depthWrite: false,
-      side: DoubleSide,
-    })
+    this.shieldMaterial = shieldLook()
     this.shield = new Mesh(acquireShell(), this.shieldMaterial)
     this.shield.position.y = 0.98
     this.shield.visible = false
@@ -2550,10 +2559,12 @@ export class HeroRig {
   setClass(cls: ClassId) {
     if (cls === this.cls) return
     this.cls = cls
-    const old = this.kit
-    this.kit = acquire(cls)
+    const next = acquire(cls)
+    // 上一套留到下次再換才收：新的那一套第一次畫的時候還有東西在用同樣的著色器，不用重編
+    if (this.lastKit) release(this.lastKit)
+    this.lastKit = this.kit
+    this.kit = next
     this.build()
-    release(old)
   }
 
   /** 把這個流派的零件掛到骨架上 */
@@ -3074,6 +3085,7 @@ export class HeroRig {
     this.shieldMaterial.dispose()
     releaseShell()
     release(this.kit)
+    if (this.lastKit) release(this.lastKit)
     this.root.removeFromParent()
   }
 }

@@ -10,16 +10,14 @@ import {
   CustomBlending,
   CylinderGeometry,
   DataTexture,
-  DodecahedronGeometry,
   DoubleSide,
   DynamicDrawUsage,
   Group,
-  InstancedMesh,
   LinearFilter,
   LinearMipmapLinearFilter,
+  MathUtils,
   Matrix4,
   Mesh,
-  MeshStandardMaterial,
   NormalBlending,
   OneFactor,
   OneMinusSrcAlphaFactor,
@@ -37,6 +35,8 @@ import {
   type Camera,
   type Scene,
 } from 'three'
+import { Rocks } from './rock'
+import type { Spill } from './spill'
 
 const UP = new Vector3(0, 1, 0)
 const tmpColor = new Color()
@@ -48,6 +48,12 @@ const tmpM = new Matrix4()
 const tmpS = new Vector3()
 
 export const rand = (lo: number, hi: number) => lo + Math.random() * (hi - lo)
+
+/**
+ * 實心的東西（碎石、岩刺）離鏡頭 `d` 公尺時剩幾成大：貼著鏡頭的會遮住一大塊畫面，
+ * 又不能像光那樣變淡，所以越近縮得越小，讓開
+ */
+export const clearOfLens = (d: number) => MathUtils.smoothstep(d, 1.2, 5)
 
 let noise: DataTexture | null = null
 
@@ -289,14 +295,17 @@ const stripFragment = /* glsl */ `
     float across = 1.0 - abs( vData.x );
     float hot = vData.w;
     float halo = across * across;
-    float core = smoothstep( 0.6, 0.92, across );
+    float core = smoothstep( 0.66, 0.94, across );
     float n = texture2D( uNoise, vec2( vData.y * 1.4 - uTime * 0.7, vData.x * 0.2 + 0.5 ) ).r;
     float trail = halo * smoothstep( 0.05, 0.55, n + across * 0.45 );
     // 貼著鏡頭掠過去的（巨像橫掃的弧光）淡掉：白熱的芯佔掉一大塊畫面，泛光會把下半個畫面糊成一片白
-    float a = mix( trail, halo * 0.55 + core, hot ) * vData.z * ( 0.06 + 0.94 * smoothstep( 2.2, 8.5, vDepth ) );
-    vec3 white = vec3( max( vColor.r, max( vColor.g, vColor.b ) ) );
+    float a = mix( trail, halo * across * 0.7 + core, hot ) * vData.z * ( 0.06 + 0.94 * smoothstep( 2.2, 8.5, vDepth ) );
+    // 芯偏白、但留一點自己的顏色，亮度也有上限：全白又太亮的話，泛光會把旁邊一大片都糊成白霧
+    float top = max( vColor.r, max( vColor.g, vColor.b ) );
+    vec3 white = mix( vColor / max( top, 0.001 ), vec3( 1.0 ), 0.78 ) * min( top, 2.6 );
     vec3 col = mix( vColor, white, core * ( 0.3 + 0.7 * hot ) );
-    gl_FragColor = vec4( col, a );
+    // 蓋掉後面一部分：橘色的火帶飛過藍色的天才會是橘的，不會加成粉紅
+    gl_FragColor = vec4( col * a, min( 1.0, a ) * 0.65 );
   }
 `
 
@@ -345,7 +354,10 @@ class Strips {
       vertexShader: stripVertex,
       fragmentShader: stripFragment,
       uniforms: { uNoise: { value: noiseMap() }, uTime: { value: 0 } },
-      blending: AdditiveBlending,
+      blending: CustomBlending,
+      blendEquation: AddEquation,
+      blendSrc: OneFactor,
+      blendDst: OneMinusSrcAlphaFactor,
       transparent: true,
       depthWrite: false,
       side: DoubleSide,
@@ -551,16 +563,18 @@ const ringFragment = /* glsl */ `
     float edge = smoothstep( 1.0 - w * 0.5, 1.0 - w * 0.2, d ) * smoothstep( 1.0, 1.0 - w * 0.1, d );
     float tail = smoothstep( 1.0 - w * 2.4, 1.0 - w * 0.3, d ) * step( d, 1.0 - w * 0.2 ) * 0.22 * ( 1.0 - uBreak );
     // 貼著鏡頭的（自己腳下往外推的那一圈）淡掉，不然畫面下半整片發白
-    float near = 0.2 + 0.8 * smoothstep( 3.0, 15.0, vDepth );
-    gl_FragColor = vec4( uColor, ( edge + tail ) * arc * uAlpha * near );
+    float near = 0.12 + 0.88 * smoothstep( 4.0, 18.0, vDepth );
+    float a = ( edge + tail ) * arc * uAlpha * near;
+    // 蓋掉底下一部分：紅圈推過藍色的石板才會是紅的，不會加成粉紅
+    gl_FragColor = vec4( uColor * a, min( 1.0, a * 1.2 ) * 0.8 );
   }
 `
 
-type Ring = { mesh: Mesh; material: ShaderMaterial; age: number; life: number; r0: number; r1: number; face: boolean; alpha: number; width: number; tilt: Quaternion }
+type Ring = { mesh: Mesh; material: ShaderMaterial; age: number; life: number; r0: number; r1: number; face: boolean; floor: boolean; alpha: number; width: number; tilt: Quaternion }
 type Flash = { sprite: Sprite; age: number; life: number; size: number; grow: number; alpha: number }
 type Glow = { light: PointLight; age: number; life: number; power: number; now: number }
 /** 所有短暫光源加起來的亮度上限：四個人同時放招也不會把整個場地照到發白 */
-const LIGHT_BUDGET = 15
+const LIGHT_BUDGET = 13
 type Bolt = {
   a: Vector3
   b: Vector3
@@ -589,6 +603,8 @@ type Rock = {
   age: number
   life: number
   color: number
+  /** 石頭剛迸出來時縫裡還燒紅；冰和水晶的碎塊不會 */
+  hot: boolean
 }
 
 function glowTexture(): CanvasTexture {
@@ -662,14 +678,17 @@ export class Fx {
   private readonly trails: Trail[] = []
   private readonly strips = new Strips()
   private readonly rocks: Rock[] = []
-  private readonly rockMesh: InstancedMesh
+  private readonly stones: Rocks
   /** 一團柔和的光（別的地方做發光的小圖也用這張） */
   readonly texture = glowTexture()
   private readonly ringGeometry = new PlaneGeometry(2, 2)
   /** 粒子數量的倍數（畫質低時少一點） */
   density = 1
+  /** 火光：會發光的東西每一格把自己報上去（`spill.ts`） */
+  readonly spill: Spill
 
-  constructor(scene: Scene, particles: number) {
+  constructor(scene: Scene, particles: number, spill: Spill) {
+    this.spill = spill
     scene.add(this.group)
     this.glowing = new Particles(particles, true)
     this.smoke = new Particles(Math.round(particles / 4), false)
@@ -680,7 +699,10 @@ export class Fx {
         vertexShader: ringVertex,
         fragmentShader: ringFragment,
         uniforms: { uNoise: { value: noiseMap() }, uColor: { value: new Color() }, uAlpha: { value: 0 }, uWidth: { value: 0.25 }, uSeed: { value: 0 }, uBreak: { value: 0.35 } },
-        blending: AdditiveBlending,
+        blending: CustomBlending,
+        blendEquation: AddEquation,
+        blendSrc: OneFactor,
+        blendDst: OneMinusSrcAlphaFactor,
         transparent: true,
         depthWrite: false,
         side: DoubleSide,
@@ -689,7 +711,7 @@ export class Fx {
       mesh.visible = false
       mesh.renderOrder = 4
       this.group.add(mesh)
-      this.rings.push({ mesh, material, age: 0, life: 0, r0: 0, r1: 1, face: false, alpha: 1, width: 0.28, tilt: new Quaternion() })
+      this.rings.push({ mesh, material, age: 0, life: 0, r0: 0, r1: 1, face: false, floor: false, alpha: 1, width: 0.28, tilt: new Quaternion() })
     }
     for (let i = 0; i < 56; i++) {
       const material = new SpriteMaterial({ map: this.texture, blending: AdditiveBlending, transparent: true, depthWrite: false })
@@ -707,13 +729,8 @@ export class Fx {
     }
     this.group.add(this.strips.mesh)
 
-    this.rockMesh = new InstancedMesh(new DodecahedronGeometry(1, 0), new MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), ROCKS)
-    this.rockMesh.instanceMatrix.setUsage(DynamicDrawUsage)
-    this.rockMesh.setColorAt(0, tmpColor.setHex(0x6a6f82))
-    this.rockMesh.count = 0
-    this.rockMesh.frustumCulled = false
-    this.rockMesh.castShadow = true
-    this.group.add(this.rockMesh)
+    this.stones = new Rocks('chunk', ROCKS, noiseMap())
+    this.group.add(this.stones.mesh)
   }
 
   /** 一顆粒子；`color` 是 0xRRGGBB，`glow` 是亮度倍數 */
@@ -800,6 +817,7 @@ export class Fx {
     ring.r0 = r0
     ring.r1 = r1
     ring.face = o.face === true
+    ring.floor = !ring.face && !o.normal && at.y < 1.5
     ring.alpha = 1
     ring.mesh.visible = true
     ring.mesh.position.copy(at)
@@ -917,7 +935,8 @@ export class Fx {
         size: rand(0.12, 0.42) * size,
         age: 0,
         life: rand(1.2, 2.4),
-        color: o.color ?? 0x6a6f82,
+        color: o.color ?? 0x85838f,
+        hot: o.color === undefined,
       })
     }
   }
@@ -1002,8 +1021,9 @@ export class Fx {
       const e = 1 - (1 - k) ** 3
       r.mesh.scale.setScalar(r.r0 + (r.r1 - r.r0) * e)
       r.material.uniforms.uAlpha.value = (1 - k) ** 1.5
-      // 越推越遠、越來越細
-      r.material.uniforms.uWidth.value = r.width * (1 - 0.72 * e)
+      // 越推越遠、越來越細；很大的圈也不會變成一條好幾公尺寬的霧
+      r.material.uniforms.uWidth.value = Math.min(r.width * (1 - 0.72 * e), 1.9 / r.mesh.scale.x)
+      if (r.floor) this.spill.ring(r.mesh.position.x, r.mesh.position.z, r.mesh.scale.x * 0.9, 1.2, r.material.uniforms.uColor.value as Color, 0.28 * (1 - k) ** 1.5)
       if (r.face) r.mesh.quaternion.copy(camera.quaternion).multiply(r.tilt)
     }
     for (const f of this.flashes) {
@@ -1030,7 +1050,11 @@ export class Fx {
       lit += g.now
     }
     const share = lit > LIGHT_BUDGET ? LIGHT_BUDGET / lit : 1
-    for (const g of this.glows) g.light.intensity = g.life > 0 ? g.now * share : 0
+    for (const g of this.glows) {
+      g.light.intensity = g.life > 0 ? g.now * share : 0
+      const p = g.light.position
+      if (g.life > 0) this.spill.point(p.x, p.y, p.z, 2, g.light.color, g.now * 1.6)
+    }
     this.strips.begin()
     this.updateBolts(dt, camera.position)
     this.updateTrails(camera.position)
@@ -1070,6 +1094,7 @@ export class Fx {
       }
       const fade = (1 - b.age / b.life) ** 1.1 * b.flick
       const half = b.width * 2.6
+      this.spill.line(b.a.x, b.a.y, b.a.z, b.b.x, b.b.y, b.b.z, 0.6, b.color, half * fade * 1.1)
       const p = b.pts
       strips.open()
       for (let k = 0; k < b.n; k++) strips.point(p[k * 3], p[k * 3 + 1], p[k * 3 + 2], half, fade)
@@ -1121,7 +1146,6 @@ export class Fx {
   }
 
   private updateRocks(dt: number) {
-    let n = 0
     for (let i = this.rocks.length - 1; i >= 0; i--) {
       const r = this.rocks[i]
       r.age += dt
@@ -1142,17 +1166,13 @@ export class Fx {
       }
     }
     for (const r of this.rocks) {
-      const fade = Math.min(1, (r.life - r.age) / 0.35)
+      const fade = Math.min(1, (r.life - r.age) / 0.35) * clearOfLens(tmpA.set(r.x, r.y, r.z).distanceTo(this.eye))
+      if (fade < 0.02) continue
       tmpQ.setFromAxisAngle(r.axis, r.age * r.spin)
-      tmpM.compose(tmpA.set(r.x, r.y, r.z), tmpQ, tmpS.setScalar(r.size * fade))
-      this.rockMesh.setColorAt(n, tmpColor.setHex(r.color))
-      this.rockMesh.setMatrixAt(n++, tmpM)
+      tmpM.compose(tmpA, tmpQ, tmpS.setScalar(r.size * fade))
+      this.stones.put(tmpM, tmpColor.setHex(r.color), r.hot ? Math.max(0, 1 - r.age / 0.9) ** 2 : 0)
     }
-    this.rockMesh.count = n
-    if (n > 0) {
-      this.rockMesh.instanceMatrix.needsUpdate = true
-      if (this.rockMesh.instanceColor) this.rockMesh.instanceColor.needsUpdate = true
-    }
+    this.stones.done()
   }
 
   dispose() {
@@ -1163,8 +1183,7 @@ export class Fx {
     this.ringGeometry.dispose()
     this.texture.dispose()
     this.strips.dispose()
-    this.rockMesh.geometry.dispose()
-    ;(this.rockMesh.material as MeshStandardMaterial).dispose()
+    this.stones.dispose()
     this.group.removeFromParent()
   }
 }
@@ -1206,12 +1225,16 @@ const beamFragment = /* glsl */ `
     float along = vUv.y * uLen;
     vec2 nuv = vec2( vUv.x * 2.0 + along * uTwist - uTime * 0.9 * sign( uTwist + 0.001 ), along * 0.05 - uTime * uFlow );
     float n = texture2D( uNoise, nuv ).r * 0.62 + texture2D( uNoise, nuv * vec2( 2.0, 2.7 ) + 0.37 ).g * 0.38;
-    float streak = mix( 1.0, smoothstep( 0.32, 0.74, n ) * 1.6, uRag );
     float ends = smoothstep( 0.0, 0.02, vUv.y ) * smoothstep( 1.0, 0.985, vUv.y );
     // 貼著鏡頭的那一段淡掉：光束掃過自己時不會整個畫面發白
     float near = 0.1 + 0.9 * smoothstep( 2.0, 14.0, vDepth );
-    float a = min( 1.0, body * streak ) * ends * uAlpha * near;
-    vec3 col = uColor * ( 0.45 + 1.05 * smoothstep( 0.28, 0.72, n ) );
+    // 邊緣被雜訊咬成一絲一絲往前衝的火，越靠中間越實、越燙；不是一塊兩邊筆直的色板
+    float heat = body * 1.3 - ( 0.72 - n ) * uRag * 1.5;
+    float a = smoothstep( 0.0, 0.55, heat ) * ends * uAlpha * near;
+    float top = max( uColor.r, max( uColor.g, uColor.b ) );
+    vec3 hot = uColor * 1.3 + top * vec3( 0.34, 0.42, 0.1 ) + vec3( 0.0, 0.0, uColor.b * 0.5 );
+    vec3 col = mix( uColor * 0.55, uColor, smoothstep( 0.05, 0.4, heat ) );
+    col = mix( col, hot, smoothstep( 0.45, 1.15, heat ) * uRag );
     gl_FragColor = vec4( col * a, a * uOcclude );
   }
 `
@@ -1263,8 +1286,8 @@ export class Beam {
         depthWrite: false,
         side: DoubleSide,
       })
-    this.outer = make(new Color(color).multiplyScalar(glow * 0.55), 1.3, 0.75, 0, 2.6, 0.8)
-    this.core = make(new Color(color).lerp(new Color(0xffffff), this.white).multiplyScalar(glow * 0.95), 2.2, 0.2, 0, 4.2, 0.9)
+    this.outer = make(new Color(color).multiplyScalar(glow * 0.55), 1.5, 0.75, 0, 2.6, 0.85)
+    this.core = make(new Color(color).lerp(new Color(0xffffff), this.white).multiplyScalar(glow * 0.95), 2.4, 0.3, 0, 4.2, 0.9)
     this.wrap = swirl ? make(new Color(color).multiplyScalar(glow * 0.5), 0.6, 1, 0.16, 1.6, 0.6) : null
     this.outerMesh = new Mesh(this.geometry, this.outer)
     this.coreMesh = new Mesh(this.geometry, this.core)
@@ -1287,8 +1310,8 @@ export class Beam {
     if (this.wrap) (this.wrap.uniforms.uColor.value as Color).setHex(color).multiplyScalar(glow * 0.5)
   }
 
-  /** `radius` 是外層的半徑，`alpha` 0～1，`time` 是秒 */
-  set(from: Vector3, to: Vector3, radius: number, alpha: number, time: number) {
+  /** `radius` 是外層的半徑，`alpha` 0～1，`time` 是秒；光束的光照在四周（`spill`） */
+  set(from: Vector3, to: Vector3, radius: number, alpha: number, time: number, spill: Spill) {
     tmpB.subVectors(to, from)
     const len = tmpB.length()
     if (len < 1e-3 || alpha <= 0.001) {
@@ -1298,8 +1321,10 @@ export class Beam {
     this.group.visible = true
     this.group.position.copy(from)
     this.group.quaternion.setFromUnitVectors(UP, tmpB.divideScalar(len))
-    this.outerMesh.scale.set(radius, len, radius)
-    this.coreMesh.scale.set(radius * this.coreSize, len, radius * this.coreSize)
+    spill.line(from.x, from.y, from.z, to.x, to.y, to.z, radius, this.outer.uniforms.uColor.value as Color, Math.min(3, radius) * 1.5 * alpha)
+    // 邊緣是咬破的，看起來會比實際細一點：畫的時候放寬一成
+    this.outerMesh.scale.set(radius * 1.12, len, radius * 1.12)
+    this.coreMesh.scale.set(radius * this.coreSize * 1.25, len, radius * this.coreSize * 1.25)
     this.wrapMesh?.scale.set(radius * 1.75, len, radius * 1.75)
     for (const m of [this.outer, this.core, this.wrap]) {
       if (!m) continue

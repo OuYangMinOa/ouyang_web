@@ -17,7 +17,6 @@
 import {
   AddEquation,
   Color,
-  ConeGeometry,
   CustomBlending,
   CylinderGeometry,
   DoubleSide,
@@ -29,7 +28,6 @@ import {
   LatheGeometry,
   Matrix4,
   Mesh,
-  MeshStandardMaterial,
   OneFactor,
   OneMinusSrcAlphaFactor,
   PlaneGeometry,
@@ -41,9 +39,12 @@ import {
   type BufferGeometry,
   type Scene,
 } from 'three'
-import { noiseMap, rand, type Fx, type Trail } from './fx'
+import { clearOfLens, noiseMap, rand, type Fx, type Trail } from './fx'
 import type { Post } from './post'
-import { TELE_SPAN } from './world'
+import { TELE_SPAN } from './floor'
+import { NO_MIRROR } from './mirror'
+import { Rocks } from './rock'
+import { SPILL, SPILL_PARS, SPILL_POOL, SPILL_SIZE, SPILL_SPAN, spillMaterial, type Spill } from './spill'
 import type { Tele } from './zones'
 
 /** 一套顏色：最燙的、中間的、最暗的（都已經乘上亮度，超過 1 會泛光），還有給粒子、光源用的 0xRRGGBB */
@@ -99,7 +100,7 @@ export type Look = {
 }
 
 export const LOOK = {
-  flame: { style: 0, aspect: 1.9, anchor: 1, occlude: 0.94, gravity: -3.5, drag: 1.4, spin: 0, stretch: 0 },
+  flame: { style: 0, aspect: 1.9, anchor: 1, occlude: 0.8, gravity: -3.5, drag: 1.4, spin: 0, stretch: 0 },
   smoke: { style: 1, aspect: 1, anchor: 0, occlude: 1, gravity: -1.4, drag: 1.5, spin: 0.7, stretch: 0 },
   flare: { style: 2, aspect: 1, anchor: 0, occlude: 0, gravity: 0, drag: 0, spin: 0, stretch: 0 },
   streak: { style: 3, aspect: 2.6, anchor: 0, occlude: 0, gravity: 11, drag: 0.7, spin: 0, stretch: 0.1 },
@@ -112,7 +113,8 @@ export const LOOK = {
   burst: { style: 9, aspect: 1, anchor: 0, occlude: 0.55, gravity: 0, drag: 0, spin: 0, stretch: 0 },
 } satisfies Record<string, Look>
 
-const spriteVertex = /* glsl */ `
+/** 小圖的頂點資料，還有它活到現在在哪、多大（畫在畫面上和灑成火光的兩份著色器共用） */
+const spritePars = /* glsl */ `
   attribute vec3 iPos;
   attribute vec3 iVel;
   attribute vec4 iTime;
@@ -121,11 +123,26 @@ const spriteVertex = /* glsl */ `
   attribute vec4 iColB;
   attribute vec4 iMisc;
   uniform float uTime;
+  vec3 spriteAt( float age ) {
+    float drag = iTime.w;
+    float travel = drag > 0.001 ? ( 1.0 - exp( -drag * age ) ) / drag : age;
+    return iPos + iVel * travel + vec3( 0.0, -0.5 * iTime.z * age * age, 0.0 );
+  }
+  float spriteSize( float k ) {
+    return mix( iSize.x, iSize.y, 1.0 - ( 1.0 - k ) * ( 1.0 - k ) );
+  }
+`
+const spriteVertex = /* glsl */ `
+  ${spritePars}
+  ${SPILL_PARS}
   varying vec2 vUv;
   varying vec3 vColA;
   varying vec3 vColB;
   varying vec4 vInfo;
+  varying vec3 vFire;
   varying float vNear;
+  varying float vHigh;
+  varying float vAloft;
   void main() {
     float age = uTime - iTime.x;
     float k = age / iTime.y;
@@ -133,23 +150,30 @@ const spriteVertex = /* glsl */ `
     vColA = iColA.rgb;
     vColB = iColB.rgb;
     vInfo = vec4( k, iColB.w, iMisc.x, iMisc.y );
+    vFire = vec3( 0.0 );
     if ( age < 0.0 || k >= 1.0 ) {
       gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
-      vNear = 0.0;
+      vNear = vHigh = vAloft = 0.0;
       return;
     }
-    float drag = iTime.w;
-    float travel = drag > 0.001 ? ( 1.0 - exp( -drag * age ) ) / drag : age;
-    vec3 c = iPos + iVel * travel + vec3( 0.0, -0.5 * iTime.z * age * age, 0.0 );
+    vec3 c = spriteAt( age );
+    float size = spriteSize( k );
+    float tall = 1.0;
+    // 從地上燒起來的火舌：根部留在原地、往上越拉越長，不會整片離地飄走
+    if ( iColB.w < 0.5 && iPos.y < 1.2 && c.y > iPos.y ) {
+      tall = 1.0 + ( c.y - iPos.y ) / ( size * iSize.z );
+      c.y = iPos.y;
+    }
+    vAloft = smoothstep( 0.5, 2.2, c.y );
     vec4 mv = viewMatrix * vec4( c, 1.0 );
-    float grow = 1.0 - ( 1.0 - k ) * ( 1.0 - k );
-    float size = mix( iSize.x, iSize.y, grow );
+    // 煙和霧自己不發光：被旁邊的火照亮
+    if ( abs( iColB.w - 1.0 ) < 0.5 || abs( iColB.w - 6.0 ) < 0.5 ) vFire = spillAt( c.xz, 1.0 + c.y * 0.7 );
     vec2 corner = position.xy;
     corner.y += 0.5 * iMisc.z;
-    corner.y *= iSize.z;
+    corner.y *= iSize.z * tall;
     if ( iMisc.w > 0.0 ) {
       // 順著現在的速度方向拉長（火花）
-      vec3 vel = iVel * exp( -drag * age ) + vec3( 0.0, -iTime.z * age, 0.0 );
+      vec3 vel = iVel * exp( -iTime.w * age ) + vec3( 0.0, -iTime.z * age, 0.0 );
       vec2 d = ( viewMatrix * vec4( vel, 0.0 ) ).xy;
       float sp = length( d );
       d = sp > 0.0001 ? d / sp : vec2( 0.0, 1.0 );
@@ -162,12 +186,24 @@ const spriteVertex = /* glsl */ `
       corner = vec2( cr * corner.x - sr * corner.y, sr * corner.x + cr * corner.y );
     }
     mv.xy += corner * size;
+    // 這個角離地多高（公尺）：碰到地面的那一條邊要淡掉，不然看得出是一張紙插在地上
+    vHigh = c.y + ( viewMatrix[ 1 ][ 0 ] * corner.x + viewMatrix[ 1 ][ 1 ] * corner.y ) * size;
     // 貼著鏡頭的淡掉，不要一張圖佔滿整個畫面；純發光的（疊加）佔的畫面越大越淡，總亮度不會跟著面積暴增
     vNear = smoothstep( 0.7, 3.2, -mv.z );
     float cover = size * max( 1.0, iSize.z ) / max( -mv.z, 0.5 );
     float thin = min( 1.0, 0.55 / cover );
     vNear *= mix( thin * thin, 1.0, min( 1.0, iMisc.y * 3.0 ) );
     gl_Position = projectionMatrix * mv;
+  }
+`
+/** 火的顏色：`h` 從 0（最外緣、快熄了）到 1（最燙的芯），中間連續地從暗紅、橘到黃白 */
+const BLAZE = /* glsl */ `
+  vec3 blaze( float h, vec3 hot, vec3 mid ) {
+    // 最外緣：同一個顏色再深、再濃一點
+    vec3 deep = mid * mid / max( max( mid.r, mid.g ), max( mid.b, 0.001 ) ) * 0.42;
+    vec3 c = mix( deep, mid, smoothstep( 0.0, 0.3, h ) );
+    c = mix( c, hot * 0.42 + mid * 0.62, smoothstep( 0.22, 0.6, h ) );
+    return mix( c, hot, smoothstep( 0.6, 1.1, h ) );
   }
 `
 const spriteFragment = /* glsl */ `
@@ -177,7 +213,11 @@ const spriteFragment = /* glsl */ `
   varying vec3 vColA;
   varying vec3 vColB;
   varying vec4 vInfo;
+  varying vec3 vFire;
   varying float vNear;
+  varying float vHigh;
+  varying float vAloft;
+  ${BLAZE}
   void main() {
     float k = vInfo.x;
     float style = vInfo.y;
@@ -190,22 +230,25 @@ const spriteFragment = /* glsl */ `
     vec3 col = vColA;
     float a = 0.0;
     if ( style < 0.5 ) {
-      // 火舌：底圓、頂尖的一片，被往上流的雜訊扭著、咬著，顏色分三層（外緣暗紅、中間橘、芯是黃白）
-      vec2 nuv = vec2( uv.x * 0.5 + seed, uv.y * 0.42 - uTime * 0.85 + seed * 3.1 );
-      float n = texture2D( uNoise, nuv ).r;
-      float n2 = texture2D( uNoise, nuv * 2.3 + 0.31 ).g;
-      float xx = x + ( n - 0.5 ) * 1.2 * y;
-      float prof = pow( max( y, 0.0 ), 0.45 ) * ( 1.0 - y ) * 2.1;
-      float m = 1.0 - abs( xx ) / max( prof, 0.001 );
-      m -= ( n2 - 0.3 ) * 0.5 + k * k * 0.95;
-      float outer = smoothstep( 0.0, 0.07, m );
-      float mid = smoothstep( 0.2, 0.3, m );
-      float core = smoothstep( 0.6, 0.74, m );
-      // 外緣那一圈：同一個顏色再深、再濃一點
-      vec3 deep = mix( vColB, vColB * vColB / max( max( vColB.r, vColB.g ), max( vColB.b, 0.001 ) ), 0.5 ) * 0.6;
-      col = mix( deep, vColB, mid );
-      col = mix( col, vColA, core );
-      a = outer * smoothstep( 0.0, 0.08, k );
+      // 火舌：一叢從寬寬的根部往上竄的火。大的雜訊把整叢扯得左右擺，細的從邊緣咬出一條一條的舌頭；
+      // 越老咬得越深，而且從根部先燒掉，最後只剩頂端飄走的幾絲
+      float side = seed > 0.5 ? 1.0 : -1.0;
+      float t = uTime + seed * 23.0;
+      float sway = texture2D( uNoise, vec2( x * side * 0.12 + seed * 5.3, y * 0.22 - t * 0.5 ) ).r - 0.5;
+      float xx = x * side + sway * 1.9 * y * ( 0.6 + 0.4 * y );
+      float lick = texture2D( uNoise, vec2( xx * 0.5 + seed * 2.7, y * 0.28 - t * 0.85 ) ).g;
+      float fine = texture2D( uNoise, vec2( xx * 0.9 + seed * 7.1, y * 0.42 - t * 1.5 ) ).b;
+      float root = 1.0 - y;
+      float body = 1.0 - abs( xx ) / max( 0.98 - pow( y, 1.2 ) * 0.96, 0.02 );
+      float heat = body * 1.08 - y * 0.3 - ( lick - 0.32 ) * ( 0.8 + 0.85 * y ) - ( fine - 0.5 ) * 0.4;
+      heat -= k * k * 0.8 + smoothstep( 0.3, 1.0, k ) * root * 0.7;
+      // 離了地的（從火球、龍捲上甩出去的）：根部收成圓的，不然看得出底下是平平的一刀
+      float base = vAloft * ( 1.0 - smoothstep( 0.0, 0.45, y ) );
+      heat -= base * base * 1.35;
+      col = blaze( heat * 1.15 - k * 0.2 + ( fine - 0.5 ) * 0.25, vColA, vColB );
+      // 根部散開、淡掉：跟地上的火光接在一起，不會是一根根插在地上的蠟燭
+      root *= root * root;
+      a = smoothstep( 0.0, 0.13 + 0.7 * root, heat ) * ( 1.0 - 0.55 * root * root ) * smoothstep( 0.0, 0.1, k ) * smoothstep( 0.05, 0.75, vHigh );
     } else if ( style < 1.5 ) {
       // 煙：邊緣被雜訊咬得一坨一坨的圓，上面受光、下面暗
       vec2 nuv = uv * 0.55 + vec2( seed, seed * 1.7 - uTime * 0.035 );
@@ -214,7 +257,9 @@ const spriteFragment = /* glsl */ `
       float m = 1.0 - r - ( n - 0.42 ) * 0.9 - ( n2 - 0.5 ) * 0.32;
       float lit = clamp( 0.5 + c2.y * 1.2 + ( n - 0.5 ) * 0.9, 0.0, 1.0 );
       col = mix( vColB, vColA, smoothstep( 0.35, 0.62, lit ) );
-      a = smoothstep( 0.0, 0.2, m ) * smoothstep( 0.0, 0.12, k ) * ( 1.0 - smoothstep( 0.4, 1.0, k ) );
+      // 火在下面：朝下的那一半被照紅
+      col += ( 0.05 + col ) * vFire * ( 1.25 - lit );
+      a = smoothstep( 0.0, 0.2, m ) * smoothstep( 0.0, 0.12, k ) * ( 1.0 - smoothstep( 0.4, 1.0, k ) ) * smoothstep( -0.1, 0.8, vHigh );
     } else if ( style < 2.5 ) {
       // 星芒：中間一團光，上下左右四道
       vec2 q = abs( c2 ) * 2.0;
@@ -246,8 +291,8 @@ const spriteFragment = /* glsl */ `
       // 霧：很淡很軟的一團
       float n = texture2D( uNoise, uv * 0.5 + seed ).a;
       float body = smoothstep( 1.0, 0.1, r + ( n - 0.5 ) * 0.7 );
-      col = mix( vColB, vColA, n );
-      a = body * body * smoothstep( 0.0, 0.2, k ) * ( 1.0 - k ) * 0.6;
+      col = mix( vColB, vColA, n ) + vFire * 0.35;
+      a = body * body * smoothstep( 0.0, 0.2, k ) * ( 1.0 - k ) * 0.6 * smoothstep( -0.1, 0.6, vHigh );
     } else if ( style < 7.5 ) {
       // 餘燼：一顆會閃的小光點
       float g = smoothstep( 1.0, 0.0, r );
@@ -280,6 +325,53 @@ const spriteFragment = /* glsl */ `
 
 const SPRITES = 2800
 
+// 同一批小圖灑成火光（`spill.ts`）：每一片在正下方的地上照出一團柔和的光
+const splatVertex = /* glsl */ `
+  ${spritePars}
+  ${SPILL_SIZE}
+  varying vec2 vD;
+  varying vec3 vC;
+  varying float vH;
+  varying float vSize;
+  // 每一種小圖真的在發光的面積佔幾成（照 LOOK 的 style 排；煙和霧不發光）
+  const float SHARE[ 10 ] = float[ 10 ]( 0.42, 0.0, 0.05, 0.3, 0.06, 0.25, 0.0, 0.3, 0.08, 0.08 );
+  void main() {
+    gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+    vD = vec2( 0.0 );
+    vC = vec3( 0.0 );
+    vH = vSize = 1.0;
+    float age = uTime - iTime.x;
+    float k = age / iTime.y;
+    int style = int( iColB.w + 0.5 );
+    float share = SHARE[ style ];
+    if ( age < 0.0 || k >= 1.0 || share <= 0.0 ) return;
+    float size = spriteSize( k );
+    float tall = size * iSize.z;
+    vec3 c = spriteAt( age );
+    c.y += iMisc.z * tall * 0.4;
+    // 光的顏色：芯和外緣各半，再摻一點白（純的橘紅照在石頭上會變成死紅色）
+    vec3 col = iColA.rgb * 0.45 + iColB.rgb * 0.55;
+    col = mix( col, vec3( max( col.r, max( col.g, col.b ) ) ), 0.07 );
+    float fade = style == 0 ? smoothstep( 0.0, 0.1, k ) * ( 1.0 - k * k ) : ( 1.0 - k ) * ( 1.0 - k );
+    vC = col * ( size * tall * share * fade );
+    vH = max( c.y, 0.3 ) + size * 0.4;
+    vSize = poolSize( max( vC.r, max( vC.g, vC.b ) ), vH );
+    if ( vSize <= 0.0 ) return;
+    vD = position.xy * 2.0 * vSize;
+    gl_Position = vec4( c.x + vD.x, -c.z - vD.y, 0.0, ${(SPILL_SPAN / 2).toFixed(1)} );
+  }
+`
+const splatFragment = /* glsl */ `
+  varying vec2 vD;
+  varying vec3 vC;
+  varying float vH;
+  varying float vSize;
+  ${SPILL_POOL}
+  void main() {
+    gl_FragColor = vec4( vC * pool( vD, vH, vSize ), 1.0 );
+  }
+`
+
 class Sprites {
   readonly mesh: Mesh
   private readonly attrs: InstancedBufferAttribute[]
@@ -291,12 +383,14 @@ class Sprites {
   private readonly colB: InstancedBufferAttribute
   private readonly misc: InstancedBufferAttribute
   private readonly material: ShaderMaterial
+  private readonly splat: ShaderMaterial
+  private readonly clock = { value: 0 }
   private cursor = 0
   private lo = Infinity
   private hi = -1
   private wrapped = false
 
-  constructor() {
+  constructor(spill: Spill) {
     const quad = new PlaneGeometry(1, 1)
     const geometry = new InstancedBufferGeometry()
     geometry.index = quad.index
@@ -322,7 +416,7 @@ class Sprites {
     this.material = new ShaderMaterial({
       vertexShader: spriteVertex,
       fragmentShader: spriteFragment,
-      uniforms: { uNoise: { value: noiseMap() }, uTime: { value: 0 } },
+      uniforms: { uNoise: { value: noiseMap() }, uTime: this.clock, ...SPILL },
       // 顏色先乘過透明度：同一個 draw call 裡，煙擋得住後面、火焰是疊加發光
       blending: CustomBlending,
       blendEquation: AddEquation,
@@ -334,6 +428,8 @@ class Sprites {
     this.mesh = new Mesh(geometry, this.material)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 6
+    this.splat = spillMaterial(splatVertex, splatFragment, { uTime: this.clock })
+    spill.attach(geometry, this.splat)
   }
 
   emit(
@@ -367,7 +463,7 @@ class Sprites {
   }
 
   flush(time: number) {
-    this.material.uniforms.uTime.value = time
+    this.clock.value = time
     if (this.hi < 0) return
     const lo = this.wrapped ? 0 : this.lo
     const hi = this.wrapped ? SPRITES - 1 : this.hi
@@ -384,6 +480,7 @@ class Sprites {
   dispose() {
     this.mesh.geometry.dispose()
     this.material.dispose()
+    this.splat.dispose()
   }
 }
 
@@ -434,6 +531,7 @@ const shockFragment = /* glsl */ `
   varying vec3 vP;
   varying float vY;
   varying float vDepth;
+  ${BLAZE}
   void main() {
     float f = clamp( 1.0 - abs( dot( normalize( vN ), normalize( vV ) ) ), 0.0, 1.0 );
     vec2 nuv = vec2( atan( vP.x, vP.z + 1e-5 ) * 0.159155 * uTile, vP.y * 0.25 * uTile - uTime * uRise ) + uSeed;
@@ -443,13 +541,17 @@ const shockFragment = /* glsl */ `
     vec3 col;
     float a;
     if ( uFill > 0.5 ) {
-      // 火球：一顆不透明、分三層顏色的球（正對鏡頭的中間最燙），邊緣被雜訊咬得破破的；
-      // 越燒越涼（顏色往深的那一層退）、越破越多洞，最後整顆沒了
-      float m = n * 0.85 + ( 1.0 - f ) * 0.42;
-      float cut = smoothstep( uDissolve - 0.035, uDissolve + 0.035, m );
-      float heat = m - uDissolve * 0.75;
-      col = mix( uDark, uMid, smoothstep( 0.2, 0.27, heat ) );
-      col = mix( col, uHot, smoothstep( 0.5, 0.58, heat ) );
+      // 火球：一團翻滾的火。雜訊先扯過一次再讀，才有一坨一坨捲起來的樣子；凹下去的縫最燙、鼓起來的地方先涼，
+      // 結成一層暗色的殼。輪廓是散開的（不是一個正圓），越燒越涼、越破越多洞，最後整顆沒了
+      vec2 roll = nuv + ( texture2D( uNoise, nuv * 0.5 + 0.17 ).ba - 0.5 ) * 0.34;
+      float lump = texture2D( uNoise, roll ).r;
+      float curl = 1.0 - abs( texture2D( uNoise, roll * 2.1 + 0.43 ).g * 2.0 - 1.0 );
+      float m = lump * 0.62 + curl * 0.26 + ( 1.0 - f ) * 0.42;
+      float cut = smoothstep( uDissolve - 0.03, uDissolve + 0.16, m - f * f * 0.22 );
+      float heat = m - uDissolve * 0.8 + curl * 0.16;
+      col = blaze( heat * 1.35 - 0.16, uHot, uMid );
+      float crust = smoothstep( 0.5, 0.82, lump + uDissolve * 0.42 ) * smoothstep( 0.75, 0.25, curl );
+      col = mix( col, uDark * 0.16, crust * smoothstep( 0.12, 0.7, uDissolve ) * 0.85 );
       a = cut * min( 1.0, uAlpha * 2.0 ) * ground * near;
     } else {
       // 衝擊波：只有輪廓那一圈細細的亮邊，被雜訊扯成一段一段
@@ -512,6 +614,7 @@ const pillarFragment = /* glsl */ `
   varying vec3 vN;
   varying vec3 vV;
   varying float vDepth;
+  ${BLAZE}
   void main() {
     float f = clamp( abs( dot( normalize( vN ), normalize( vV ) ) ), 0.0, 1.0 );
     float body = pow( f, uPow );
@@ -521,18 +624,19 @@ const pillarFragment = /* glsl */ `
     float streak = mix( 1.0, smoothstep( uCut - 0.12, uCut + 0.26, n ) * 1.25, uRag );
     float ends = smoothstep( 0.0, uEnds.x, vUv.y ) * smoothstep( 1.0, 1.0 - uEnds.y, vUv.y );
     float near = mix( 0.05 + 0.95 * smoothstep( 3.0, 17.0, vDepth ), 0.3 + 0.7 * smoothstep( 1.0, 6.0, vDepth ), uCrisp );
-    near = mix( near, 0.1 + 0.9 * smoothstep( 2.5, 10.0, vDepth ), uTeeth );
+    near = mix( near, 0.03 + 0.97 * smoothstep( 3.0, 15.0, vDepth ), uTeeth );
     float heat = n * 0.6 + body * 0.6;
     // uTeeth：越往上越容易被咬掉，頂端是一根根長短不一的尖齒（往外推的震波）
     float shape = min( 1.0, body * streak ) * ( 1.0 - uTeeth * vUv.y * 0.86 );
-    // uCrisp 0：一片柔和的光（聖光、寒氣）；1：邊緣銳利、顏色分層的火舌（火柱）
+    // uCrisp 0：一片柔和的光（聖光、寒氣）；1：火（火柱、往外推的火牆），顏色照溫度連續地變
     vec3 soft = mix( uMid, uHot, 0.1 + 0.6 * smoothstep( 0.78, 1.2, heat ) ) * 0.8;
-    vec3 band = mix( uDark, uMid, smoothstep( 0.34, 0.4, shape ) );
-    band = mix( band, uHot, smoothstep( 0.82, 0.92, shape * ( 0.7 + 0.5 * n ) ) * ( 1.0 - uTeeth * ( 0.35 + 0.65 * smoothstep( 0.0, 0.1, vUv.y ) ) ) );
-    vec3 col = mix( soft, band, uCrisp );
-    // 火柱不是變透明，是從外面一路被咬掉、只剩最燙的幾絲
     float gone = ( 1.0 - uAlpha ) * 0.8;
-    float a = mix( shape * uAlpha, smoothstep( 0.2 + gone, 0.26 + gone, shape ), uCrisp ) * ends * near;
+    float burn = shape * ( 0.72 + 0.5 * n ) - gone * 0.55;
+    // 牆：根部最燙，往上很快變成深色的火舌
+    burn = mix( burn, burn * ( 1.0 - 0.55 * smoothstep( 0.0, 0.35, vUv.y ) ) - 0.06, uTeeth );
+    vec3 col = mix( soft, blaze( burn * 1.12 - 0.12, uHot, uMid ), uCrisp );
+    // 火柱不是變透明，是從外面一路被咬掉、只剩最燙的幾絲；牆的上半截透得過去，不會變成一面擋住視線的色紙
+    float a = mix( shape * uAlpha, smoothstep( 0.16 + gone, 0.4 + gone, shape ) * ( 1.0 - uTeeth * 0.7 * smoothstep( 0.05, 0.75, vUv.y ) ), uCrisp ) * ends * near;
     gl_FragColor = vec4( col * a, a * uOcclude );
   }
 `
@@ -722,6 +826,8 @@ type Shock = {
   fill: boolean
   /** 一開始每秒往上升幾公尺（越來越慢） */
   lift: number
+  /** 照出去的光是幾倍 */
+  shine: number
 }
 
 export type ShockOptions = {
@@ -750,6 +856,10 @@ export type ShockOptions = {
   hold?: boolean
   /** 一開始每秒往上升幾公尺，越來越慢（蕈狀雲的那朵雲） */
   lift?: number
+  /** 照出去的光是幾倍（很高的雲要亮很多，地上才看得出來） */
+  shine?: number
+  /** 疊在同一個地方的好幾層，誰畫在上面（0 起算，越大越上面） */
+  order?: number
 }
 
 type Pillar = {
@@ -928,7 +1038,9 @@ const c3 = new Vector3()
 const q4 = new Quaternion()
 const m4 = new Matrix4()
 const s3 = new Vector3()
+const turn = new Quaternion()
 const tint = new Color()
+const glowNow = new Color()
 
 /** 單位球面上隨機一個方向；`up` 大於 0 的話往上偏 */
 function scatter(out: Vector3, up = 0): Vector3 {
@@ -949,8 +1061,8 @@ export class Vfx {
   time = 0
   private readonly fx: Fx
   private readonly post: Post
-  private readonly sprites = new Sprites()
-  private readonly sphere = new SphereGeometry(1, 36, 22)
+  private readonly sprites: Sprites
+  private readonly sphere = new SphereGeometry(1, 56, 34)
   private readonly tube: CylinderGeometry
   private readonly plane = new PlaneGeometry(2, 2)
   private readonly shocks: Shock[] = []
@@ -960,9 +1072,8 @@ export class Vfx {
   private readonly decals: Decal[] = []
   private readonly spikes: Spike[] = []
   private readonly ice: InstancedMesh
-  private readonly rock: InstancedMesh
+  private readonly rock: Rocks
   private readonly iceMaterial: ShaderMaterial
-  private readonly rockMaterial: MeshStandardMaterial
   private readonly queue: { at: number; run: () => void }[] = []
   /** 一直存在、要跟著時間動的材質（飛行中的火球） */
   private readonly orbs: ShaderMaterial[] = []
@@ -970,6 +1081,7 @@ export class Vfx {
   constructor(scene: Scene, fx: Fx, post: Post, tele: Tele) {
     this.fx = fx
     this.post = post
+    this.sprites = new Sprites(fx.spill)
     scene.add(this.group)
     this.group.add(this.sprites.mesh)
     this.tube = new CylinderGeometry(1, 1, 1, 36, 6, true)
@@ -1006,7 +1118,7 @@ export class Vfx {
       mesh.frustumCulled = false
       mesh.renderOrder = 5
       this.group.add(mesh)
-      this.shocks.push({ mesh, u: material.uniforms, age: 0, life: 0, r0: 0, r1: 1, d0: 0, d1: 1, alpha: 1, squash: 1, ease: 3, fill: false, lift: 0 })
+      this.shocks.push({ mesh, u: material.uniforms, age: 0, life: 0, r0: 0, r1: 1, d0: 0, d1: 1, alpha: 1, squash: 1, ease: 3, fill: false, lift: 0, shine: 1 })
     }
 
     const pillarMesh = (geometry: BufferGeometry) => {
@@ -1091,6 +1203,7 @@ export class Vfx {
       mesh.visible = false
       mesh.frustumCulled = false
       mesh.renderOrder = 2
+      mesh.layers.set(NO_MIRROR)
       this.group.add(mesh)
       // 同一組參數、另一個材質：畫進預告貼圖用的（不能一邊畫那張貼圖一邊讀它）
       const twin = new Mesh(this.plane, new ShaderMaterial({ vertexShader: decalVertex, fragmentShader: decalFragment, uniforms: material.uniforms, defines: { TELE_PASS: '' }, ...blend, side: DoubleSide }))
@@ -1113,23 +1226,22 @@ export class Vfx {
       },
       side: DoubleSide,
     })
-    this.ice = this.instanced(crystal, this.iceMaterial, ICE_MAX)
-    const cone = new ConeGeometry(0.5, 1, 5).toNonIndexed()
-    cone.translate(0, 0.5, 0)
-    cone.computeVertexNormals()
-    this.rockMaterial = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, flatShading: true })
-    this.rock = this.instanced(cone, this.rockMaterial, ROCK_MAX)
-    this.rock.castShadow = true
+    this.ice = new InstancedMesh(crystal, this.iceMaterial, ICE_MAX)
+    this.ice.instanceMatrix.setUsage(DynamicDrawUsage)
+    this.ice.setColorAt(0, tint.setRGB(1, 1, 1))
+    this.ice.count = 0
+    this.ice.frustumCulled = false
+    this.group.add(this.ice)
+    this.rock = new Rocks('shard', ROCK_MAX, noiseMap())
+    this.group.add(this.rock.mesh)
   }
 
-  private instanced(geometry: BufferGeometry, material: ShaderMaterial | MeshStandardMaterial, count: number): InstancedMesh {
-    const mesh = new InstancedMesh(geometry, material, count)
-    mesh.instanceMatrix.setUsage(DynamicDrawUsage)
-    mesh.setColorAt(0, tint.setRGB(1, 1, 1))
-    mesh.count = 0
-    mesh.frustumCulled = false
-    this.group.add(mesh)
-    return mesh
+  /** 一塊火（火球、火柱）照出去的光是什麼顏色：寫進 `glowNow`，`hot` 是芯佔幾成 */
+  private shine(u: ShaderMaterial['uniforms'], hot: number): Fx {
+    glowNow.copy(u.uMid.value as Color).lerp(u.uHot.value as Color, hot)
+    const top = Math.max(glowNow.r, glowNow.g, glowNow.b)
+    glowNow.lerp(tint.setRGB(top, top, top), 0.07)
+    return this.fx
   }
 
   /** 特效少一點（畫質低、粒子數量的倍數）：和 `fx.density` 同一個數字 */
@@ -1170,6 +1282,8 @@ export class Vfx {
     s.ease = o.ease ?? (o.fill ? 3 : 4)
     s.fill = !!o.fill || o.hold === true
     s.lift = o.lift ?? 0
+    s.shine = o.shine ?? 1
+    s.mesh.renderOrder = 5 + (o.order ?? 0) * 0.01
     s.mesh.visible = true
     s.mesh.position.copy(at)
     s.mesh.rotation.y = Math.random() * 6.283
@@ -1300,7 +1414,7 @@ export class Vfx {
       x: pos.x,
       y: pos.y,
       z: pos.z,
-      quat: new Quaternion().setFromUnitVectors(UP, dir),
+      quat: new Quaternion().setFromUnitVectors(UP, dir).multiply(turn.setFromAxisAngle(UP, kind === ROCK ? Math.random() * 6.283 : 0)),
       len,
       wid,
       t0: this.time + delay,
@@ -1447,7 +1561,7 @@ export class Vfx {
    */
   wave(at: Vector3, r0: number, r1: number, life: number, pal: Palette, o: { height?: number; alpha?: number; ring?: number } = {}) {
     const h = o.height ?? Math.min(10, 1.6 + r1 * 0.13)
-    this.pillar(a3.set(at.x, 0, at.z), { r0, r1, h0: h * 1.25, h1: h * 0.55, life, pal, pow: 0.3, rag: 1, cut: 0.44, tile: [Math.max(6, Math.round(r1 * 0.5)), 0.6], scroll: [0, 1.5], top: 1.12, ends: [0, 0.04], alpha: Math.min(1, (o.alpha ?? 0.62) + 0.34), fadeIn: 0.04, fadePow: 0.75, crisp: 1, occlude: 0.55, teeth: 1 })
+    this.pillar(a3.set(at.x, 0, at.z), { r0, r1, h0: h * 1.25, h1: h * 0.55, life, pal, pow: 0.3, rag: 1, cut: 0.44, tile: [Math.max(6, Math.round(r1 * 0.5)), 0.6], scroll: [0, 1.5], top: 1.12, ends: [0, 0.04], alpha: Math.min(1, (o.alpha ?? 0.62) + 0.34), fadeIn: 0.04, fadePow: 0.75, crisp: 1, occlude: 0.85, teeth: 1 })
     this.fx.ring(a3.set(at.x, 0.2, at.z), r0, r1 * 1.01, life * 0.96, o.ring ?? pal.hex, { width: 0.14, glow: 3 })
   }
 
@@ -1569,8 +1683,8 @@ export class Vfx {
     this.later(0.1, () => {
       const top = new Vector3(x, size * 1.1, z)
       this.pillar(a3.set(x, size * 0.85, z), { r0: size * 0.5, r1: size * 1.9, h0: size * 0.55, h1: size * 0.3, life: 1.5, pal: crust, pow: 0.4, rag: 1, cut: 0.46, tile: [8, 0.6], scroll: [0.3, 0.6], ends: [0.1, 0.4], occlude: 0.9, crisp: 1, fadePow: 1.2 })
-      this.shock(a3.set(x, size * 0.95, z), { r0: size * 0.55, r1: size * 1.55, life: 3.3, pal: crust, fill: 1, squash: 0.52, tile: 2.6, rise: 0.35, d0: 0.3, d1: 1.05, bump: 0.9, ease: 2.2, lift: size * 1.2 })
-      this.shock(top, { r0: size * 0.45, r1: size * 1.3, life: 2.9, pal, fill: 1, squash: 0.6, tile: 3.4, rise: 0.5, d0: 0.06, d1: 1.12, bump: 0.8, ease: 2.4, lift: size * 1.25 })
+      this.shock(a3.set(x, size * 0.95, z), { r0: size * 0.55, r1: size * 1.55, life: 3.3, pal: crust, fill: 1, squash: 0.52, tile: 2.6, rise: 0.35, d0: 0.3, d1: 1.05, bump: 0.9, ease: 2.2, lift: size * 1.2, order: 3, shine: 0 })
+      this.shock(top, { r0: size * 0.45, r1: size * 1.3, life: 2.9, pal, fill: 1, squash: 0.6, tile: 3.4, rise: 0.5, d0: 0.06, d1: 1.12, bump: 0.8, ease: 2.4, lift: size * 1.25, order: 2, shine: 15 })
       fx.light(top, pal.hex, 420, 1.3, size * 9)
     })
     this.flames(ground, 30, size * 0.5, pal, size * 0.6, size * 2.2, 0.7)
@@ -1785,6 +1899,7 @@ export class Vfx {
         u.uAlpha.value = L.alpha * Math.min(1, g * 1.5)
         // 擺動是照公尺算的：每一層的半徑不一樣，換回它自己的單位才會疊在一起
         u.uSway.value = w.sway / r
+        if (i === 1) this.shine(u, 0.25).spill.column(w.x, w.z, 0, h, r * 1.6, glowNow, 4.5 * g * (0.9 + 0.1 * Math.sin(time * 17 + w.seed * 9)))
       }
       for (let i = 0; i < w.t.length; i++) w.t[i] += dt
       // 從表面被甩出去的火舌：越高的越大
@@ -1937,6 +2052,8 @@ export class Vfx {
       s.u.uTime.value = time
       s.u.uDissolve.value = s.d0 + (s.d1 - s.d0) * k
       s.u.uAlpha.value = s.alpha * (s.fill ? Math.min(1, (1 - k) * 2.5) : (1 - k) ** 1.7)
+      // 燒起來的火球照亮四周；只有一圈亮邊的殼不算
+      if (s.u.uFill.value > 0.5) this.shine(s.u, 0.3).spill.point(s.mesh.position.x, s.mesh.position.y, s.mesh.position.z, r, glowNow, r * r * s.squash * 2.6 * s.shine * (1 - k) ** (s.lift ? 0.8 : 1.5))
     }
 
     for (const p of this.pillars) {
@@ -1952,6 +2069,14 @@ export class Vfx {
       p.mesh.scale.set(r, p.h0 + (p.h1 - p.h0) * e, r)
       p.u.uTime.value = time
       p.u.uAlpha.value = p.alpha * Math.min(1, k / p.fadeIn) * (1 - k) ** p.fadePow
+      const { spill } = this.shine(p.u, 0.25)
+      const at = p.mesh.position
+      const h = p.mesh.scale.y
+      if (p.u.uTeeth.value > 0) spill.ring(at.x, at.z, r, h, glowNow, h * 0.32 * p.u.uAlpha.value)
+      else {
+        a3.set(0, h, 0).applyQuaternion(p.mesh.quaternion).add(at)
+        spill.line(at.x, at.y, at.z, a3.x, a3.y, a3.z, r, glowNow, Math.min(5, r) * 0.7 * p.u.uAlpha.value)
+      }
     }
 
     for (const d of this.decals) {
@@ -1978,7 +2103,6 @@ export class Vfx {
 
   private updateSpikes(time: number) {
     let ice = 0
-    let rock = 0
     for (let i = this.spikes.length - 1; i >= 0; i--) {
       const s = this.spikes[i]
       const age = time - s.t0
@@ -1997,25 +2121,28 @@ export class Vfx {
       } else if (age > s.rise + s.hold) {
         e = 1 - (age - s.rise - s.hold) / s.fall
       }
-      m4.compose(a3.set(s.x, s.y, s.z), s.quat, s3.set(s.wid, s.len * Math.max(0.001, e), s.wid))
+      a3.set(s.x, s.y, s.z)
+      // 岩刺是實心的：剛好長在鏡頭前面的縮小讓開（量的是整根離鏡頭最近的地方）
+      if (s.kind !== ICE) {
+        b3.set(0, 1, 0).applyQuaternion(s.quat)
+        const along = Math.min(s.len, Math.max(0, s3.copy(this.fx.eye).sub(a3).dot(b3)))
+        const k = clearOfLens(b3.multiplyScalar(along).add(a3).distanceTo(this.fx.eye))
+        if (k < 0.02) continue
+        e *= k
+        s3.set(s.wid * k, s.len * Math.max(0.001, e), s.wid * k)
+      } else s3.set(s.wid, s.len * Math.max(0.001, e), s.wid)
+      m4.compose(a3, s.quat, s3)
       if (s.kind === ICE) {
         if (ice >= ICE_MAX) continue
         this.ice.setColorAt(ice, tint.setScalar(s.tint))
         this.ice.setMatrixAt(ice++, m4)
-      } else {
-        if (rock >= ROCK_MAX) continue
-        this.rock.setColorAt(rock, tint.setHex(0x55586e).multiplyScalar(s.tint))
-        this.rock.setMatrixAt(rock++, m4)
-      }
+      } else this.rock.put(m4, tint.setHex(0x7d7a88).multiplyScalar(s.tint), Math.max(0, 1 - age / 1.1) ** 1.5)
     }
-    for (const [mesh, n] of [
-      [this.ice, ice],
-      [this.rock, rock],
-    ] as const) {
-      mesh.count = n
-      if (!n) continue
-      mesh.instanceMatrix.needsUpdate = true
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    this.rock.done()
+    this.ice.count = ice
+    if (ice > 0) {
+      this.ice.instanceMatrix.needsUpdate = true
+      if (this.ice.instanceColor) this.ice.instanceColor.needsUpdate = true
     }
   }
 
@@ -2048,7 +2175,7 @@ export class Vfx {
     }
     this.spikes.length = 0
     this.queue.length = 0
-    this.ice.count = this.rock.count = 0
+    this.ice.count = this.rock.mesh.count = 0
   }
 
   /** 不再用的火球材質 */
@@ -2075,9 +2202,8 @@ export class Vfx {
     this.tube.dispose()
     this.plane.dispose()
     this.ice.geometry.dispose()
-    this.rock.geometry.dispose()
     this.iceMaterial.dispose()
-    this.rockMaterial.dispose()
+    this.rock.dispose()
     this.group.removeFromParent()
   }
 }

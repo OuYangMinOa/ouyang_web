@@ -42,7 +42,8 @@ import { clamp, type Add, type Field, type FieldKind, type Zone } from './online
 import type { Post } from './post'
 import { ARENA, CORE_Y, HEAD_Y, INFERNO_DELAY, INFERNO_EVERY, SWORD_EVERY, SWORDS_TIME, TEMPEST_EVERY, TEMPEST_HUSH, type AttackKind } from './spec'
 import { DUST, FIRE, FROST, HEAL, ICE, LIGHT, LOOK, ROCK, RUIN, SHARD, SMOKE, STEAM, STORM, VOID, WARD, type Look, type Palette, type Twister, type Vfx } from './vfx'
-import { ISLAND, TELE_SPAN } from './world'
+import { ISLAND, TELE_SPAN } from './floor'
+import { prime } from './gpu'
 
 const teleVertex = /* glsl */ `
   varying vec2 vP;
@@ -64,6 +65,10 @@ const teleFragment = /* glsl */ `
   void main() {
     float d = length( vP );
     float a = 0.0;
+    // 預告蓋住這裡幾成（寫在透明度，地板照這個關掉反光）；角色腳下的圈不算
+    float cover = 0.0;
+    // 細長的東西（環、光柱）中間一條白熱的芯：遠遠看只剩一兩個像素寬，光靠紅色跳不出來
+    float hot = 0.0;
     if ( uMode == 0 ) {
       // 圓：外框、從中心往外長的填色（長到邊就是打下去的時候）
       float inside = step( d, 1.0 );
@@ -71,6 +76,7 @@ const teleFragment = /* glsl */ `
       float fill = step( d, uProgress );
       float front = smoothstep( uProgress - 0.09, uProgress, d ) * fill;
       float stripes = 0.5 + 0.5 * sin( d * uA.y - uTime * 7.0 );
+      cover = smoothstep( 1.0, 0.97, d );
       a = inside * ( 0.13 + 0.07 * stripes ) + edge * 1.25 + fill * 0.3 + front * 0.7 + uFlash * inside * 1.8;
     } else if ( uMode == 1 ) {
       // 扇形：uA.x 是半角、uA.y 是內圈半徑的比例
@@ -80,24 +86,32 @@ const teleFragment = /* glsl */ `
       float edgeA = smoothstep( uA.x - 0.03 / max( d, 0.08 ), uA.x, ang );
       float fill = step( d, uProgress );
       float front = smoothstep( uProgress - 0.06, uProgress, d ) * fill;
+      cover = inside;
       a = inside * ( 0.15 + max( edgeR, edgeA ) * 1.1 + fill * 0.3 + front * 0.7 + uFlash * 1.8 );
     } else if ( uMode == 2 ) {
       // 往外擴的環：uA.x 現在的半徑、uA.y 半寬（都是相對最大半徑）；還沒開始時中心一塊閃動的預告
       float band = smoothstep( uA.y * 1.5, uA.y * 0.4, abs( d - uA.x ) );
       float warn = smoothstep( uB.x * 1.15, uB.x * 0.8, d ) * ( 0.2 + 0.5 * uProgress ) * ( 0.6 + 0.4 * sin( uTime * 12.0 ) );
-      a = band * 2.0 * uB.y + warn * ( 1.0 - uB.y );
+      // 線的兩側染一片紅：離得遠的時候線只剩一兩個像素，靠這一片才跳得出來
+      float side = exp( -abs( d - uA.x ) / ( uA.y * 2.4 ) ) * uB.y;
+      cover = max( max( band, side * 0.7 ) * uB.y, smoothstep( uB.x * 1.15, uB.x * 0.95, d ) * ( 1.0 - uB.y ) );
+      hot = smoothstep( uA.y * 1.2, uA.y * 0.3, abs( d - uA.x ) ) * uB.y * 1.7;
+      a = band * 2.8 * uB.y + side * 1.1 + warn * ( 1.0 - uB.y );
     } else if ( uMode == 3 ) {
       // 長條（光束、光柱）：uA.x 是 0 預告、1 正在發射
       float across = abs( vP.x );
       float core = smoothstep( 1.0, 0.3, across );
       float edge = smoothstep( 0.72, 0.95, across );
       float dashes = 0.55 + 0.45 * sin( vP.y * 26.0 - uTime * 12.0 );
-      a = mix( 0.14 + edge * 0.75 * dashes, core * 2.4, uA.x ) * smoothstep( 1.0, 0.97, abs( vP.y ) );
+      cover = smoothstep( 1.0, 0.9, across ) * smoothstep( 1.0, 0.97, abs( vP.y ) );
+      hot = smoothstep( 0.75, 0.15, across ) * uA.x * smoothstep( 1.0, 0.97, abs( vP.y ) );
+      a = mix( 0.14 + edge * 0.75 * dashes, core * 3.0, uA.x ) * smoothstep( 1.0, 0.97, abs( vP.y ) );
     } else if ( uMode == 4 ) {
       // 蝕：整個場地都是危險的，除了安全結界（uA、uB 的 xy 是位置、z 是半徑）
       float safe = length( vP - uA.xy ) - uA.z;
       if ( uB.z > 0.0 ) safe = min( safe, length( vP - uB.xy ) - uB.z );
       float danger = step( 0.0, safe ) * step( d, 1.0 );
+      cover = smoothstep( 0.0, 0.01, safe ) * step( d, 1.0 ) * ( 0.35 + 0.65 * uProgress );
       float pulse = 0.5 + 0.5 * sin( uTime * ( 3.0 + uProgress * 16.0 ) - d * 16.0 );
       a = danger * ( ( 0.08 + uProgress * 0.5 ) * ( 0.5 + 0.5 * pulse ) + uFlash * 2.4 );
     } else if ( uMode == 5 ) {
@@ -107,12 +121,13 @@ const teleFragment = /* glsl */ `
       float ang = atan( vP.x, vP.y + 1e-5 );
       float dash = step( 0.5, fract( ang * uA.x / 6.2832 + uTime * 0.1 ) );
       float inner = smoothstep( 0.66, 0.69, d ) * smoothstep( 0.74, 0.71, d ) * dash;
+      cover = inside * 0.7;
       a = inside * ( 0.09 + 0.07 * sin( d * 11.0 - uTime * 2.6 ) ) + edge * 0.85 + inner * 0.6 + uFlash * inside;
     } else {
       // 角色腳下的一圈
       a = smoothstep( 0.62, 0.78, d ) * smoothstep( 1.0, 0.86, d ) * 0.8 + smoothstep( 1.0, 0.0, d ) * 0.12;
     }
-    gl_FragColor = vec4( uColor * a * uAlpha, 1.0 );
+    gl_FragColor = vec4( ( uColor * a + ( uColor * 0.4 + vec3( 0.75, 0.6, 0.5 ) ) * hot * 1.6 ) * uAlpha, cover * min( 1.0, uAlpha ) );
   }
 `
 
@@ -145,7 +160,7 @@ export class Shape {
     }
     this.mesh = new Mesh(
       geometry,
-      new ShaderMaterial({ vertexShader: teleVertex, fragmentShader: teleFragment, uniforms: this.u, blending: AdditiveBlending, transparent: true, depthTest: false, depthWrite: false, side: DoubleSide }),
+      new ShaderMaterial({ vertexShader: teleVertex, fragmentShader: teleFragment, uniforms: this.u, blending: AdditiveBlending, premultipliedAlpha: true, transparent: true, depthTest: false, depthWrite: false, side: DoubleSide }),
     )
     this.mesh.frustumCulled = false
   }
@@ -186,15 +201,12 @@ export class Tele {
   }
 
   /**
-   * 先把畫進這張貼圖的著色器編好（`RaidGame.warm`）：要對著同一張貼圖編，編出來的版本才會一樣。
+   * 先把畫進這張貼圖的著色器準備好（`RaidGame.warm`）。
    * 預告區留一份藏起來的樣本：最後一個預告收掉時著色器才不會跟著被刪，下一個又要當場重編
    */
   warm(renderer: WebGLRenderer) {
     this.shape(0, 0xffffff).mesh.visible = false
-    const before = renderer.getRenderTarget()
-    renderer.setRenderTarget(this.target)
-    renderer.compile(this.scene, this.camera)
-    renderer.setRenderTarget(before)
+    prime(renderer, this.scene, this.camera, this.target)
   }
 
   /** 把別人做的東西也畫進這張貼圖（vfx.ts 的法陣） */
@@ -205,7 +217,7 @@ export class Tele {
   render(renderer: WebGLRenderer) {
     const before = renderer.getRenderTarget()
     renderer.setRenderTarget(this.target)
-    renderer.setClearColor(0x000000, 1)
+    renderer.setClearColor(0x000000, 0)
     renderer.clear()
     renderer.render(this.scene, this.camera)
     renderer.setRenderTarget(before)
@@ -680,19 +692,19 @@ const DRAWN: Look = { ...LOOK.streak, gravity: 0, drag: 0, stretch: 0.06 }
  * 然後火柱花 `INFERNO_FALL` 秒從 `INFERNO_SKY` 砸到地上：到地上的那一刻就是伺服器扣血的那一刻（`INFERNO_DELAY`）
  */
 const INFERNO_RINGS = [
-  [19, 5.4, 3],
-  [21.2, 7, 6],
-  [23.4, 8.6, 4],
-  [25.6, 10.2, 6],
-  [27.8, 12, 5],
-  [30, 13.8, 8],
+  [23.4, 5.4, 3],
+  [24.9, 7, 6],
+  [26.5, 8.6, 4],
+  [28.1, 10.2, 6],
+  [29.8, 12, 5],
+  [31.6, 13.8, 8],
 ]
 const INFERNO_FIRST = 0.2
 const INFERNO_STEP = 0.32
 const INFERNO_FALL = 0.16
 const INFERNO_SKY = 64
 /** 最上面那顆火球在多高 */
-const INFERNO_ORB = 32.5
+const INFERNO_ORB = 34
 /** 砸下來的火柱多粗（公尺）、花幾秒收成之後一直燒著的那一根細的 */
 const INFERNO_WIDE = 5.6
 const INFERNO_THIN = 1.7
@@ -947,6 +959,8 @@ export class Hazards {
           wall.visible = active
           wall.scale.set(r, 3.2, r)
           setAlpha(wall, fade * 0.9, time)
+          // 震波的紅光掃過地板：還沒推到腳下就看得到它過來了
+          if (active) fx.spill.ring(z.x, z.z, r, 1.6, this.danger, fade * 0.5)
           if (active && r > 0.5 && fade > 0.05) {
             // 震波的前緣：碎石從地裡竄出來又縮回去，火舌和塵土翻起來
             v.trail += dt
@@ -996,11 +1010,11 @@ export class Hazards {
           ray.u.uA.value.x = firing ? 1 : 0
           ray.u.uAlpha.value = fadeIn * out
           // 核心 → 當稜鏡的那隻手 → 沿著地面射出去
-          const lens = boss ? tmpA.copy(boss.handPos(v.hand)).setY(1.7) : tmpA.set(z.x + Math.sin(yaw) * 7, 1.7, z.z + Math.cos(yaw) * 7)
+          const lens = boss ? tmpA.copy(boss.handPos(v.hand)).setY(2.3) : tmpA.set(z.x + Math.sin(yaw) * 8.6, 2.3, z.z + Math.cos(yaw) * 8.6)
           const end = tmpB.set(z.x + Math.sin(yaw) * z.len, 1.4, z.z + Math.cos(yaw) * z.len)
           const power = firing ? clamp(since / 150, 0, 1) * out : 0
-          v.beams[0].set(lens, end, firing ? z.w * 0.78 : 0.09, firing ? power : fadeIn * 0.5 * out, time)
-          if (boss) v.beams[1].set(boss.core, lens, firing ? 0.7 : 0.12, firing ? power : p * 0.6 * out, time)
+          v.beams[0].set(lens, end, firing ? z.w * 0.78 : 0.09, firing ? power : fadeIn * 0.5 * out, time, fx.spill)
+          if (boss) v.beams[1].set(boss.core, lens, firing ? 0.7 : 0.12, firing ? power : p * 0.6 * out, time, fx.spill)
           if (firing) {
             hum = Math.max(hum, power)
             fx.rumble = Math.max(fx.rumble, 0.2 * power * nearness(fx, lens, 24))
@@ -1060,7 +1074,7 @@ export class Hazards {
             ray.u.uAlpha.value = fadeIn * out
             const from = tmpA.set(z.x + sin * 7, 1.3, z.z + cos * 7)
             const to = tmpB.set(z.x + sin * z.len, 1.3, z.z + cos * z.len)
-            v.beams[i].set(from, to, firing ? z.w * 0.72 : 0.08, firing ? power : fadeIn * 0.45 * out, time)
+            v.beams[i].set(from, to, firing ? z.w * 0.72 : 0.08, firing ? power : fadeIn * 0.45 * out, time, fx.spill)
             if (firing && Math.random() < 0.7) {
               const t = Math.random()
               const x = from.x + (to.x - from.x) * t
@@ -1103,7 +1117,7 @@ export class Hazards {
               fx.spark(s[0] + Math.cos(a) * r, 0.1, s[1] + Math.sin(a) * r, 0, rand(2, 5), 0, this.sanctuary, rand(0.2, 0.45), rand(0.8, 1.4), 0, 0.3, 2.2)
             }
             // 四面八方的光被吸進核心，越接近爆發吸得越快；核心外面一顆越脹越大的暗紅色的球，整個場地跟著抖
-            const core = boss ? boss.core : tmpA.set(0, 9, 0)
+            const core = boss ? boss.core : tmpA.set(0, CORE_Y, 0)
             v.trail += dt
             const every = 0.05 / (0.25 + p * 1.5)
             while (v.trail > every) {
@@ -1232,7 +1246,7 @@ export class Hazards {
       this.audio.slam(at.distanceTo(fx.listener) + 12)
     } else if (z.k === 'nova') {
       // 蝕：整個場地被一圈暗紅色的衝擊波吞掉，只有結界擋得住
-      const core = new Vector3().copy(boss ? boss.core : tmpA.set(0, 9, 0))
+      const core = new Vector3().copy(boss ? boss.core : tmpA.set(0, CORE_Y, 0))
       const ground = new Vector3(0, 0.5, 0)
       vfx.wave(ground, 4, 64, 1.25, VOID, { height: 12, alpha: 0.8 })
       vfx.later(0.14, () => vfx.wave(ground, 4, 56, 1.15, RUIN, { height: 7, alpha: 0.55 }))
@@ -1243,7 +1257,7 @@ export class Hazards {
       vfx.sparks(core, 50, 30, VOID, 0.34, 0.2)
       fx.ring(tmpB.set(0, 0.4, 0), 4, 70, 1.1, 0xff7a5a, { width: 0.2, glow: 4 })
       fx.ring(tmpB.set(0, 0.5, 0), 2, 60, 1.5, this.danger.getHex(), { width: 0.4, glow: 3 })
-      fx.flash(tmpB.set(0, 9, 0), 46, 0xff3058, 0.4, 3, 0.4)
+      fx.flash(tmpB.copy(core), 46, 0xff3058, 0.4, 3, 0.4)
       for (const s of z.safe) {
         // 結界擋下來了：罩子亮一下、邊緣濺出火花
         tmpB.set(s[0], 0.2, s[1])
@@ -1721,7 +1735,7 @@ export class Fields {
       this.lastBolt(v, boss)
     } else if (v.kind === 'blizzard') {
       // 永冬結束：插在巨像身上的冰劍、圍著牠的冰晶一起碎掉，一圈寒氣往外推
-      const at = tmpA.copy(boss ? boss.core : tmpB.set(f.x, 9, f.z))
+      const at = tmpA.copy(boss ? boss.core : tmpB.set(f.x, CORE_Y, f.z))
       const near = nearness(fx, at, 34)
       this.shatter(v)
       vfx.frost(at, 6.5, { ground: false, spikes: 26, hold: 0.5, shake: 0.6 })
@@ -1877,7 +1891,7 @@ export class Fields {
       // 火柱從天上砸下來，一路穿過那幾層法陣：穿過一層炸一層
       const k = clamp((s - (slam - INFERNO_FALL)) / INFERNO_FALL, 0, 1)
       const tip = INFERNO_SKY * (1 - k * k)
-      v.beam?.set(tmpA.set(f.x, INFERNO_SKY, f.z), tmpB.set(f.x, tip, f.z), INFERNO_WIDE * 0.7, 1, time)
+      v.beam?.set(tmpA.set(f.x, INFERNO_SKY, f.z), tmpB.set(f.x, tip, f.z), INFERNO_WIDE * 0.7, 1, time, fx.spill)
       while (v.step >= 0 && tip <= INFERNO_RINGS[v.step][0]) {
         const [y, radius] = INFERNO_RINGS[v.step--]
         const c = tmpA.set(f.x, y, f.z)
@@ -1901,7 +1915,7 @@ export class Fields {
     // 從天上灌下來的那一道火：砸下來時最粗，很快收成一根細的，一直燒到最後
     const narrow = clamp(since / INFERNO_NARROW, 0, 1)
     const width = INFERNO_THIN + (INFERNO_WIDE - INFERNO_THIN) * (1 - narrow) ** 2
-    v.beam?.set(tmpA.set(f.x, INFERNO_SKY, f.z), tmpB.set(f.x, 0, f.z), width * (1 + 0.1 * Math.sin(time * 11)), live, time)
+    v.beam?.set(tmpA.set(f.x, INFERNO_SKY, f.z), tmpB.set(f.x, 0, f.z), width * (1 + 0.1 * Math.sin(time * 11)), live, time, fx.spill)
     // 圈裡的火海（越靠近火牆越高）、巨像身上一直往上竄的火
     const every = 0.012 / Math.max(0.45, fx.density)
     while (v.tick > every) {
@@ -2318,7 +2332,7 @@ export class Fields {
     // 劈完之後：光柱慢慢散掉，巨像身上、地上的電還在亂竄
     const t = v.tick4
     const fade = clamp(1 - t / 1.7, 0, 1)
-    v.beam?.set(tmpA.set(f.x, TEMPEST_ORB + 12, f.z), tmpB.set(f.x, 0, f.z), LAST_BEAM * (0.35 + 0.65 * fade ** 0.6), fade ** 0.8, time)
+    v.beam?.set(tmpA.set(f.x, TEMPEST_ORB + 12, f.z), tmpB.set(f.x, 0, f.z), LAST_BEAM * (0.35 + 0.65 * fade ** 0.6), fade ** 0.8, time, fx.spill)
     if (t < 1.4 && v.tick3 > 0.05) {
       v.tick3 = 0
       if (boss) {
@@ -2372,7 +2386,7 @@ export class Fields {
     for (let i = 0; i < 2; i++) fx.bolt(sky, head, STORM.hex, { width: 0.8 - i * 0.2, life: 0.6, jag: 2.6, fork: 5, glow: 2.8 })
     fx.bolt(sky, head, 0xffffff, { width: 0.3, life: 0.4, jag: 1.4, glow: 3.2 })
     vfx.megabolt(ground, 3.4, { from: sky })
-    v.beam?.set(tmpA.set(f.x, TEMPEST_ORB + 12, f.z), tmpB.set(x, 0, z), LAST_BEAM, 1, 0)
+    v.beam?.set(tmpA.set(f.x, TEMPEST_ORB + 12, f.z), tmpB.set(x, 0, z), LAST_BEAM, 1, 0, fx.spill)
     // 閃光收斂在巨像身上（整個畫面亮一下由 afterglow 管，慢慢退）：大團的疊加光會把整個畫面洗成一片淡紫
     fx.flash(head, 18, 0xffffff, 0.08, 5)
     vfx.sprite(LOOK.zap, head.x, head.y, head.z, 0, 0, 0, 12, 22, 0.4, STORM.hot, STORM.mid)
@@ -2516,7 +2530,7 @@ export class Fields {
           if (!l.struck && clock >= f.t1 && (v.alive || l.due)) this.pierce(v, l, boss)
           // 槍桿外面那一層光：從還看得到的最後面到護手
           const rear = LANCE_TIP - length * show
-          if (show > 0.02 && rear < 0) l.beam.set(tmpA.copy(centre).addScaledVector(dir, rear), tmpB.copy(centre).addScaledVector(dir, 1.2), 1.35 + shot * 0.5, clamp(show * 4, 0, 1) * (l.struck ? 0.5 + 0.5 * v.fade : 1), time)
+          if (show > 0.02 && rear < 0) l.beam.set(tmpA.copy(centre).addScaledVector(dir, rear), tmpB.copy(centre).addScaledVector(dir, 1.2), 1.35 + shot * 0.5, clamp(show * 4, 0, 1) * (l.struck ? 0.5 + 0.5 * v.fade : 1), time, fx.spill)
           else l.beam.hide()
           if (l.struck) {
             while (l.after < LANCE_STAY && l.pulses < Math.floor(l.after / LANCE_PULSE)) this.pulse(v, l, ++l.pulses, boss)
@@ -2956,7 +2970,7 @@ export class Adds {
       v.shape.u.uTime.value = time
       v.shape.u.uProgress.value = 1 - left
       v.shape.u.uAlpha.value = born * 0.8
-      if (boss) v.tether.set(tmpA.set(a.x, v.crystal.position.y, a.z), boss.core, 0.1 + (1 - left) * 0.12, born * (0.25 + 0.35 * pulse), time)
+      if (boss) v.tether.set(tmpA.set(a.x, v.crystal.position.y, a.z), boss.core, 0.1 + (1 - left) * 0.12, born * (0.25 + 0.35 * pulse), time, this.fx.spill)
       if (Math.random() < 0.25) {
         this.fx.spark(a.x + rand(-1, 1), v.crystal.position.y + rand(-1.5, 1.5), a.z + rand(-1, 1), 0, rand(0.5, 2), 0, this.color, rand(0.15, 0.3), 0.8, 0, 0, 1.8)
       }

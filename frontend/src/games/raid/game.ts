@@ -3,10 +3,29 @@
 // 自己的角色在這裡照輸入跑（移動、跳、衝刺、施法），每秒送 20 次狀態給伺服器；
 // 別人的角色照收到的狀態推算；boss、地上的預告、場上的東西都照伺服器給的比賽時間畫。
 // 三種畫面：選單背景（四個流派對著巨像放法術）、選流派（自己的角色特寫）、對戰。
-import { Color, Group, NoToneMapping, PCFShadowMap, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
+import { Color, Group, NoToneMapping, PCFShadowMap, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLRenderer, type Object3D } from 'three'
 import { RaidAudio } from './audio'
-import { Boss, type BossInput } from './boss'
+import { Boss, bossSamples, FALL_TIME, type BossInput } from './boss'
+import {
+  behind,
+  BLAST_CRANE,
+  BLAST_PANEL,
+  BLAST_TITLE,
+  FALL,
+  FALL_CLOSE,
+  film,
+  LOST_PANEL,
+  LOST_TITLE,
+  SKIP_LOCK,
+  WAKE,
+  WAKE_END,
+  WAKE_EYES,
+  WAKE_HOME,
+  WAKE_ROAR,
+} from './cine'
+import { Colossus, type Detail } from './colossus'
 import { Fx, rand } from './fx'
+import { guessQuality } from './gpu'
 import { Input, type Controls, type PadAction } from './input'
 import {
   bodyFromState,
@@ -31,7 +50,9 @@ import {
   type TickEvent,
 } from './online'
 import { Post } from './post'
-import { HeroRig } from './rig'
+import { NO_MIRROR } from './mirror'
+import { HeroRig, heroSamples } from './rig'
+import { Spill } from './spill'
 import {
   ARENA,
   BLINK,
@@ -78,6 +99,12 @@ export type GameEvent =
   | { type: 'revive'; can: boolean }
   /** 用滾輪或兩指把鏡頭拉近、拉遠了：現在離角色幾公尺 */
   | { type: 'zoom'; dist: number }
+  /** 運鏡（開場、結尾）開始、結束：這段時間收起儀表、上下加黑邊 */
+  | { type: 'cine'; on: boolean }
+  /** 結尾的大字 */
+  | { type: 'title'; title: string; sub: string; won: boolean }
+  /** 結尾演完了（或跳過了）：可以出結算面板 */
+  | { type: 'finale' }
 
 export type Net = {
   state: (d: number[]) => void
@@ -164,21 +191,40 @@ type Seat = {
 
 type Num = { el: HTMLSpanElement; pos: Vector3; age: number; life: number; dx: number; dy: number; scale: number }
 
-const PRESETS: Record<Quality, { ratio: number; shadows: boolean; density: number }> = {
-  low: { ratio: 0.85, shadows: false, density: 0.55 },
-  medium: { ratio: 1.25, shadows: true, density: 0.8 },
-  high: { ratio: 2, shadows: true, density: 1 },
+/** 三檔畫質。`samples` 是反鋸齒每個像素取幾個樣（1080p 的內顯上，4 個要 8 毫秒）、`rich` 是地板倒影、接觸陰影和月亮的光束 */
+const PRESETS: Record<Quality, { ratio: number; shadows: boolean; density: number; samples: number; rich: boolean }> = {
+  low: { ratio: 0.85, shadows: false, density: 0.55, samples: 2, rich: false },
+  medium: { ratio: 1.25, shadows: true, density: 0.8, samples: 2, rich: false },
+  high: { ratio: 2, shadows: true, density: 1, samples: 4, rich: true },
 }
-/** 自動畫質：太慢時一步一步降（解析度、陰影、粒子） */
+/** 火光的光照圖一邊幾個像素（`spill.ts`） */
+const SPILL_SIZES: Record<Quality, number> = { low: 128, medium: 192, high: 256 }
+/** 換畫面時舊的角色、巨像留幾秒才收（見 `retire`） */
+const RETIRE = 2.5
+/** 巨像捏得多細 */
+const SCULPT: Record<Quality, Detail> = {
+  low: { size: 1024, directions: 96, depth: 512, fine: false, mesh: 0.55 },
+  medium: { size: 1024, directions: 160, depth: 1024, fine: true, mesh: 0.75 },
+  high: { size: 2048, directions: 256, depth: 1024, fine: true, mesh: 1 },
+}
+/** 自動畫質：太慢時一步一步降（倒影和接觸陰影、解析度、陰影、粒子，最後連泛光和反鋸齒都關掉） */
 const AUTO_STEPS = [
-  { res: 1, shadows: true, density: 1 },
-  { res: 0.85, shadows: true, density: 0.9 },
-  { res: 0.72, shadows: true, density: 0.75 },
-  { res: 0.72, shadows: false, density: 0.6 },
-  { res: 0.6, shadows: false, density: 0.45 },
+  { res: 1, shadows: true, density: 1, rich: true, bare: false },
+  { res: 1, shadows: true, density: 1, rich: false, bare: false },
+  { res: 0.85, shadows: true, density: 0.9, rich: false, bare: false },
+  { res: 0.72, shadows: true, density: 0.75, rich: false, bare: false },
+  { res: 0.72, shadows: false, density: 0.6, rich: false, bare: false },
+  { res: 0.6, shadows: false, density: 0.45, rich: false, bare: true },
 ]
+/** 吼叫的動作：先往胸口收幾秒、整個多長 */
+const ROAR_PULL = 0.26
+const ROAR_TIME = 1.75
+/** 跳過開場時鏡頭花幾秒回到自己背後 */
+const SKIP_BACK = 0.5
 const MARKS = 12
 const NUMBERS = 44
+/** 「早就過了」的比賽時間：倒數時的比賽時間是負的，用 0 的話會被當成還沒到 */
+const NEVER = -1e9
 /** 木樁模式：隔多久（毫秒）沒打到就算下一輪；「冷卻歸零」最快多久按一次（伺服器是 0.3 秒，留寬一點） */
 const TALLY_GAP = 5000
 const RESET_EVERY = 700
@@ -215,13 +261,6 @@ const INFERNO_HOLD = INFERNO_DELAY / 1000 - 1.1
 const SHOULDER = 0.95
 const EYE = 1.72
 
-function guessQuality(): Quality {
-  const coarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
-  const cores = navigator.hardwareConcurrency ?? 4
-  if (coarse) return cores >= 8 ? 'medium' : 'low'
-  return cores >= 8 ? 'high' : 'medium'
-}
-
 /** 每個流派的顏色、腳下法陣的多邊形有幾個邊 */
 const PAL: Record<ClassId, Palette> = { pyro: FIRE, cryo: FROST, storm: STORM, lumen: LIGHT }
 const SIDES: Record<ClassId, number> = { pyro: 5, cryo: 6, storm: 4, lumen: 8 }
@@ -247,11 +286,14 @@ export class RaidGame {
   private readonly camera = new PerspectiveCamera(FOV, 1, 0.15, 4200)
   private readonly post: Post
   private readonly tele: Tele
+  private readonly spill: Spill
   private world: World
   private readonly fx: Fx
   private readonly vfx: Vfx
   private readonly audio: RaidAudio
   private boss: Boss
+  /** 巨像的模型：開場做一次，每一場共用 */
+  private titan: Colossus
   private readonly hazards: Hazards
   private readonly fields: Fields
   private readonly adds: Adds
@@ -265,6 +307,8 @@ export class RaidGame {
   private time = 0
   private width = 1
   private height = 1
+  /** 橫放的手機把整個場景往上移幾個像素（`applyStage`） */
+  private lift = 0
   private disposed = false
 
   // 畫質
@@ -359,17 +403,33 @@ export class RaidGame {
   private bossHp = 1
   private bossStagger = 0
   private bossYaw = Math.PI
-  private staggerHint = 0
+  private staggerHint = NEVER
   private deadT = -1
-  /** 巨像倒下的演出：下一次爆炸是什麼時候、最後那一下炸了沒 */
+  /** 巨像倒下的演出：下一次爆炸是什麼時候、最後那一下炸了沒（炸之前先靜半秒） */
   private deathNext = 0
+  private deathHush = false
   private deathDone = false
+  /** 吼叫的動作還剩幾秒（開打、換階段） */
+  private roarT = 0
+  // 運鏡（cine.ts）：現在在演哪一段；鏡頭有幾成是運鏡的（開場演到最後慢慢變 0）；開場演到幾秒；按了跳過沒
+  private cine: 'wake' | 'end' | null = null
+  private cineK = 0
+  private cineT = 0
+  private cineSkip = false
+  /** 開場演到哪了：0 還在睡、1 眼睛亮了、2 吼過了 */
+  private wakeStep = 2
+  /** 打完了幾秒（不演或演完了是 -1）、炸開之後幾秒：都是真實的時間；鏡頭站在誰背後、從巨像的哪一邊拍、大字和歡呼做過了沒 */
+  private endT = -1
+  private blastT = 0
+  private endSeat = 0
+  private endSide = 1
+  private endStep = 0
   private markSeed = 0
   private markT = 0
   private lastAtk = 0
   private readonly atkInfo = new Map<number, { kind: AttackKind; hand: number }>()
   /** 灼燒、冰霜、感電、易傷、遲緩、雷印到什麼時候（比賽時間） */
-  private readonly statusUntil = [0, 0, 0, 0, 0, 0]
+  private readonly statusUntil = [NEVER, NEVER, NEVER, NEVER, NEVER, NEVER]
   private statusT = 0
   private pulse = 0
   private readonly bossInput: BossInput = {
@@ -383,6 +443,7 @@ export class RaidGame {
     zones: [],
     awake: 1,
     dead: -1,
+    roar: 0,
     chilled: false,
   }
 
@@ -415,6 +476,7 @@ export class RaidGame {
   private readonly v5 = new Vector3()
   private readonly v6 = new Vector3()
   private readonly v7 = new Vector3()
+  private readonly quat = new Quaternion()
   private readonly screen = { x: 0, y: 0 }
   private readonly heroSpots: { x: number; z: number }[] = []
 
@@ -423,10 +485,10 @@ export class RaidGame {
     this.emit = emit
     this.draw = draw
     this.setting = setting
-    this.quality = setting === 'auto' ? guessQuality() : setting
 
     const renderer = new WebGLRenderer({ antialias: false, powerPreference: 'high-performance' })
     this.renderer = renderer
+    this.quality = this.pickQuality(setting)
     // 色調對應在後製做（post.ts）
     renderer.toneMapping = NoToneMapping
     renderer.shadowMap.enabled = true
@@ -449,12 +511,14 @@ export class RaidGame {
 
     this.post = new Post(renderer)
     this.tele = new Tele(1024)
+    this.spill = new Spill(SPILL_SIZES[this.quality])
     this.world = new World(this.scene, renderer, this.quality, this.tele.texture)
     this.world.setPhase(1, true)
-    this.fx = new Fx(this.scene, 9000)
+    this.fx = new Fx(this.scene, 9000, this.spill)
     this.vfx = new Vfx(this.scene, this.fx, this.post, this.tele)
     this.audio = new RaidAudio(sound)
-    this.boss = new Boss(this.scene)
+    this.titan = new Colossus(renderer, this.world.maps, SCULPT[this.quality])
+    this.boss = new Boss(this.scene, this.titan)
     this.hazards = new Hazards(this.scene, this.tele, this.fx, this.vfx, this.post, this.audio)
     this.hazards.onNova = () => {
       this.pulse = 1
@@ -475,6 +539,7 @@ export class RaidGame {
       if (add !== null) hit.add = add
       this.pendingHits.push(hit)
     }
+    this.camera.layers.enable(NO_MIRROR)
     this.applyQuality()
     this.warm()
 
@@ -486,19 +551,20 @@ export class RaidGame {
   }
 
   /**
-   * 開場先把特效的著色器編好：第一次用到某個特效時才編的話，那一格會停一兩百毫秒（第一次放大招最明顯，一次用到好幾種）。
+   * 開場先把特效的著色器準備好（`prime`）：第一次用到某個特效時才編的話，那一格會停一兩百毫秒（第一次放大招最明顯，一次用到好幾種）。
    * 效果池裡的東西本來就在場景裡（藏著）；用到時才做的各拿一份樣本藏在場景裡一直留著（`Fields.samples`、`Spells.samples`）。
-   * 場景是畫進後處理的貼圖、預告畫進預告貼圖，所以也對著那兩張編（`Post.warm`、`Tele.warm`），編出來的版本才會一樣
+   * 場景、預告和光照圖各畫進不同的貼圖，所以各自對著自己那一張準備（`Post.warm`、`Tele.warm`、`Spill.warm`）
    */
   private warm() {
     const keep = new Group()
     keep.visible = false
-    keep.add(...this.fields.samples())
+    keep.add(...this.fields.samples(), ...bossSamples(), ...heroSamples())
     this.scene.add(keep)
     const shots = this.spells.samples()
     keep.add(...shots)
     this.post.warm(this.scene, this.camera)
     this.tele.warm(this.renderer)
+    this.spill.warm(this.renderer)
     // 彈的材質大家共用、一直都在：樣本編完放回備用的池子就好
     for (const node of shots) node.removeFromParent()
   }
@@ -549,8 +615,13 @@ export class RaidGame {
     return this.quality
   }
 
+  /** 「自動」是看顯示卡挑一檔 */
+  private pickQuality(setting: QualitySetting): Quality {
+    return setting === 'auto' ? guessQuality(this.renderer.getContext()) : setting
+  }
+
   setQuality(setting: QualitySetting) {
-    const next = setting === 'auto' ? guessQuality() : setting
+    const next = this.pickQuality(setting)
     this.setting = setting
     this.autoStep = 0
     if (next !== this.quality) {
@@ -560,6 +631,11 @@ export class RaidGame {
       this.world.dispose()
       this.world = new World(this.scene, this.renderer, next, this.tele.texture)
       this.world.setPhase(phase, true)
+      const old = this.titan
+      this.titan = new Colossus(this.renderer, this.world.maps, SCULPT[next])
+      this.boss.wear(this.titan)
+      old.dispose()
+      this.spill.resize(SPILL_SIZES[next])
     }
     this.applyQuality()
   }
@@ -572,7 +648,11 @@ export class RaidGame {
     this.renderer.shadowMap.enabled = shadows
     this.fx.density = preset.density * step.density
     this.applyPixelRatio()
-    this.post?.resize()
+    this.post.glow = !step.bare
+    this.post.samples = step.bare ? 0 : preset.samples
+    this.post.rich = preset.rich && step.rich
+    this.world.setMirror(preset.rich && step.rich)
+    this.post.resize()
   }
 
   private applyPixelRatio() {
@@ -604,8 +684,9 @@ export class RaidGame {
     cam.aspect = this.width / this.height
     const s = this.mode === 'battle' ? null : this.stage
     // 很矮的畫面（橫放的手機）：下面的血條和技能列會蓋住角色，對戰時整個場景往上移一點，
-    // 準星跟著移（raid.css 用 --r-lift）
-    const lift = this.mode === 'battle' && this.height < 520 ? Math.round(this.height * 0.1) : 0
+    // 準星跟著移（raid.css 用 --r-lift）；運鏡的時候沒有儀表，不用讓（`filmWake`）
+    const lift = this.mode === 'battle' && !this.view?.ended && this.height < 520 ? Math.round(this.height * 0.1) : 0
+    this.lift = lift
     if (s) cam.setViewOffset(this.width, this.height, this.width / 2 - (s.x + s.w / 2), 0, this.width, this.height)
     else if (lift) cam.setViewOffset(this.width, this.height, 0, lift, this.width, this.height)
     else cam.clearViewOffset()
@@ -624,6 +705,8 @@ export class RaidGame {
     this.slowT = this.slowSum = this.slowFrames = 0
     if (avg > 1 / 38 && this.autoStep < AUTO_STEPS.length - 1) {
       this.autoStep++
+      // 本來就沒有倒影可關的畫質，第一步等於沒降：直接到下一步
+      if (this.autoStep === 1 && !PRESETS[this.quality].rich) this.autoStep++
       this.applyQuality()
     }
   }
@@ -632,7 +715,7 @@ export class RaidGame {
 
   private setSeats(classes: ClassId[], place: (i: number) => [number, number, number]) {
     for (const s of this.seats) {
-      s.rig.dispose()
+      this.retire(s.rig.root, () => s.rig.dispose())
       s.ring.dispose()
     }
     this.seats = classes.map((cls, i) => {
@@ -674,22 +757,27 @@ export class RaidGame {
     this.vfx.clear()
     this.atkInfo.clear()
     this.pendingHits.length = 0
-    this.statusUntil.fill(0)
+    this.statusUntil.fill(NEVER)
     this.deadT = -1
     this.deathNext = 0
-    this.deathDone = false
+    this.deathHush = this.deathDone = false
+    this.roarT = 0
+    this.wakeStep = 2
+    this.endT = -1
+    this.roll(null)
     this.ultT = this.ultK = this.dimT = this.moodT = 0
     this.demoFields.length = 0
     this.actT = 2.5
-    this.staggerHint = 0
+    this.staggerHint = NEVER
     this.lastAtk = 0
     this.view = null
     this.net = null
     this.post.grey = 0
     this.audio.setMusic(false)
     this.audio.beam(0)
-    this.boss.dispose()
-    this.boss = new Boss(this.scene)
+    const boss = this.boss
+    this.retire(boss.group, () => boss.dispose())
+    this.boss = new Boss(this.scene, this.titan)
   }
 
   /** 選單的背景：四個流派站在場上對著巨像放法術，鏡頭慢慢繞 */
@@ -792,7 +880,9 @@ export class RaidGame {
     this.camNear = CAM_DIST
     this.bossHp = view.boss.hp
     this.bossStagger = view.boss.stagger
-    this.bossYaw = Math.PI
+    // 開打前牠面對出生點；已經打到一半的話下一則 tick 就會說牠面向哪裡
+    this.bossYaw = view.boss.atk?.yaw ?? 0
+    this.boss.face(this.bossYaw)
     this.world.setPhase(view.boss.phase, true)
     this.input.reset()
     this.input.capture = me !== null
@@ -802,7 +892,14 @@ export class RaidGame {
     this.setPhase(view.ended ? 'ended' : view.clock < 0 ? 'countdown' : 'battle')
     this.sync(view, viewAt, setup.names)
     for (const s of this.seats) s.rig.snap(s.down)
-    if (view.ended) this.deadT = view.won ? 10 : -1
+    if (view.ended) {
+      this.deadT = view.won ? 10 : -1
+      this.emit({ type: 'finale' })
+    } else if (view.clock < 0) {
+      // 開場從睡著的地方演起；晚進來的人（重新整理）從還沒過的地方接
+      this.wakeStep = view.clock < WAKE_EYES + 500 ? 0 : view.clock < WAKE_ROAR + 300 ? 1 : 2
+      if (this.wakeStep === 0 && !this.fx.calm) this.roll('wake')
+    }
     if (me === null) this.emit({ type: 'focus', seat: this.focus })
   }
 
@@ -857,7 +954,7 @@ export class RaidGame {
     this.bossHp = b.hp
     this.bossStagger = b.stagger
     const status = [b.burn, b.chill, b.shock, b.vuln, b.slow, b.mark]
-    status.forEach((left, i) => (this.statusUntil[i] = left !== null ? view.clock + left : 0))
+    status.forEach((left, i) => (this.statusUntil[i] = left !== null ? view.clock + left : NEVER))
     if (b.atk) {
       this.atkInfo.set(b.atk.id, { kind: b.atk.kind, hand: b.atk.hand })
       if (b.atk.id !== this.lastAtk) {
@@ -870,29 +967,84 @@ export class RaidGame {
       }
     }
     if (before && before.boss.phase !== b.phase) this.world.setPhase(b.phase)
+    if (view.ended) {
+      // 打完了：場上的東西在 `finish` 收掉，之後不再擺回來
+      if (this.phase !== 'ended') this.finish(view.won)
+      return
+    }
     this.hazards.sync(view.zones, (a) => this.atkInfo.get(a) ?? null, clock)
     this.fields.sync(view.fields, clock)
     this.adds.sync(view.adds)
-    if (view.ended && this.phase !== 'ended') this.finish(view.won)
   }
 
   private finish(won: boolean) {
     this.setPhase('ended')
+    this.applyStage()
     this.input.capture = this.input.scroll = false
     this.input.unlock()
     this.input.reset()
     this.hazards.clear()
+    this.fields.clear()
+    this.adds.clear()
     this.spells.clear()
     this.audio.setMusic(false)
     this.audio.beam(0)
+    this.ultT = this.ultK = 0
+    this.roll('end')
+    this.endT = this.blastT = 0
+    this.endStep = 0
+    // 鏡頭站在自己（觀戰的話是跟著的那個人）背後；自己倒著的話換一個還站著的
+    const from = this.me ?? this.focus
+    const up = this.seats.findIndex((s) => !s.down)
+    this.endSeat = this.seats[from]?.down && up >= 0 ? up : from
+    const b = this.seats[this.endSeat]?.body
+    if (b) this.endSide = wrapAngle(Math.atan2(b.x, b.z) - this.boss.yaw) < 0 ? -1 : 1
     if (won) {
+      // 最後一擊：整個畫面停住半秒，插一兩格黑白
       this.deadT = 0
-      this.adds.clear()
-      this.audio.victory()
+      const fx = this.fx
+      const post = this.post
+      fx.freeze(0.5, 0.05)
+      fx.shake(0.9)
+      post.ripple(this.boss.core, 40, 0.8, 1)
+      post.jolt(0.8, 0.6, this.boss.core)
+      if (!post.impact(0xffe9a8)) post.white(0.5)
+      this.darken(0.4, 1.6)
       this.audio.stagger()
+      this.audio.boom(0, 2.2)
     } else {
+      this.roarT = ROAR_TIME
       this.audio.defeat()
+      this.audio.roar(0.4)
     }
+  }
+
+  /** 開始（或停掉）一段運鏡，介面跟著收起來、擺回來 */
+  private roll(cine: 'wake' | 'end' | null) {
+    if (cine === this.cine) return
+    this.cine = cine
+    this.cineK = 1
+    this.cineSkip = false
+    this.emit({ type: 'cine', on: cine !== null })
+  }
+
+  /** 跳過正在演的運鏡（按了鍵、點了畫面） */
+  skip() {
+    if (this.cine === 'wake' && !this.cineSkip) {
+      this.cineSkip = true
+      this.emit({ type: 'cine', on: false })
+    } else if (this.cine === 'end' && this.endT > SKIP_LOCK) {
+      this.curtain()
+    }
+  }
+
+  /** 結尾演完了：鏡頭改成慢慢繞著巨像，換結算面板出場 */
+  private curtain() {
+    const cam = this.camera.position
+    this.endT = -1
+    this.orbit = Math.atan2(cam.x, cam.z)
+    this.roll(null)
+    this.emit({ type: 'finale' })
   }
 
   onEvent(e: RaidEvent) {
@@ -953,10 +1105,15 @@ export class RaidGame {
       }
       case 'phase': {
         this.world.setPhase(e.phase)
+        this.world.surge()
         this.audio.phaseShift()
         this.audio.setMusic(true, e.phase)
         this.pulse = 1
-        this.roarFx(e.phase)
+        // 先往胸口一收，再甩開手吼出來；玩家還在打，鏡頭只拉遠一點、不搶
+        this.roarT = ROAR_TIME
+        this.audio.roar(ROAR_PULL)
+        this.vfx.later(ROAR_PULL, () => this.roarFx(e.phase))
+        if (this.me !== null) this.ultT = Math.max(this.ultT, ULT_BACK + 1.1)
         this.emit({ type: 'banner', title: `第${['一', '二', '三'][e.phase - 1] ?? e.phase}階段・${PHASE_NAMES[e.phase - 1] ?? ''}`, sub: e.phase >= 3 ? '巨像陷入狂暴' : '巨像的攻勢變強了', tone: 'danger' })
         break
       }
@@ -1674,13 +1831,28 @@ export class RaidGame {
     const boss = this.boss
     const t = this.deadT
     const core = boss.core
-    if (t < 2.2) {
+    if (t < FALL_TIME) {
+      const left = FALL_TIME - t
       fx.rumble = Math.max(fx.rumble, 0.1 + t * 0.16)
-      if (t >= this.deathNext) {
+      if (left < 0.5) {
+        // 炸開前的半秒：爆炸停下來、周圍暗掉，光點全部往核心吸進去
+        if (!this.deathHush) {
+          this.deathHush = true
+          this.audio.implode()
+        }
+        this.darken(0.6, 0.12)
+        for (let i = 0; i < 5; i++) {
+          this.v7.set(rand(-1, 1), rand(-0.8, 1), rand(-1, 1)).normalize()
+          const q = rand(5, 14)
+          const v = -q / (left + 0.1)
+          fx.spark(core.x + this.v7.x * q, core.y + this.v7.y * q, core.z + this.v7.z * q, this.v7.x * v, this.v7.y * v, this.v7.z * v, 0xffe08a, rand(0.3, 0.7), left + 0.06, 0, 0, 2.6)
+        }
+      } else if (t >= this.deathNext) {
         this.deathNext = t + Math.max(0.09, 0.3 - t * 0.09)
         const at = boss.randomPoint(this.v6)
         const pal = Math.random() < 0.5 ? LIGHT : RUIN
-        vfx.blast(at, rand(1.8, 3.6), pal, { ground: false, smoke: Math.random() < 0.4, pillar: false })
+        // 特寫的時候鏡頭就在旁邊，炸小一點才不會整個畫面都是火
+        vfx.blast(at, this.endT >= 0 && this.endT < FALL_CLOSE ? rand(1, 1.9) : rand(1.8, 3.6), pal, { ground: false, smoke: Math.random() < 0.4, pillar: false })
         // 從核心射出來的一道光
         this.v7.set(rand(-1, 1), rand(-0.2, 1), rand(-1, 1)).normalize()
         vfx.pillar(core, { r0: 0.25, r1: 0.9, h0: 46, h1: 60, life: 0.7, pal: LIGHT, pow: 2.2, rag: 0.3, scroll: [0, 6], ends: [0, 0.5], dir: this.v7, fadeIn: 0.04 })
@@ -1690,11 +1862,13 @@ export class RaidGame {
     } else if (!this.deathDone) {
       this.deathDone = true
       const ground = new Vector3(0, 0.4, 0)
+      // 天空再暗一下子，這一炸才亮得起來
+      this.darken(0.45, 1.3)
       vfx.blast(core, 12, LIGHT, { ground: false, pillar: false, smoke: false })
-      vfx.blast(core, 7, RUIN, { ground: false, pillar: false })
+      vfx.blast(core, 7, FIRE, { ground: false, pillar: false })
       vfx.pop(core, 22, LIGHT, 0.6)
       vfx.wave(ground, 4, 56, 1.2, LIGHT, { height: 10, alpha: 0.75 })
-      vfx.later(0.16, () => vfx.wave(ground, 3, 44, 1.05, RUIN, { height: 6, alpha: 0.55 }))
+      vfx.later(0.16, () => vfx.wave(ground, 3, 44, 1.05, FIRE, { height: 6, alpha: 0.55 }))
       vfx.holy(ground, 6, { height: 90, life: 3.2, sigil: false })
       vfx.decal('sigil', 0, 0, 24, 5, LIGHT.hot, LIGHT.mid, { sides: 8, spin: 0.5, reveal: 0.8 })
       vfx.decal('scorch', 0, 0, 20, 30, RUIN.mid, RUIN.dark, { heat: 1.6 })
@@ -1707,7 +1881,7 @@ export class RaidGame {
       if (!post.impact(0xffe9a8)) post.white(0.6)
       post.white(0.5)
       fx.shake(1)
-      fx.freeze(0.9, 0.25)
+      fx.freeze(1.1, 0.22)
       fx.quake(0.8, 2.4)
       this.audio.boom(0, 2.6)
       this.audio.nova()
@@ -1722,6 +1896,16 @@ export class RaidGame {
 
   // ───────────────────────── 每一格 ─────────────────────────
 
+  /**
+   * 換畫面時舊的角色、巨像先離開場景，過一下子才真的收掉：新的那一份第一次畫的時候舊的還在，
+   * 同樣的著色器就直接拿來用（馬上收的話每次換畫面都要重編七、八個，那一格會停 100 毫秒以上）
+   */
+  private readonly retired: { left: number; dispose: () => void }[] = []
+  private retire(root: Object3D, dispose: () => void) {
+    root.removeFromParent()
+    this.retired.push({ left: RETIRE, dispose })
+  }
+
   private readonly frame = (at: number) => {
     if (this.disposed) return
     this.raf = requestAnimationFrame(this.frame)
@@ -1730,6 +1914,9 @@ export class RaidGame {
     const dt = clamp(raw, 0.001, 0.05)
     this.time += dt
     this.measure(raw)
+    // 開場的運鏡裡自己的角色還沒進到畫面：舊的那一份留到鏡頭拉回來再收
+    if (this.cine !== 'wake') for (const r of this.retired) r.left -= dt
+    while (this.retired.length && this.retired[0].left <= 0) this.retired.shift()!.dispose()
     const fx = this.fx
     const vfx = this.vfx
     const post = this.post
@@ -1749,8 +1936,10 @@ export class RaidGame {
     // 選單的背景自己演：時間照畫面的走
     const clock = battle ? (view.ended ? view.clock : this.clock.now()) : this.mode === 'preview' ? this.time * 1000 : 0
 
-    if (battle) this.stepBattle(dt, clock, view)
-    else if (this.mode === 'preview') this.stepPreview(dt, clock)
+    if (battle) {
+      this.stepBattle(dt, clock, view)
+      if (this.cine === 'wake') this.filmWake(dt, clock)
+    } else if (this.mode === 'preview') this.stepPreview(dt, clock)
     else this.stepShowroom(dt)
 
     // 角色
@@ -1776,6 +1965,8 @@ export class RaidGame {
       this.deathFx()
     }
     input.dead = this.deadT
+    this.roarT = Math.max(0, this.roarT - vdt)
+    input.roar = this.roarPose()
     this.boss.update(vdt, this.time, input)
 
     this.hazards.update(clock, vdt, this.time, this.deadT < 0 ? this.boss : null)
@@ -1816,7 +2007,8 @@ export class RaidGame {
     vfx.update(vdt)
     this.pulse = Math.max(this.pulse * Math.exp(-dt * 3), fx.trauma * 0.5)
     const dread = battle ? this.dread(view, clock) : 0
-    this.world.update(dt, this.time, cam, spots, this.pulse, dread, scale)
+    // `post.dim` 是上一格的：大招（自己的、場上正在演的）要周圍暗多少
+    this.world.update(dt, this.time, cam, spots, this.pulse, dread, scale, Math.min(1, post.dim * 2))
 
     post.hurt = Math.max(0, post.hurt - dt * 1.6)
     post.flash = Math.max(0, post.flash - dt * 1.8)
@@ -1836,6 +2028,9 @@ export class RaidGame {
     post.grey += (grey - post.grey) * (1 - Math.exp(-dt * 3))
 
     this.tele.render(this.renderer)
+    this.spill.render(this.renderer)
+    this.world.reflect(this.camera)
+    post.moon = this.world.moon
     post.render(this.scene, cam, this.time)
 
     this.audio.tick()
@@ -2015,8 +2210,8 @@ export class RaidGame {
             this.emit({ type: 'countdown', n })
             this.audio.count(false)
           }
-          if (n === 2) this.audio.phaseShift()
         }
+        this.stepWake(dt, clock)
       } else if (this.phase === 'countdown' || this.countN > 0) {
         const fresh = this.phase === 'countdown'
         this.countN = 0
@@ -2029,9 +2224,22 @@ export class RaidGame {
       }
     }
 
+    // 打完了：大家停下來、落到地上、轉過去看巨像
+    if (view.ended) {
+      for (const s of this.seats) {
+        const o = s.body
+        o.vx = o.vz = 0
+        o.dashing = o.reviving = o.aiming = false
+        o.vy = o.y > 0 ? o.vy - MOVE.gravity * dt : 0
+        o.y = Math.max(0, o.y + o.vy * dt)
+        o.grounded = o.y <= 0
+        if (!s.down) o.yaw = wrapAngle(o.yaw + wrapAngle(Math.atan2(-o.x, -o.z) - o.yaw) * Math.min(1, dt * 5))
+      }
+    }
+
     // 別人的角色
     this.seats.forEach((s, seat) => {
-      if (seat === this.me) return
+      if (seat === this.me || view.ended) return
       if (!s.down) s.remote.apply(s.body, clock, dt)
       else {
         s.body.vx = s.body.vz = 0
@@ -2048,7 +2256,7 @@ export class RaidGame {
     input.phase = b.phase
     input.exposed = b.exposed && live
     input.staggered = live && ((b.staggerUntil !== null && clock < b.staggerUntil) || clock < this.staggerHint)
-    if (b.staggerUntil === null && this.staggerHint - clock < 5500) this.staggerHint = 0
+    if (b.staggerUntil === null && this.staggerHint - clock < 5500) this.staggerHint = NEVER
     input.immune = live && (clock < 0 || (b.immune && view.clock >= 0))
     input.atk = live ? b.atk : null
     input.zones = live ? view.zones : []
@@ -2142,7 +2350,7 @@ export class RaidGame {
     const s = this.seats[this.focus] ?? this.seats[0]
     const b = s.body
     if (this.phase === 'ended') {
-      this.orbitBoss(dt)
+      this.stepEnding(dt)
       return
     }
     this.camYaw = wrapAngle(this.camYaw + wrapAngle(b.aimYaw - this.camYaw) * Math.min(1, dt * 4))
@@ -2168,14 +2376,150 @@ export class RaidGame {
     if (this.zoomT > 0 && (this.zoomT -= dt) <= 0) this.emit({ type: 'zoom', dist: this.zoom })
   }
 
+  /** 吼叫的動作做到哪了（`BossInput.roar`）：先收、甩開、慢慢放下來 */
+  private roarPose(): number {
+    if (this.roarT <= 0) return 0
+    const t = ROAR_TIME - this.roarT
+    return t < ROAR_PULL ? -1 : Math.min(1, (t - ROAR_PULL) / 0.12, this.roarT / 0.45)
+  }
+
+  /** 倒數的時候巨像醒過來：眼睛亮起來、身上的灰和碎石往下掉，快開打時吼一聲 */
+  private stepWake(dt: number, clock: number) {
+    const fx = this.fx
+    const vfx = this.vfx
+    const boss = this.boss
+    if (clock < WAKE_EYES) this.darken(0.3, 0.1)
+    if (this.wakeStep === 0 && clock >= WAKE_EYES) {
+      this.wakeStep = 1
+      this.audio.wake()
+      const eyes = this.v1.copy(boss.headPos)
+      eyes.x += Math.sin(boss.yaw) * 1.6
+      eyes.z += Math.cos(boss.yaw) * 1.6
+      fx.flash(eyes, 5, 0xffd890, 0.55, 1.6)
+      fx.light(eyes, 0xffd890, 120, 0.8, 20)
+      fx.quake(0.26, 2.6)
+      vfx.decal('sigil', 0, 0, 22, 5.5, LIGHT.hot, LIGHT.mid, { sides: 8, spin: 0.25, reveal: 1.4 })
+      vfx.dust(this.v2.set(0, 0.3, 0), 6, 7)
+    }
+    if (this.wakeStep === 1) {
+      // 醒來的路上一直掉灰塵和小石頭
+      this.statusT += dt
+      while (this.statusT > 0.045) {
+        this.statusT -= 0.045
+        const p = boss.randomPoint(this.v1)
+        if (Math.random() < 0.5) fx.debris(p, 1, 1.2, { size: rand(0.4, 0.9), color: 0x8f8a86, up: 0.1 })
+        fx.spark(p.x, p.y, p.z, rand(-0.4, 0.4), rand(-3, -1), rand(-0.4, 0.4), 0xffd9a0, rand(0.12, 0.3), rand(0.7, 1.3), 2, 0.6, 1.4)
+      }
+      if (clock >= WAKE_ROAR) {
+        this.wakeStep = 2
+        this.statusT = 0
+        this.roarT = ROAR_TIME
+        this.audio.roar(ROAR_PULL)
+        vfx.later(ROAR_PULL, () => {
+          const ground = new Vector3(0, 0.4, 0)
+          vfx.dust(ground, 8, 18)
+          fx.debris(ground, 34, 13, { size: 1.2 })
+          vfx.sparks(this.boss.core, 30, 22, LIGHT, 0.24, 0.3)
+          this.post.ripple(this.boss.core, 62, 1, 0.9)
+          this.post.jolt(0.5, 0.45, this.boss.core)
+          fx.shake(0.6)
+          fx.quake(0.45, 1.3)
+          this.pulse = 1
+        })
+      }
+    }
+  }
+
+  /** 開場的鏡頭：平常的鏡頭（自己背後）已經擺好了，這裡蓋過去；演到最後、或按了跳過，慢慢交還 */
+  private filmWake(dt: number, clock: number) {
+    const cam = this.camera
+    // 跳過之後停在那一格往回收，不然收到一半剛好碰到換鏡頭會跳一下
+    const t = (this.cineT = this.cineSkip ? this.cineT : clock / 1000)
+    const shown = this.cineK > 0.5 && !this.cineSkip
+    this.cineK = this.cineSkip ? this.cineK - dt / SKIP_BACK : 1 - clamp((t - WAKE_HOME) / (WAKE_END - WAKE_HOME), 0, 1)
+    // 拉到一半儀表就先擺回來，到自己背後時剛好可以動手
+    if (shown && this.cineK <= 0.5) this.emit({ type: 'cine', on: false })
+    if (this.cineK <= 0) {
+      this.cine = null
+      this.applyStage()
+      return
+    }
+    const k = this.cineK * this.cineK * (3 - 2 * this.cineK)
+    if (this.lift) cam.setViewOffset(this.width, this.height, 0, this.lift * (1 - k), this.width, this.height)
+    const home = this.v4.copy(cam.position)
+    const turn = this.quat.copy(cam.quaternion)
+    // 前兩個鏡頭照巨像面對的方向拍，最後一個往自己這邊拉
+    const fov = film(cam, WAKE, t, t < WAKE_HOME ? this.boss.yaw : Math.atan2(home.x, home.z))
+    cam.position.lerp(home, 1 - k)
+    cam.quaternion.slerp(turn, 1 - k)
+    this.fov = fov + (this.fov - fov) * (1 - k)
+    if (this.cineK >= 1) this.baseFov = this.lens(this.fov)
+    cam.updateMatrixWorld()
+  }
+
+  /**
+   * 打完了：先演完才輪到結算面板。打倒的話是特寫 → 低低地在自己背後看牠炸開 → 鏡頭升起來；全滅的話巨像吼一聲。
+   * 系統設定了「減少動態效果」就不切鏡頭，只慢慢繞
+   */
+  private stepEnding(dt: number) {
+    if (this.endT < 0) {
+      this.orbitBoss(dt)
+      return
+    }
+    this.endT += dt
+    if (this.deathDone) this.blastT += dt
+    const t = this.endT
+    const cam = this.camera
+    const won = this.deadT >= 0
+    const b = this.seats[this.endSeat]?.body
+    if (won && !this.fx.calm && b && t < FALL_CLOSE) {
+      this.fov = film(cam, FALL, t, this.boss.yaw, this.endSide)
+      this.baseFov = this.lens(this.fov)
+      cam.updateMatrixWorld()
+    } else if (won && !this.fx.calm && b && this.blastT < BLAST_CRANE) {
+      const r = Math.max(0.001, Math.hypot(b.x, b.z))
+      const want = 4.6 + r * 0.05
+      const back = this.clearBack(b.x, b.z, b.x / r, b.z / r, want)
+      // 炸開的那一下鏡頭被往後推
+      const kick = 1 - Math.exp(-this.blastT * 3.4)
+      const cut = t - dt < FALL_CLOSE
+      this.fov = behind(cam, b.x, b.z, back - (this.deathDone ? 0 : (t - FALL_CLOSE) * 0.5), 2.5 * Math.min(1, this.width / this.height / 1.3) * this.endSide, kick, t)
+      if (cut) {
+        this.baseFov = this.lens(this.fov)
+        // 牠最後可能在看別人，手會擋在臉前面：趁換鏡頭把牠整尊轉過來面對這邊
+        this.boss.turn(Math.atan2(b.x, b.z))
+      }
+      cam.updateMatrixWorld()
+      this.camTarget.set(0, 9, 0)
+      this.orbit = Math.atan2(cam.position.x, cam.position.z)
+    } else {
+      if (t - dt <= 0) this.orbit = Math.atan2(cam.position.x, cam.position.z)
+      this.orbitBoss(dt)
+    }
+    if (this.endStep === 0 && (won ? this.blastT > BLAST_TITLE : t > LOST_TITLE)) {
+      this.endStep = 1
+      this.emit(won ? { type: 'title', title: '討伐成功', sub: '渾天巨像倒下了', won } : { type: 'title', title: '討伐失敗', sub: '渾天巨像依然聳立', won })
+      if (won) {
+        this.audio.victory()
+        // 還站著的人舉起法杖
+        this.seats.forEach((s, i) => {
+          if (!s.down) this.vfx.later(i * 0.14, () => s.rig.cast('raise', 1.4))
+        })
+      }
+    }
+    if (won ? this.blastT > BLAST_PANEL : t > LOST_PANEL) this.curtain()
+  }
+
   /** 結算：鏡頭繞著巨像 */
   private orbitBoss(dt: number) {
     this.orbit += dt * 0.12
     const k = 1 - Math.exp(-dt * 1.5)
     const cam = this.camera
-    this.camTarget.lerp(this.v1.set(0, 7, 0), k)
+    // 牠還站著的話鏡頭放低、看高一點，整尊都在畫面裡
+    const stands = this.deadT < 0
+    this.camTarget.lerp(this.v1.set(0, stands ? 10.5 : 7, 0), k)
     const a = this.orbit
-    this.v2.set(Math.sin(a) * 34, 9, Math.cos(a) * 34)
+    this.v2.set(Math.sin(a) * (stands ? 38 : 34), stands ? 5 : 9, Math.cos(a) * (stands ? 38 : 34))
     cam.position.lerp(this.v2, k)
     cam.lookAt(this.camTarget)
     this.fov = 55
@@ -2340,15 +2684,16 @@ export class RaidGame {
     const color = CLASSES[s.cls].color
 
     if (this.phase === 'ended') {
-      b.vx = b.vz = 0
-      b.dashing = b.reviving = false
-      this.orbitBoss(dt)
+      this.stepEnding(dt)
       this.aimOn = 0
       return
     }
 
+    // 開場還在演：一動手就跳過（轉滑鼠不算）
+    if (this.cine === 'wake' && (c.fire || Math.hypot(c.strafe, c.forward) > 0.3 || this.actions.some((a) => a !== 'menu'))) this.skip()
+
     // 轉頭
-    if (!this.hold) {
+    if (!this.hold && (this.cine !== 'wake' || this.cineSkip)) {
       this.camYaw = wrapAngle(this.camYaw - this.lookDelta.x)
       this.camPitch = clamp(this.camPitch - this.lookDelta.y, -1.15, 1.3)
     }
@@ -2759,15 +3104,19 @@ export class RaidGame {
       s.ring.dispose()
     }
     this.seats = []
+    for (const r of this.retired) r.dispose()
+    this.retired.length = 0
     this.spells.dispose()
     this.hazards.dispose()
     this.fields.dispose()
     this.adds.dispose()
     this.boss.dispose()
+    this.titan.dispose()
     this.vfx.dispose()
     this.fx.dispose()
     this.world.dispose()
     this.tele.dispose()
+    this.spill.dispose()
     this.post.dispose()
     this.audio.dispose()
     this.renderer.dispose()
