@@ -1304,8 +1304,25 @@ GET  /api/games/lobby/{code}/ws?player=<id>&name=<暱稱>
   滾輪把鏡頭拉近拉遠、Tab 戰況、Esc 或 P 選單（選單開著時游標會放開）；木樁模式多了 T 冷卻歸零、1～4 換流派）、
   手機觸控（左邊搖桿、右邊拖曳轉視角、右邊兩根手指縮放調鏡頭遠近、開火鍵可以按著拖曳瞄準並稍微吸向目標）、遊戲手把都可以。
   直的手機會把視角拉寬；很矮的畫面（橫放的手機）對戰時整個場景往上移一點，下面的血條和技能列才不會蓋住角色。
-- 音效和三個階段的音樂用 Web Audio 即時合成（`audio.ts`），沒有音檔：爆炸、落雷、砸地都是「脆的一聲＋往下掉的低音＋悶響」疊起來的，
-  後面接一段合成出來的場地殘響。
+- **音效**是錄音加合成疊起來的。要有質感的（爆炸、雷、火、碎石、吼聲、風）是錄音，做成 87 個很短的 MP3（`sfx/種類-編號.mp3`，共 1.3 MB），
+  同一種有好幾個版本輪流播；胸口的低音、法術的魔法感、一路往上衝的嗡鳴、提示音和三個階段的音樂用 Web Audio 即時合成。
+  - `sfx.ts` 進到頁面後在背景抓音檔，還沒抓完的時候先只有合成的那幾層；關掉聲音的人一個都不會下載，也不會建立音訊。
+  - `audio.ts` 寫每一件事疊哪些聲音。爆炸照是什麼炸開的分成七種（`Blast`：火、冰、雷、光、石頭、流星、水晶）；揮手、砸地、流星在打下來之前先聽得到風聲，最大聲的那一刻對齊落地。
+  - `mixer.ts` 是混音台：每個聲音在場上都有位置，遠的小聲、悶、殘響多，左右照鏡頭的方向，在背後的再悶一點。
+    分成大場面、普通攻擊打中、小聲音（法術、腳步）、墊底（音樂、風）四條線，大場面來的時候後面三條讓開；隊友的法術當作再遠一點（`MATE`），
+    四個人一起打時重擊才跳得出來、也聽得出哪些是自己的。最後用限制器擋爆音；自己倒下時整個世界像隔著一層水。
+    火、龍捲、暴風雪這種一直響的（`sustain`）要一直呼叫才會繼續響，畫面停住聲音就跟著停。
+  - 要改音效：改 `frontend/scripts/raid-sfx.py` 裡的配方（剪哪一段錄音、變速、疊起來），在 `frontend/` 跑 `python scripts/raid-sfx.py <名字開頭>`
+    （需要 numpy 和 ffmpeg；原始錄音約 100 MB，第一次用到才下載，放在 `node_modules/.cache/raid-sfx/`）。
+
+音效的原始錄音都可以自由使用、修改和散布；要加新的來源時也只用公有領域或 CC0 的，這個 repo 是公開的，檔案放進來就等於再散布一次。
+
+| 來源 | 用在哪裡 | 授權 |
+| --- | --- | --- |
+| 美國國家公園管理局（National Park Service）的聲音庫：[全國](https://www.nps.gov/subjects/sound/gallery.htm)、[黃石](https://www.nps.gov/yell/learn/photosmultimedia/soundlibrary.htm)、[洛磯山](https://www.nps.gov/romo/learn/photosmultimedia/soundlibrary.htm)（錄音：Jennifer Jerrett、Dan Bergum、Shan Burson、J. Job 等人） | 雷、火、風、噴氣、槍砲聲，吼聲裡的灰熊、野牛和短吻鱷 | 公有領域 |
+| rubberduck 的六個音效包、Kenney 的 Impact Sounds（用 [CC0-Public-Domain-Sounds](https://github.com/lavenderdotpet/CC0-Public-Domain-Sounds) 的鏡像） | 爆炸、碎石、碎冰、怪物、敲擊、腳步 | CC0 |
+| Versilian Studios 的 [VSCO 2 CE](https://github.com/sgossner/VSCO-2-CE) 和 [VCSL](https://github.com/sgossner/VCSL) | 鑼、鐘、鈸、金屬、大鼓 | CC0 |
+| [wyzowl/sfx-kit](https://github.com/wyzowl/sfx-kit) | 重擊的低音、揮過去的風聲、亮晶晶的尾音 | CC0 |
 
 ### 遊戲狀態
 

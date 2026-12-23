@@ -2444,8 +2444,12 @@ export class HeroRig {
   private readonly tmpColor = new Color()
   private readonly tmp = new Vector3()
   private readonly seed = Math.random() * 100
+  /** 這一格有沒有一隻腳踩到地、有沒有落地（0～1 有多重）：`game.ts` 拿去出聲音 */
+  stepped = false
+  landed = 0
   // 動作的狀態
   private stride = 0
+  private steps = 0
   private pose: Pose | null = null
   private poseT = 0
   private poseHold = 0
@@ -2676,9 +2680,11 @@ export class HeroRig {
     }
     const turn = dt > 1e-4 ? clamp(wrapAngle(b.yaw - this.lastYaw) / dt, -8, 8) : 0
     this.lastYaw = b.yaw
+    this.landed = 0
     if (b.grounded && !this.wasGrounded && !down) {
       this.landT = 0
       this.landV = clamp(-this.lastVy / 14, 0.25, 1)
+      this.landed = this.landV
     }
     this.wasGrounded = b.grounded
     this.lastVy = b.vy
@@ -2692,6 +2698,10 @@ export class HeroRig {
     this.hurtT = Math.min(1, this.hurtT + dt * 3.5)
     this.stride += dt * speed * 2.3 * (backward ? -1 : 1) * (b.grounded ? 1 : 0.25)
     const ph = this.stride
+    // 騰空之後、站穩之前的那一刻腳跟著地；衝刺是用滑的，沒有腳步聲
+    const steps = Math.floor(ph / Math.PI + 0.25)
+    this.stepped = steps !== this.steps && running && !b.dashing
+    this.steps = steps
     const s = Math.sin(ph)
     const c = Math.cos(ph)
     const run = this.runK

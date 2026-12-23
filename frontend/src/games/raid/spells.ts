@@ -5,7 +5,7 @@
 // 冰河槍打中竄出一叢冰晶，貫星冰槍炸出一座冰山；落雷是天上劈下來的一道粗雷；聖光槍打中降下一道光柱。
 // 飛的時候後面有拖尾（fx.ts 的光帶），打中時的爆炸在 vfx.ts。
 import { AdditiveBlending, Color, Group, Mesh, OctahedronGeometry, ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial, Vector3, type Material, type Scene } from 'three'
-import type { RaidAudio } from './audio'
+import { MATE, type RaidAudio } from './audio'
 import type { Boss } from './boss'
 import { rand, type Fx, type Trail } from './fx'
 import type { Post } from './post'
@@ -336,7 +336,6 @@ export class Spells {
     // 天上劈下來的那一道，落點炸開一顆電光的球
     const at = b.copy(end)
     if (ground) at.y = 0.1
-    const d = at.distanceTo(fx.listener)
     vfx.thunder(at, 1.8, { shake: local ? 0.32 : 0.14, scar: ground })
     vfx.shock(at, { r0: 0.5, r1: 3.3, life: 0.42, pal: STORM, fill: 1, dome: ground, tile: 4, rise: 1.6, d0: 0.2, d1: 1.25, bump: 0.7, ease: 5 })
     // 打完留一根細細的光慢慢散掉
@@ -348,7 +347,7 @@ export class Spells {
       vfx.wave(at, 0.6, 6, 0.4, STORM, { height: 2.4 })
       fx.debris(at, 5, 7, { size: 0.8 })
     }
-    this.audio.thunder(d)
+    this.audio.thunder(at, true, local ? 0 : MATE)
     if (local) {
       this.post.jolt(0.22, 0.2, at)
       if (hit) fx.freeze(0.035)
@@ -496,7 +495,7 @@ export class Spells {
         vfx.flames(at, 16, 1.8, FIRE, 1.6, 10, ground ? 0.6 : 0.1)
         if (ground) vfx.decal('crack', at.x, at.z, 4.6, 8, FIRE.mid, FIRE.dark, { sides: 7, heat: 1.5 })
         else fx.debris(at, 7, 10, { size: 1 })
-        this.audio.boom(d, 1.5)
+        this.audio.boom(at, 1.5, 'fire', s.local ? 0 : MATE)
         if (s.local) {
           this.post.jolt(0.34, 0.24, at)
           fx.freeze(0.045)
@@ -516,7 +515,7 @@ export class Spells {
           vfx.wave(at, 0.8, 9, 0.5, FROST, { height: 2.6 })
         }
         this.post.ripple(at, 14, 0.4, 0.6)
-        this.audio.boom(d, 1.3)
+        this.audio.boom(at, 1.3, 'ice', s.local ? 0 : MATE)
         if (s.local) {
           this.post.jolt(0.26, 0.2, at)
           fx.freeze(0.04)
@@ -545,7 +544,7 @@ export class Spells {
         if (!(s.local && this.post.impact(0x9fe6ff))) this.post.glare(0x9fe6ff, 0.26 * near)
         fx.quake(0.5, 0.8, at)
         if (s.local || near > 0.5) fx.freeze(0.08)
-        this.audio.boom(d, 2.2)
+        this.audio.boom(at, 2.2, 'ice', s.local ? 0 : MATE)
         break
       }
       case 'spear': {
@@ -566,7 +565,7 @@ export class Spells {
         this.post.ripple(at, 12, 0.4, 0.5)
         fx.burst(at, 16, 0xfff3c0, { speed: 8, size: 0.22, life: 0.6, up: 2 })
         for (let i = 0; i < 10; i++) vfx.sprite(LOOK.petal, at.x, at.y, at.z, rand(-5, 5), rand(1, 7), rand(-5, 5), rand(0.28, 0.46), 0.16, rand(0.7, 1.2), LIGHT.hot, LIGHT.mid)
-        this.audio.boom(d, 1.1)
+        this.audio.boom(at, 1.1, 'light', s.local ? 0 : MATE)
         if (s.local) {
           this.post.jolt(0.2, 0.16, at)
           fx.freeze(0.03)
