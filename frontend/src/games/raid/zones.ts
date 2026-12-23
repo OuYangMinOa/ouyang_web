@@ -2676,21 +2676,25 @@ export class Fields {
                 vfx.frost(at, 2.4, { ground: false, spikes: 9, hold: 0.7 })
                 boss.flash(0.3)
               }
-              // 地上不停竄出一叢一叢的冰晶
+              // 地上不停竄出一叢一叢的冰晶；自己就站在裡面的話，避開腳邊（不然整個畫面都是冰）
+              const clear = (x: number, z: number) => Math.hypot(x - fx.listener.x, z - fx.listener.z) > 8
               const a = Math.random() * Math.PI * 2
               const r = rand(5.5, f.r - 1)
-              vfx.frost(tmpB.set(f.x + Math.cos(a) * r, 0.1, f.z + Math.sin(a) * r), rand(1.9, 2.7), { ground: true, spikes: 7, hold: 1.3 })
+              tmpB.set(f.x + Math.cos(a) * r, 0.1, f.z + Math.sin(a) * r)
+              if (clear(tmpB.x, tmpB.z)) vfx.frost(tmpB, rand(1.9, 2.7), { ground: true, spikes: 7, hold: 1.3 })
               // 天上掉下來的冰錐：插進地裡、碎掉
               const b2 = Math.random() * Math.PI * 2
               const r2 = rand(9, f.r + 3)
               const ix = f.x + Math.cos(b2) * r2
               const iz = f.z + Math.sin(b2) * r2
-              vfx.spike(ICE, tmpC.set(ix, 17, iz), DOWN, 17, 1.5, 0, 0.16, 0.3)
-              vfx.later(0.15, () => {
-                const hit = new Vector3(ix, 0.1, iz)
-                vfx.frost(hit, 3, { ground: true, spikes: 10, hold: 0.9 })
-                fx.debris(hit, 5, 8, { color: 0xcfeeff, size: 0.9 })
-              })
+              if (clear(ix, iz)) {
+                vfx.spike(ICE, tmpC.set(ix, 17, iz), DOWN, 17, 1.5, 0, 0.16, 0.3)
+                vfx.later(0.15, () => {
+                  const hit = new Vector3(ix, 0.1, iz)
+                  vfx.frost(hit, 3, { ground: true, spikes: 10, hold: 0.9 })
+                  fx.debris(hit, 5, 8, { color: 0xcfeeff, size: 0.9 })
+                })
+              }
             }
           }
           this.post.dim = Math.max(this.post.dim, 0.42 * v.fade)

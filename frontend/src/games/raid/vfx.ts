@@ -200,7 +200,9 @@ const spriteVertex = /* glsl */ `
     vNear = smoothstep( 0.7, 3.2, -mv.z );
     float cover = size * max( 1.0, iSize.z ) / max( -mv.z, 0.5 );
     float thin = min( 1.0, 0.55 / cover );
-    vNear *= mix( thin * thin, 1.0, min( 1.0, iMisc.y * 3.0 ) );
+    // 擋得住後面的（濃煙、爆炸）：一張就快佔滿畫面時變成半透明，貼著巨像打的人才看得到紅圈和自己
+    float solid = 1.0 - 0.72 * smoothstep( 0.85, 1.9, cover );
+    vNear *= mix( thin * thin, solid, min( 1.0, iMisc.y * 3.0 ) );
     gl_Position = projectionMatrix * mv;
   }
 `
@@ -1212,7 +1214,7 @@ export class Vfx {
       this.decals.push({ mesh, twin, u: material.uniforms, age: 0, life: 0, radius: 1, grow: 1, spin0: 0, spin: 0, heat: 0, reveal: 0, alpha: 1, pop: true })
     }
 
-    this.iceMaterial = iceMaterial({ near: [3.5, 10] })
+    this.iceMaterial = iceMaterial({ near: [4.5, 13] })
     this.ice = new InstancedMesh(theMagic().props.shard, this.iceMaterial, ICE_MAX)
     this.ice.instanceMatrix.setUsage(DynamicDrawUsage)
     this.ice.setColorAt(0, tint.setRGB(1, 1, 1))
