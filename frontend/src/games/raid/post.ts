@@ -208,10 +208,11 @@ const gradeFragment = /* glsl */ `
   #include <colorspace_pars_fragment>
   varying vec2 vUv;
   float gGlow;
-  // 場景（乘上接觸陰影；會發光的東西不受影響）加上暈開的光。場景的透明度是「這裡吃不吃暈開的光」（日蝕的圓盤不吃）
+  // 場景（乘上接觸陰影；會發光的東西不受影響）加上暈開的光。場景的透明度是記號：0～1 是「吃多少暈開的光」
+  // （日蝕的圓盤不吃），超過 1 的部分是「少吃多少接觸陰影」（角色是 2，完全不吃）
   vec3 finish( vec4 c, vec3 glow, float open ) {
     float lum = dot( c.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
-    return c.rgb * mix( 1.0, open, uAo * ( 1.0 - smoothstep( 0.7, 1.8, lum ) ) ) + glow * gGlow * mix( 0.18, 1.0, clamp( c.a, 0.0, 1.0 ) );
+    return c.rgb * mix( 1.0, open, uAo * ( 1.0 - smoothstep( 0.7, 1.8, lum ) ) * clamp( 2.0 - c.a, 0.0, 1.0 ) ) + glow * gGlow * mix( 0.18, 1.0, clamp( c.a, 0.0, 1.0 ) );
   }
   float hash( vec2 p ) {
     return fract( sin( dot( p, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
@@ -230,7 +231,8 @@ const gradeFragment = /* glsl */ `
         float dist = length( d );
         float x = ( dist - rp.z ) / ( 0.03 + rp.z * 0.16 );
         float wave = x * exp( -x * x * 1.6 );
-        uv -= d / max( dist, 0.0001 ) / vec2( uAspect, 1.0 ) * wave * rp.w * 0.075;
+        // 中心附近推得越來越少：每個方向都往外推一樣多的話，正中央會拉出一朵放射狀的花
+        uv -= d / max( dist, 0.06 ) / vec2( uAspect, 1.0 ) * wave * rp.w * 0.075;
       }
     }
     vec2 q = uv - 0.5;
@@ -659,6 +661,14 @@ export class Post {
     this.mood.lerp(this.moodWant, 1 - Math.exp(-dt * 4.5))
     this.moodWant.setRGB(1, 1, 1)
     for (const r of this.ripples) if (r.age < r.life) r.age += dt
+  }
+
+  /** 場景的著色器先送去編，不等它（`RaidGame` 還在等檔案的時候） */
+  ahead(scene: Scene, camera: Camera) {
+    const before = this.renderer.getRenderTarget()
+    this.renderer.setRenderTarget(this.target)
+    this.renderer.compile(scene, camera)
+    this.renderer.setRenderTarget(before)
   }
 
   /** 先把場景的著色器準備好（`RaidGame.warm`）：場景是畫進這張貼圖，不是直接畫到畫面上 */
