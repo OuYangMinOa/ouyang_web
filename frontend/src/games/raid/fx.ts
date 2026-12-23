@@ -1229,12 +1229,14 @@ const beamFragment = /* glsl */ `
     // 貼著鏡頭的那一段淡掉：光束掃過自己時不會整個畫面發白
     float near = 0.1 + 0.9 * smoothstep( 2.0, 14.0, vDepth );
     // 邊緣被雜訊咬成一絲一絲往前衝的火，越靠中間越實、越燙；不是一塊兩邊筆直的色板
-    float heat = body * 1.3 - ( 0.72 - n ) * uRag * 1.5;
-    float a = smoothstep( 0.0, 0.55, heat ) * ends * uAlpha * near;
+    float heat = body * 1.3 - ( 0.72 - n ) * uRag * 1.9;
+    float a = smoothstep( 0.0, 0.42, heat ) * ends * uAlpha * near;
+    // 光裡面一條一條往前竄的細絲
+    float thread = smoothstep( 0.075, 0.0, abs( texture2D( uNoise, nuv * vec2( 1.0, 0.62 ) + vec2( 0.21, - uTime * uFlow * 0.4 ) ).b - 0.5 ) ) * uRag;
     float top = max( uColor.r, max( uColor.g, uColor.b ) );
     vec3 hot = uColor * 1.3 + top * vec3( 0.34, 0.42, 0.1 ) + vec3( 0.0, 0.0, uColor.b * 0.5 );
-    vec3 col = mix( uColor * 0.55, uColor, smoothstep( 0.05, 0.4, heat ) );
-    col = mix( col, hot, smoothstep( 0.45, 1.15, heat ) * uRag );
+    vec3 col = mix( uColor * 0.26, uColor, smoothstep( 0.12, 0.78, heat ) );
+    col = mix( col, hot, clamp( smoothstep( 0.8, 1.5, heat ) + thread * 0.75 * smoothstep( 0.15, 0.7, body ), 0.0, 1.0 ) * uRag );
     gl_FragColor = vec4( col * a, a * uOcclude );
   }
 `
