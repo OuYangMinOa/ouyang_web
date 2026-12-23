@@ -343,11 +343,11 @@ export const TOOLS: ToolInfo[] = [
     id: 'fake-busy',
     name: '假裝很忙',
     icon: '👨‍💻',
-    blurb: '亂敲鍵盤就會冒出程式碼的駭客畫面、永遠編不完的程式、卡在 99% 的系統更新。',
+    blurb: '假的 Windows 複製檔案、自己寫程式的 Claude Code、滿牆圖表的戰情室，還有亂敲就冒出程式碼的駭客畫面。',
     tags: ['全螢幕', '老闆來了'],
     category: '上班摸魚',
     component: lazyPage(() => import('./fake-busy')),
-    keywords: '駭客 打字 hacker typer 更新畫面 編譯 偽裝 摸魚 螢幕',
+    keywords: '駭客 打字 hacker typer 更新畫面 編譯 偽裝 摸魚 螢幕 視窗 檔案複製 進度條 終端機 terminal AI 寫程式 Orca 代理 agent 儀表板 dashboard 圖表 資料分析 K線 地球',
     added: '2026-12-22',
   },
   {

@@ -1,0 +1,465 @@
+/* Claude Code 的終端機。字的大小由外層用 --cl-size、--cl-line 決定，Orca 那一幕的小窗格也用這一份 */
+.cl-term {
+  height: 100%;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: 8px 1ch 12px;
+  background: var(--claude-bg);
+  color: var(--claude-text);
+  font: var(--cl-size, 14px) / var(--cl-line, 19px) var(--mono);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  cursor: text;
+  scrollbar-width: thin;
+  scrollbar-color: var(--claude-rule) transparent;
+}
+/* 一個中文字佔兩格 */
+.cl-term .wide,
+.cl-tab .wide {
+  letter-spacing: calc(2ch - 1em);
+}
+.cl-term b {
+  font-weight: 700;
+}
+.cl-term .dim {
+  color: var(--claude-dim);
+}
+.cl-term .cl-glyph {
+  display: inline-block;
+  width: 1.7ch;
+  height: 1lh;
+  margin-left: -0.35ch;
+  vertical-align: top;
+  overflow: visible;
+  fill: currentColor;
+}
+
+.cl-welcome {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 2ch;
+  margin-bottom: 1lh;
+}
+.cl-term .cl-mascot {
+  grid-row: 1 / 4;
+  width: 9ch;
+  height: 3lh;
+  fill: var(--claude-clay);
+}
+
+.cl-row {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+  margin-bottom: 1lh;
+}
+.cl-user {
+  padding-right: 1ch;
+  background: var(--claude-mine);
+}
+.cl-user .cl-mark {
+  color: var(--claude-dim);
+}
+.cl-queued {
+  margin-bottom: 0;
+  color: var(--claude-dim);
+}
+.cl-row code {
+  color: var(--claude-note);
+  font: inherit;
+}
+
+.cl-result {
+  display: grid;
+  grid-template-columns: 3ch minmax(0, 1fr);
+  padding-left: 2ch;
+}
+.cl-term .cl-corner {
+  width: 1ch;
+  height: 1lh;
+  color: var(--claude-dim);
+}
+.cl-note {
+  margin: -1lh 0 1lh;
+}
+.cl-tool {
+  margin-bottom: 1lh;
+}
+.cl-tool > .cl-row {
+  margin-bottom: 0;
+}
+.cl-tool .cl-mark {
+  color: var(--claude-ok);
+}
+.cl-tool.bad .cl-mark,
+.cl-bad {
+  color: var(--claude-bad);
+}
+.cl-tool.run .cl-mark {
+  color: var(--claude-dim);
+  animation: cl-blink 1.2s steps(2, jump-none) infinite;
+}
+@keyframes cl-blink {
+  to {
+    opacity: 0;
+  }
+}
+
+.cl-diff > div {
+  display: grid;
+  grid-template-columns: 4ch 2ch minmax(0, 1fr);
+}
+.cl-diff > div > :first-child {
+  color: var(--claude-dim);
+  text-align: right;
+}
+.cl-diff > div > :nth-child(2) {
+  text-align: center;
+}
+.cl-diff code {
+  color: inherit;
+  font: inherit;
+}
+.cl-diff .add {
+  background: var(--claude-add);
+}
+.cl-diff .del {
+  background: var(--claude-del);
+}
+.cl-diff :is(.add, .del) > * {
+  color: var(--claude-text);
+}
+.cl-diff .add .mark {
+  background: var(--claude-add-word);
+}
+.cl-diff .del .mark {
+  background: var(--claude-del-word);
+}
+.cl-diff .c {
+  color: var(--code-comment);
+}
+.cl-diff .s {
+  color: var(--code-string);
+}
+.cl-diff .k {
+  color: var(--code-keyword);
+}
+.cl-diff .n {
+  color: var(--code-number);
+}
+.cl-diff .f {
+  color: var(--code-function);
+}
+.cl-diff .t {
+  color: var(--code-type);
+}
+
+.cl-busy {
+  margin-bottom: 1lh;
+}
+.cl-busy > .cl-row {
+  margin-bottom: 0;
+}
+.cl-busy .cl-mark {
+  color: var(--claude-clay);
+}
+.cl-term .cl-spin {
+  overflow: hidden;
+}
+.cl-spin g {
+  animation: cl-spin 1.44s steps(12) infinite;
+}
+@keyframes cl-spin {
+  to {
+    transform: translateX(-192px);
+  }
+}
+/* 一道亮光從字上面掃過去 */
+.cl-verb {
+  background: linear-gradient(100deg, var(--claude-clay) 42%, var(--claude-shimmer) 50%, var(--claude-clay) 58%) 100% 0 / 300% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: cl-shimmer 2.2s linear infinite;
+}
+@keyframes cl-shimmer {
+  to {
+    background-position: 0 0;
+  }
+}
+.cl-busy li {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+}
+.cl-busy .doing {
+  font-weight: 700;
+}
+.cl-busy .doing .cl-glyph {
+  color: var(--claude-clay);
+}
+.cl-busy .done {
+  color: var(--claude-dim);
+  text-decoration: line-through;
+}
+.cl-busy .done .cl-glyph {
+  color: var(--claude-ok);
+}
+
+.cl-input {
+  position: relative;
+  padding: 1lh 0;
+}
+/* 兩條橫線在那一格的正中間，跟真的 ─ 一樣 */
+.cl-input::before,
+.cl-input::after {
+  content: '';
+  position: absolute;
+  inset: 0.5lh 0 auto;
+  border-top: 1px solid var(--claude-rule);
+}
+.cl-input::after {
+  inset: auto 0 0.5lh;
+}
+.cl-input .cl-row {
+  min-height: 1lh;
+  margin-bottom: 0;
+}
+.cl-input textarea {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  padding: 1lh 1ch 1lh 2ch;
+  overflow: hidden;
+  opacity: 0;
+  /* 小於 16px 的話 iPhone 會自動放大整個畫面 */
+  font-size: 16px;
+  resize: none;
+  cursor: text;
+}
+.cl-caret {
+  background: var(--claude-text);
+  color: var(--claude-bg);
+}
+.cl-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 2ch;
+  margin-top: -0.5lh;
+  padding: 0 2ch;
+}
+.cl-term .cl-mode {
+  position: relative;
+  color: var(--claude-dim);
+  cursor: pointer;
+}
+/* 字只有一行高，按得到的範圍大一點 */
+.cl-mode::after {
+  content: '';
+  position: absolute;
+  inset: calc((1lh - 44px) / 2) -1ch;
+}
+.cl-term .cl-mode .cl-glyph {
+  width: 2ch;
+  margin: 0 1ch 0 0;
+}
+.cl-mode.edit {
+  color: var(--claude-auto);
+}
+.cl-mode.plan {
+  color: var(--claude-plan);
+}
+.cl-mode.bypass {
+  color: var(--claude-bad);
+}
+
+.cl-term .cl-menu {
+  margin-top: -0.5lh;
+}
+.cl-term .cl-menu button {
+  display: grid;
+  grid-template-columns: 14ch minmax(0, 1fr);
+  width: 100%;
+  padding: 0 2ch;
+  color: var(--claude-dim);
+  cursor: pointer;
+}
+.cl-term .cl-menu [data-on] {
+  color: var(--claude-note);
+}
+
+.cl-prompt.asking .cl-input {
+  padding-bottom: 0;
+}
+.cl-prompt.asking .cl-input::before {
+  border-color: var(--claude-note);
+}
+.cl-prompt.asking .cl-input::after,
+.cl-prompt.asking textarea {
+  display: none;
+}
+/* 焦點要留著收按鍵，不能 display: none */
+.cl-prompt.asking textarea {
+  display: block;
+  pointer-events: none;
+}
+.cl-ask {
+  padding: 0 1ch;
+}
+.cl-ask > b {
+  color: var(--claude-note);
+}
+.cl-term .cl-ask-what {
+  margin: 1lh 0;
+  padding-left: 2ch;
+}
+.cl-term .cl-ask-foot {
+  margin-top: 1lh;
+}
+.cl-term .cl-ask button {
+  display: block;
+  width: 100%;
+  cursor: pointer;
+}
+.cl-ask .cl-mark {
+  display: inline-block;
+  width: 2ch;
+}
+.cl-term .cl-ask [data-on],
+.cl-term .cl-ask [data-on] .dim {
+  color: var(--claude-note);
+}
+
+/* Windows 終端機的外框 */
+.cl-window {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--claude-bg);
+}
+.cl-window .cl-term {
+  flex: 1;
+  min-height: 0;
+}
+.cl-tabs {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  height: calc(40px + env(safe-area-inset-top, 0px));
+  padding-left: 8px;
+  background: var(--claude-frame);
+  color: var(--claude-text);
+  font: 12px/1 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft JhengHei UI', var(--sans);
+  user-select: none;
+}
+.cl-tab {
+  display: flex;
+  flex: 0 1 260px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 12px 0 10px;
+  border-radius: 8px 8px 0 0;
+  background: var(--claude-bg);
+}
+.cl-tab .wide {
+  letter-spacing: normal;
+}
+.cl-tab-title {
+  flex: 1;
+  overflow: hidden;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cl-tab > svg:last-child {
+  width: 9px;
+  height: 9px;
+}
+.cl-title-mark {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+.cl-title-mark.busy circle {
+  animation: cl-title 1s steps(1) infinite;
+}
+.cl-title-mark.busy circle:last-child {
+  animation-delay: -0.5s;
+}
+@keyframes cl-title {
+  50% {
+    opacity: 0;
+  }
+}
+.cl-tab-add {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 32px;
+  padding: 0 14px;
+  color: var(--claude-dim);
+  font-size: 18px;
+}
+.cl-controls {
+  display: flex;
+  height: 40px;
+  margin-left: auto;
+}
+.cl-controls > * {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 100%;
+}
+.cl-controls > button {
+  cursor: pointer;
+}
+.cl-controls > button:is(:hover, :focus-visible) {
+  background: var(--win-close);
+  color: var(--win-on-paper);
+}
+
+@media (min-width: 1700px) {
+  .cl-window {
+    --cl-size: 16px;
+    --cl-line: 21px;
+  }
+}
+@media (max-width: 640px) {
+  .cl-window {
+    --cl-size: 12px;
+    --cl-line: 17px;
+  }
+  .cl-controls > span,
+  .cl-tab-add {
+    display: none;
+  }
+  .cl-tab {
+    flex: 1;
+  }
+}
+/* 手指按的選項要夠高 */
+@media (pointer: coarse) {
+  .cl-term .cl-menu button,
+  .cl-term .cl-ask button {
+    min-height: 40px;
+    align-items: center;
+    padding-block: calc((40px - 1lh) / 2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cl-spin g,
+  .cl-verb,
+  .cl-tool.run .cl-mark,
+  .cl-title-mark.busy circle {
+    animation: none;
+  }
+  .cl-spin g {
+    transform: translateX(-64px);
+  }
+}

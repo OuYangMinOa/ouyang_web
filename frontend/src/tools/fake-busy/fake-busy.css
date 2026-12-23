@@ -26,10 +26,31 @@
 }
 
 .busy-full {
+  /* 網站的 --mono 最後接系統的等寬字，在 Windows 上中文會變成點陣的細明體。真的終端機是接正黑體 */
+  --mono: 'JetBrains Mono', 'Microsoft JhengHei UI', 'PingFang TC', 'Noto Sans TC', monospace;
   background: var(--crt-bg);
   color: var(--crt-text);
   font-family: var(--mono);
 }
+/* 模仿別的程式的畫面從零開始排，網站自己的按鈕、清單、標題樣式不能漏進去。優先權壓到最低，各個畫面才蓋得過；
+   input 要跟 App.css 的寫法一樣強，而且不能寫進同一個 :is()，那會讓按鈕也跟著變強 */
+:where(.busy-sham) :is(button, textarea),
+:where(.busy-sham) input:not([type='checkbox']) {
+  all: unset;
+  box-sizing: border-box;
+}
+:where(.busy-sham) :is(p, ul, ol, dl, dd, pre, code, h2, h3) {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  list-style: none;
+}
+:where(.busy-sham) svg {
+  display: block;
+  flex: none;
+}
+
 /* 太明顯會穿幫，平常幾乎看不到 */
 button.busy-close {
   opacity: 0.25;
@@ -38,6 +59,10 @@ button.busy-close {
 button.busy-close:hover,
 button.busy-close:focus-visible {
   opacity: 1;
+}
+/* 模仿的視窗自己的 ✕ 就是離開 */
+.busy-full:has(.sham-exit) > .busy-close {
+  display: none;
 }
 
 .busy-term {
@@ -148,45 +173,4 @@ button.busy-close:focus-visible {
     transform: translateY(-12px);
     opacity: 1;
   }
-}
-
-.busy-full.busy-copy {
-  display: grid;
-  place-items: center;
-  background: var(--bg);
-  color: var(--text-h);
-  font-family: var(--sans);
-}
-div.busy-copy.card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: min(460px, calc(100vw - 32px));
-  box-sizing: border-box;
-}
-.busy-copy svg {
-  width: 100%;
-  height: 90px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-}
-.busy-copy path {
-  fill: color-mix(in srgb, var(--ok) 45%, transparent);
-  stroke: var(--ok);
-  stroke-width: 0.3;
-}
-.busy-copy-bar {
-  height: 12px;
-  background: var(--cell);
-}
-.busy-copy-bar span {
-  display: block;
-  height: 100%;
-  background: var(--ok);
-}
-
-.busy-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
 }
