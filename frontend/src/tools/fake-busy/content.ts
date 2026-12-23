@@ -146,12 +146,3 @@ export const UPDATE_NOTES = [
   '正在說服最後一個檔案',
   '您可以先去倒杯水',
 ]
-
-const COPY_NAMES = [
-  '最終版.docx', '最終版_修改.docx', '最終版_真的最終.docx', '最終版_真的最終_給老闆.docx', '會議記錄(1).pdf', '新增資料夾(27)',
-  '報價單_v18.xlsx', '不要刪.zip', '未命名.psd', 'IMG_8842.HEIC', '備份的備份', 'node_modules', '客戶說改回第一版.ai', '2019 尾牙照片',
-]
-export const copyName = (n: number) => COPY_NAMES[n % COPY_NAMES.length]
-
-/** 剩餘時間永遠不準 */
-export const COPY_ETA = ['剩餘約 5 秒', '剩餘約 3 分鐘', '剩餘約 2 天', '剩餘約 12 秒', '正在計算剩餘時間…', '剩餘約 1 小時', '剩餘約 40 秒', '剩餘約 7 年', '即將完成', '剩餘約 25 分鐘']

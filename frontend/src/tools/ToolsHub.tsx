@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEven
 import { Link, useLocation, useNavigate } from 'react-router'
 import { useNavPins } from '../components/navPins'
 import { PinIcon } from '../components/SideNav'
+import { FROM_HUB, rememberHub } from './hubLink'
 import { recentTools } from './recent'
 import { CATEGORY_INFO, isNewTool, TOOL_CATEGORIES, TOOLS, type ToolCategory, type ToolInfo } from './registry'
 import { looksLikeKeys, searchTerms, searchTools, splitMatches } from './search'
@@ -12,7 +13,7 @@ const KeysHint = lazy(() => import('./zhuyin-rescue/KeysHint').catch(() => ({ de
 
 type Filter = { query: string; category: ToolCategory | null }
 
-/** 搜尋字和分類放在網址（?q=、?c=），從工具按上一頁回來還在，也能把連結傳給別人 */
+/** 搜尋字和分類放在網址（?q=、?c=），從工具回來還在，也能把連結傳給別人 */
 function readUrl(): Filter {
   const params = new URLSearchParams(window.location.search)
   return {
@@ -21,13 +22,11 @@ function readUrl(): Filter {
   }
 }
 
-// 直接改網址列，不經過路由：每打一個字都換頁的話，注音選字會被打斷
-function writeUrl({ query, category }: Filter) {
+function toSearch({ query, category }: Filter): string {
   const params = new URLSearchParams()
   if (query.trim()) params.set('q', query.trim())
   if (category) params.set('c', category)
-  const search = params.toString()
-  window.history.replaceState(window.history.state, '', `${window.location.pathname}${search ? `?${search}` : ''}`)
+  return params.size > 0 ? `?${params}` : ''
 }
 
 const toolPath = (tool: ToolInfo) => `/tools/${tool.id}`
@@ -45,10 +44,15 @@ export default function ToolsHub() {
   if (state.key !== key) setState({ key, ...readUrl() })
   const { query, category } = state
 
+  useEffect(() => rememberHub(toSearch({ query, category })), [query, category])
+
   function change(next: Filter) {
     setState({ key, ...next })
-    writeUrl(next)
+    // 直接改網址列，不經過路由：每打一個字都換頁的話，注音選字會被打斷
+    window.history.replaceState(window.history.state, '', window.location.pathname + toSearch(next))
   }
+
+  const open = (tool: ToolInfo) => navigate(toolPath(tool), { state: FROM_HUB })
 
   const terms = useMemo(() => searchTerms(query), [query])
   const found = useMemo(() => searchTools(TOOLS, query), [query])
@@ -77,7 +81,7 @@ export default function ToolsHub() {
 
   function onSearchKey(e: KeyboardEvent) {
     if (e.nativeEvent.isComposing) return
-    if (e.key === 'Enter' && searching && shown[0]) navigate(toolPath(shown[0]))
+    if (e.key === 'Enter' && searching && shown[0]) open(shown[0])
     if (e.key === 'Escape' && query) change({ query: '', category })
   }
 
@@ -110,7 +114,7 @@ export default function ToolsHub() {
     <div className="tools-hub" ref={topRef}>
       <header className="tools-head">
         <h1>小工具</h1>
-        <button type="button" className="secondary" onClick={() => navigate(toolPath(TOOLS[Math.floor(Math.random() * TOOLS.length)]))}>
+        <button type="button" className="secondary" onClick={() => open(TOOLS[Math.floor(Math.random() * TOOLS.length)])}>
           <span aria-hidden="true">🎲</span> 隨便開一個
         </button>
       </header>
@@ -205,7 +209,7 @@ function Marked({ text, terms }: { text: string; terms: readonly string[] }) {
 function ToolCard({ tool, terms, pinned, onPin }: { tool: ToolInfo; terms: readonly string[]; pinned: boolean; onPin: () => void }) {
   return (
     <li>
-      <Link to={toolPath(tool)} className="tool-card">
+      <Link to={toolPath(tool)} state={FROM_HUB} className="tool-card">
         <span className="tool-card-icon" aria-hidden="true">
           {tool.icon}
         </span>
@@ -249,7 +253,7 @@ function QuickRow({ label, icon, tools }: { label: string; icon: string; tools: 
         <span aria-hidden="true">{icon}</span> {label}
       </span>
       {tools.map((tool) => (
-        <Link key={tool.id} to={toolPath(tool)}>
+        <Link key={tool.id} to={toolPath(tool)} state={FROM_HUB}>
           <span aria-hidden="true">{tool.icon}</span> {tool.name}
         </Link>
       ))}

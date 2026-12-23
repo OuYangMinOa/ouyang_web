@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { Link } from 'react-router'
 import { useZhuyin } from '../kit/zhuyin'
+import { FROM_HUB } from '../hubLink'
 import { TOOLS } from '../registry'
 import { searchTools } from '../search'
 import { guessTyped } from './guess'
@@ -22,7 +23,7 @@ export default function KeysHint({ query, onPick }: { query: string; onPick: (te
       ) : (
         <>
           這串是「{guess}」，
-          <Link to="/tools/zhuyin-rescue" state={{ text: query }}>
+          <Link to="/tools/zhuyin-rescue" state={{ ...FROM_HUB, text: query }}>
             拿去注音救援
           </Link>
           。
