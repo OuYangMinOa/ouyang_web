@@ -631,6 +631,8 @@ type ZoneVis = {
   faller: Group | null
   ribbon: Trail | null
   fired: boolean
+  /** 打下來之前的風聲出過了 */
+  heard: boolean
   trail: number
   tick: number
   tick2: number
@@ -785,7 +787,7 @@ export class Hazards {
   }
 
   private make(zone: Zone, kind: AttackKind | null, hand: number, clock: number): ZoneVis {
-    const v: ZoneVis = { zone, kind, hand, shapes: [], meshes: [], beams: [], faller: null, ribbon: null, fired: false, trail: 0, tick: 0, tick2: 0 }
+    const v: ZoneVis = { zone, kind, hand, shapes: [], meshes: [], beams: [], faller: null, ribbon: null, fired: false, heard: false, trail: 0, tick: 0, tick2: 0 }
     // 太晚才看到的（重新整理、剛連上）：打下去的特效就不補了
     if (clock > zone.t1 + 300) v.fired = true
     const add = (mesh: Mesh) => {
@@ -936,6 +938,15 @@ export class Hazards {
               }
             }
           }
+          if (since < 0 && !v.heard && since > (v.kind === 'meteors' ? -800 : -420)) {
+            // 打下來之前先聽到：手掃過來、拍下來的風聲，流星往下掉的呼嘯
+            v.heard = true
+            const mid = z.k === 'sector' ? (z.r0 + z.r1) / 2 : 0
+            const yaw = z.k === 'sector' ? z.yaw : 0
+            const at = tmpA.set(z.x + Math.sin(yaw) * mid, 2, z.z + Math.cos(yaw) * mid)
+            if (v.kind === 'meteors') this.audio.fall(at, -since / 1000)
+            else if (v.kind !== 'bolts') this.audio.whoosh(at, -since / 1000)
+          }
           if (since >= 0 && !v.fired) {
             v.fired = true
             v.ribbon?.move(tmpA.set(z.x, 0.3, z.z))
@@ -985,7 +996,7 @@ export class Hazards {
                 tmpA.copy(fx.listener).setY(0.3)
                 fx.shake(0.42, tmpA)
                 this.post.jolt(0.2, 0.2, tmpA)
-                this.audio.sweep(0)
+                this.audio.tremor()
               }
             }
           }
@@ -1052,7 +1063,7 @@ export class Hazards {
             vfx.sparks(lens, 20, 16, RUIN, 0.24, 0.3)
             this.post.ripple(lens, 16, 0.5, 0.6)
             fx.shake(0.4, lens)
-            this.audio.boom(lens.distanceTo(fx.listener), 1.4)
+            this.audio.boom(lens, 1.4, 'fire')
           }
           if (clock > z.t2 + 250) this.remove(v)
           break
@@ -1158,7 +1169,6 @@ export class Hazards {
     const z = v.zone
     if (z.k === 'circle') {
       const at = tmpA.set(z.x, 0.3, z.z)
-      const d = at.distanceTo(fx.listener)
       const near = nearness(fx, at, 20)
       if (v.kind === 'slam') {
         // 天掌：地面被拍裂、一圈岩刺竄出來，塵土和碎石炸開
@@ -1177,14 +1187,14 @@ export class Hazards {
         post.ripple(at, z.r * 2.6, 0.5, 0.5 + near * 0.5)
         post.jolt(0.55 * near, 0.4 * near, at)
         if (near > 0.5) fx.freeze(0.07)
-        this.audio.slam(d)
+        this.audio.slam(at)
       } else if (v.kind === 'meteors') {
         vfx.blast(tmpB.set(z.x, 0.9, z.z), z.r * 0.62, RUIN, { ground: true, pillar: true, shake: 0.4 })
         fx.ring(at, 1, z.r * 1.3, 0.45, 0xff7a3a, { width: 0.3 })
         vfx.decal('crack', z.x, z.z, z.r, 7, RUIN.mid, RUIN.dark, { sides: 7, heat: 1.4 })
         fx.debris(at, 10, 9, { size: 1.2 })
         post.jolt(0.3 * near, 0.25 * near, at)
-        this.audio.boom(d, 1.6)
+        this.audio.boom(at, 1.6, 'meteor')
       } else {
         // 星矢：巨像頭上射下來的一道光柱
         const from = boss ? tmpB.copy(boss.headPos).setY(boss.headPos.y + 3) : tmpB.set(z.x, 30, z.z)
@@ -1192,7 +1202,7 @@ export class Hazards {
         vfx.pillar(tmpC.set(z.x, 0, z.z), { r0: z.r * 0.5, r1: z.r * 0.9, h0: 40, h1: 40, life: 0.42, pal: RUIN, pow: 1.8, rag: 0.7, cut: 0.34, tile: [2, 1.4], scroll: [0, 5], ends: [0, 0.5], fadeIn: 0.03, fadePow: 1.8, alpha: 0.8, occlude: 0.6 })
         vfx.blast(tmpC.set(z.x, 0.7, z.z), z.r * 0.5, RUIN, { ground: true, smoke: false, pillar: false, shake: 0.14 })
         fx.ring(at, 0.6, z.r * 1.25, 0.35, 0xffc060, { width: 0.26, glow: 2.6 })
-        this.audio.boom(d, 0.7)
+        this.audio.boom(at, 0.7, 'storm')
       }
     } else if (z.k === 'sector') {
       // 橫掃：一道弧形的斬擊貼著地面掃出去，沿路的地面炸起火、碎石和塵土
@@ -1231,7 +1241,7 @@ export class Hazards {
       fx.shake(0.55, at)
       post.ripple(at, z.r1 * 0.9, 0.5, 0.4 + near * 0.4)
       post.jolt(0.4 * near, 0.3 * near, at)
-      this.audio.sweep(at.distanceTo(fx.listener))
+      this.audio.sweep(at)
     } else if (z.k === 'ring') {
       const at = tmpA.set(z.x, 0.3, z.z)
       vfx.dust(at, 4, 14)
@@ -1243,7 +1253,7 @@ export class Hazards {
       fx.shake(0.55, at)
       fx.quake(0.35, 0.9, at)
       post.ripple(at, 20, 0.5, 0.5)
-      this.audio.slam(at.distanceTo(fx.listener) + 12)
+      this.audio.slam(at, 12)
     } else if (z.k === 'nova') {
       // 蝕：整個場地被一圈暗紅色的衝擊波吞掉，只有結界擋得住
       const core = new Vector3().copy(boss ? boss.core : tmpA.set(0, CORE_Y, 0))
@@ -1538,7 +1548,7 @@ export class Fields {
     if (!(near > 0.4 && post.impact(0xffb060))) post.glare(0xff8a30, 0.34 * near)
     if (near > 0.3) fx.freeze(0.1)
     fx.quake(0.7, 1.3, at)
-    this.audio.boom(at.distanceTo(fx.listener), 2.6)
+    this.audio.boom(at, 2.6, 'fire')
   }
 
   /**
@@ -1605,7 +1615,7 @@ export class Fields {
     this.vfx.sparks(gate, 30, 26, LIGHT, 0.28, 0.2)
     this.post.jolt(0.42 * near, 0.3 * near, l.to)
     fx.shake(0.45, l.to)
-    this.audio.gust(l.to.distanceTo(fx.listener))
+    this.audio.launch(gate)
   }
 
   /**
@@ -1656,7 +1666,7 @@ export class Fields {
     // 和槍垂直的那一圈只擴到巨像周圍：擴太大會從鏡頭旁邊掃過去，一道很亮的弧糊在畫面上
     fx.ring(core, 3, 22, 0.7, 0xffe9a8, { normal: dir, width: 0.5, glow: 3.2 })
     fx.ring(ground, 3, 66, 1.3, 0xffd070, { width: 0.5, glow: 3 })
-    this.audio.shockwave(core.distanceTo(fx.listener))
+    this.audio.shockwave(core)
     post.afterglow(0xffd890, 0.1 * near, 1.4)
     vfx.decal('crack', f.x, f.z, 15, 12, LIGHT.mid, LIGHT.dark, { sides: 9, heat: 1.6 })
     vfx.decal('sigil', f.x, f.z, 15, 2.2, LIGHT.hot, LIGHT.mid, { sides: 4, spin: 2, reveal: 0.1, alpha: 0.9 })
@@ -1678,7 +1688,7 @@ export class Fields {
     fx.quake(0.7, 1.3, core)
     boss?.flash(1)
     boss?.jolt(1, dir.x, dir.z)
-    this.audio.boom(core.distanceTo(fx.listener), 2.6)
+    this.audio.boom(core, 2.6, 'light')
     const start = Math.random() * 6.283
     for (let i = 0; i < 8; i++) {
       const a = start + (i / 8) * 6.283
@@ -1720,7 +1730,7 @@ export class Fields {
       vfx.blast(at, f.r * 0.7, FIRE, { ground: true, pillar: false, scorch: false, shake: 0.3 })
       vfx.flames(at, 20, 2.2, FIRE, f.r * 0.5, 9, 1)
       vfx.smoke(tmpB.set(f.x, 8, f.z), 8, 3, SMOKE, f.r * 0.6, 3)
-      this.audio.boom(at.distanceTo(fx.listener), 1.4)
+      this.audio.boom(at, 1.4, 'fire')
     } else if (v.kind === 'inferno') {
       // 焚天燒完：火牆往外倒、熄掉，剩一團往上冒的黑煙
       this.quench(v)
@@ -1729,7 +1739,7 @@ export class Fields {
       vfx.flames(at, 22, 2.4, FIRE, f.r * 0.8, 9, 1)
       vfx.smoke(tmpB.set(f.x, 6, f.z), 12, 4, SMOKE, f.r * 0.7, 4)
       fx.ring(at, f.r, f.r * 2.6, 0.8, 0xff8a30, { width: 0.3, glow: 2.6 })
-      this.audio.gust(at.distanceTo(fx.listener))
+      this.audio.gust(at)
     } else if (v.kind === 'tempest') {
       // 萬雷：伺服器在收掉的這一刻算最後那一道
       this.lastBolt(v, boss)
@@ -1747,7 +1757,7 @@ export class Fields {
       this.post.glare(0x9fe6ff, 0.22 * near)
       fx.quake(0.4, 0.7, at)
       boss?.flash(0.9)
-      this.audio.boom(at.distanceTo(fx.listener), 2)
+      this.audio.boom(at, 2, 'ice')
     } else if (v.kind === 'dome') {
       vfx.wave(tmpA.set(f.x, 0.2, f.z), f.r * 0.8, f.r * 1.8, 0.5, FROST, { height: 2.5, alpha: 0.4 })
       vfx.glints(tmpA.setY(2), 10, f.r, FROST, 0.9)
@@ -1775,7 +1785,7 @@ export class Fields {
     fx.shake(0.25 * k, l.to)
     boss?.flash(0.5 * k)
     boss?.jolt(0.3 * k, l.dir.x, l.dir.z)
-    this.audio.shockwave(l.to.distanceTo(fx.listener), 0.5 * k)
+    this.audio.shockwave(l.to, 0.5 * k)
   }
 
   /** 聖裁的光槍燒完的那一下：巨像身上最後炸開一朵聖光，一道光柱、一圈光往外推 */
@@ -1798,8 +1808,8 @@ export class Fields {
     this.post.ripple(at, 44, 0.7, 0.9)
     fx.shake(0.5, at)
     boss?.flash(0.8)
-    this.audio.shockwave(at.distanceTo(fx.listener), 0.8)
-    this.audio.boom(at.distanceTo(fx.listener), 1.6)
+    this.audio.shockwave(at, 0.8)
+    this.audio.boom(at, 1.6, 'light')
   }
 
   /**
@@ -1816,7 +1826,6 @@ export class Fields {
     const slam = INFERNO_DELAY / 1000
     const centre = tmpC.set(f.x, CORE_Y, f.z)
     const near = nearness(fx, centre, 40)
-    const d = centre.distanceTo(fx.listener)
     // 整個場地都燒起來：站得再遠也看得到（越近越強）
     const around = clamp(1.2 - Math.hypot(fx.listener.x - f.x, fx.listener.z - f.z) / 40, 0.45, 1)
     if (v.stage === 0) {
@@ -1838,8 +1847,8 @@ export class Fields {
         fx.shake(0.1 + i * 0.04, c)
         post.ripple(c, radius * 2.2, 0.4, 0.4)
         boss?.flash(0.2 + i * 0.05)
-        this.audio.stack(i, d)
-        if (i === rings - 1) this.audio.charge(d, Math.max(0.2, slam - s))
+        this.audio.stack(i, c)
+        if (i === rings - 1) this.audio.charge(c, Math.max(0.2, slam - s))
       }
       // 地上的法陣往上冒火星；火繞著疊起來的那一柱往上捲；已經亮起來的每一層，圓周上都在燒
       const top = v.step > 0 ? INFERNO_RINGS[v.step - 1][0] : HEAD_Y
@@ -2002,7 +2011,6 @@ export class Fields {
     const ground = new Vector3(f.x, 0.2, f.z)
     const core = new Vector3(f.x, CORE_Y, f.z)
     const near = nearness(fx, core, 34)
-    const d = core.distanceTo(fx.listener)
     // 砸下來的那一柱：外面一層往下灌的火、裡面白熱的芯
     vfx.pillar(tmpB.set(f.x, 0, f.z), { r0: INFERNO_WIDE * 0.9, r1: INFERNO_WIDE * 1.6, h0: INFERNO_SKY, h1: INFERNO_SKY, life: 0.9, pal: FIRE, pow: 1, rag: 1, cut: 0.42, tile: [4, 3], scroll: [0.5, -8], ends: [0, 0.25], fadeIn: 0.02, fadePow: 1.6, crisp: 1, occlude: 0.85 })
     vfx.pillar(tmpB, { r0: INFERNO_WIDE * 0.4, r1: INFERNO_WIDE * 0.6, h0: INFERNO_SKY, h1: INFERNO_SKY, life: 0.6, pal: WHITE_FIRE, pow: 2, rag: 0.4, scroll: [0, -12], ends: [0, 0.3], fadeIn: 0.02, fadePow: 1.4, alpha: 0.8 })
@@ -2033,8 +2041,8 @@ export class Fields {
     fx.quake(0.8, 1.6, core)
     boss?.flash(1)
     boss?.jolt(1.2, rand(-1, 1), rand(-1, 1))
-    this.audio.inferno(d)
-    this.audio.boom(d, 2.8)
+    this.audio.inferno(core)
+    this.audio.boom(core, 2.8, 'fire')
     this.ignite(v, clock)
   }
 
@@ -2065,7 +2073,8 @@ export class Fields {
     boss?.flash(0.55)
     boss?.jolt(0.2, rand(-1, 1), rand(-1, 1))
     fx.shake(0.18, p)
-    this.audio.blaze(p.distanceTo(fx.listener))
+    this.audio.flare(p)
+    this.audio.blaze(tmpB.set(f.x, 3, f.z), String(f.id))
   }
 
   /** 火龍收起來、灌下來的那道火藏起來（焚天燒完或被取消） */
@@ -2131,7 +2140,7 @@ export class Fields {
     this.vfx.sigil(guard, b.dir, (b.big ? 2.3 : 1.5) * b.size, life, FROST, { sides: 6, spin: b.big ? 2 : 5, reveal: 0.12 })
     this.fx.ring(guard, 0.4, b.big ? 9 : 3.2, 0.3, 0xbff4ff, { normal: b.dir, width: 0.26, glow: 3 })
     this.vfx.sparks(guard, b.big ? 24 : 6, b.big ? 14 : 7, FROST, 0.2, 0)
-    if (b.big) this.audio.charge(guard.distanceTo(this.fx.listener), life)
+    if (b.big) this.audio.charge(guard, life)
   }
 
   /** 永冬的冰劍：照排好的時間一把一把出現、往後拉、刺進去，插在巨像身上（跟著牠動）一直到暴風雪收掉 */
@@ -2203,7 +2212,6 @@ export class Fields {
     const f = v.field
     const back = new Vector3().copy(b.dir).negate()
     const entry = new Vector3().copy(tip).addScaledVector(back, b.big ? 4 : 2.4)
-    const d = entry.distanceTo(fx.listener)
     const near = nearness(fx, entry, 30)
     for (const o of v.blades) if (o !== b && o.struck) o.after = Math.min(o.after, 0.1)
     const spray = Math.round((b.big ? 40 : 12) * fx.density)
@@ -2219,7 +2227,7 @@ export class Fields {
       post.jolt(0.14 * near, 0.1 * near, entry)
       boss?.flash(0.45)
       boss?.jolt(0.3, b.dir.x, b.dir.z)
-      this.audio.sword(d)
+      this.audio.sword(entry)
       return
     }
     const ground = new Vector3(f.x, 0.2, f.z)
@@ -2239,8 +2247,8 @@ export class Fields {
     fx.quake(0.7, 1.3, entry)
     boss?.flash(1)
     boss?.jolt(1.2, rand(-1, 1), rand(-1, 1))
-    this.audio.sword(d, true)
-    this.audio.boom(d, 2.4)
+    this.audio.sword(entry, true)
+    this.audio.boom(entry, 2.4, 'ice')
   }
 
   /** 暴風雪收掉：插在巨像身上的冰劍全部碎掉 */
@@ -2290,7 +2298,7 @@ export class Fields {
       // 最後那一道之前停一下：一條細細的光從那團電指著巨像的頭
       v.stage = 1
       const orb = tmpA.set(f.x, TEMPEST_ORB, f.z)
-      this.audio.charge(orb.distanceTo(fx.listener), Math.max(0.15, (f.t1 - clock) / 1000))
+      this.audio.charge(orb, Math.max(0.15, (f.t1 - clock) / 1000))
       vfx.pillar(tmpB.set(f.x, HEAD_Y, f.z), { r0: 0.25, r1: 0.5, h0: TEMPEST_ORB - HEAD_Y, h1: TEMPEST_ORB - HEAD_Y, life: TEMPEST_HUSH / 1000, pal: STORM, pow: 2.4, rag: 0.6, ends: [0.1, 0.1], alpha: 0.6, fadeIn: 0.7, fadePow: 0.5 })
     }
     if (v.stage === 1 && v.tick3 > 0.03) {
@@ -2350,7 +2358,6 @@ export class Fields {
 
   /** 萬雷照時間劈下來的一道（`k` 0～1：第幾道，越後面越大） */
   private strike(v: FieldVis, k: number, boss: Boss) {
-    const fx = this.fx
     const vfx = this.vfx
     const f = v.field
     const to = boss.randomPoint(tmpA)
@@ -2362,7 +2369,7 @@ export class Fields {
     vfx.thunder(tmpC.set(f.x + Math.cos(a) * r, 0.1, f.z + Math.sin(a) * r), 1.1 + k * 0.4, { from })
     boss.flash(0.6)
     boss.jolt(0.22 + k * 0.1, rand(-1, 1), rand(-1, 1))
-    this.audio.thunder(to.distanceTo(fx.listener))
+    this.audio.thunder(to, true)
   }
 
   /** 萬雷最後那一道：從聚在巨像頭上的那團電直直劈穿牠、劈進地裡；很粗，閃很久，整個場地都在跳電 */
@@ -2380,7 +2387,6 @@ export class Fields {
     const head = new Vector3(x, HEAD_Y + 1.5, z)
     const ground = new Vector3(x, 0.1, z)
     const near = nearness(fx, head, 40)
-    const d = head.distanceTo(fx.listener)
     // 主幹：粗的是那根光柱（`v.beam`）；閃電本身不能太粗，光暈會把整個畫面糊成一片淡紫（量過：關掉閃電平均亮度從 142 掉到 107）。
     // 劈進地裡的那一段（落點的電球、牆、裂痕、往外爬的電弧）是 megabolt
     for (let i = 0; i < 2; i++) fx.bolt(sky, head, STORM.hex, { width: 0.8 - i * 0.2, life: 0.6, jag: 2.6, fork: 5, glow: 2.8 })
@@ -2416,7 +2422,7 @@ export class Fields {
         fx.bolt(sky, head, 0xffffff, { width: 0.22, life: 0.2, jag: 1.2, glow: 3.2 })
         fx.flash(head, 24, 0xb48cff, 0.3, 2.4, 0.3)
         fx.shake(0.35, head)
-        this.audio.thunder(d)
+        this.audio.thunder(head, true)
       })
     }
     post.ripple(head, 72, 1.1, 1)
@@ -2428,8 +2434,8 @@ export class Fields {
     fx.quake(0.9, 2.2, head)
     boss?.flash(1)
     boss?.jolt(1.4, rand(-1, 1), rand(-1, 1))
-    this.audio.crash(d)
-    this.audio.boom(d, 2.8)
+    this.audio.crash(head)
+    this.audio.boom(head, 2.8, 'storm')
   }
 
   update(clock: number, dt: number, time: number, boss: Boss | null) {
@@ -2636,6 +2642,7 @@ export class Fields {
             }
             vfx.decal('glow', f.x, f.z, f.r * 1.4, 0.5, FIRE.mid, FIRE.mid, { alpha: 0.45 * v.fade, pop: false })
             fx.light(tmpA.set(f.x, 2, f.z), 0xff6a20, 130 * v.fade, 0.4, 26)
+            if (v.alive) this.audio.blaze(tmpA, String(f.id), 0.6)
           }
           break
         }
@@ -2653,7 +2660,7 @@ export class Fields {
           this.post.tone(1.14, 0.93, 0.74, 0.7 * nearness(fx, at, 46) * v.fade)
           if (v.tick2 > 0.5 && v.alive) {
             v.tick2 = 0
-            this.audio.gust(at.distanceTo(fx.listener))
+            this.audio.twister(at, String(f.id))
             if (boss && Math.hypot(f.x - boss.core.x, f.z - boss.core.z) < f.r + 7) {
               const p = boss.randomPoint(tmpB)
               vfx.flames(p, 7, 1.7, FIRE, 1.2, 6, 0.6)
@@ -2702,6 +2709,7 @@ export class Fields {
             }
             if (v.tick2 > 0.4 && v.alive) {
               v.tick2 = 0
+              this.audio.blizzard(tmpA.set(f.x, 6, f.z), String(f.id))
               // 兩層反方向捲的雪牆
               vfx.pillar(tmpA.set(f.x, 0, f.z), { r0: f.r * 0.95, r1: f.r * 1.08, h0: 22, h1: 27, life: 1.1, pal: SNOWALL, pow: 0.5, rag: 1, cut: 0.52, tile: [3, 1], scroll: [1.1, 0.3], top: 1.4, ends: [0.03, 0.7], alpha: 0.4 * v.fade, fadeIn: 0.3, fadePow: 1 })
               vfx.pillar(tmpA, { r0: f.r * 0.5, r1: f.r * 0.62, h0: 16, h1: 22, life: 1.1, pal: SNOWALL, pow: 0.5, rag: 1, cut: 0.56, tile: [2, 1], scroll: [-1.5, 0.5], top: 1.7, ends: [0.03, 0.7], alpha: 0.28 * v.fade, fadeIn: 0.3, fadePow: 1 })
@@ -2893,7 +2901,7 @@ export class Adds {
     this.fx.debris(at, 14, 11, { color: 0xff8ae6, size: 0.9 })
     for (let i = 0; i < 16; i++) this.vfx.sprite(LOOK.shard, at.x, at.y + rand(-1, 1), at.z, rand(-10, 10), rand(0, 12), rand(-10, 10), rand(0.25, 0.5), 0.1, rand(0.6, 1.1), SHARD.hot, SHARD.mid)
     this.vfx.glints(at, 6, 2.4, SHARD, 0.9)
-    this.audio.crystal(at.distanceTo(this.fx.listener))
+    this.audio.crystal(at)
     this.remove(v)
   }
 
@@ -2910,7 +2918,7 @@ export class Adds {
         this.fx.bolt(at, boss.core, 0x8dffa0, { width: 0.3, life: 0.55, jag: 1.4, fork: 2, glow: 3 })
         this.vfx.pop(boss.core, 7.5, HEAL, 0.4)
       }
-      this.audio.boom(at.distanceTo(this.fx.listener), 1.8)
+      this.audio.boom(at, 1.8, 'shard')
       this.remove(v)
     }
   }

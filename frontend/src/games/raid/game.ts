@@ -4,7 +4,7 @@
 // 別人的角色照收到的狀態推算；boss、地上的預告、場上的東西都照伺服器給的比賽時間畫。
 // 三種畫面：選單背景（四個流派對著巨像放法術）、選流派（自己的角色特寫）、對戰。
 import { Color, Group, NoToneMapping, PCFShadowMap, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLRenderer, type Object3D } from 'three'
-import { RaidAudio } from './audio'
+import { MATE, RaidAudio } from './audio'
 import { Boss, bossSamples, FALL_TIME, type BossInput } from './boss'
 import {
   behind,
@@ -959,7 +959,7 @@ export class RaidGame {
       this.atkInfo.set(b.atk.id, { kind: b.atk.kind, hand: b.atk.hand })
       if (b.atk.id !== this.lastAtk) {
         this.lastAtk = b.atk.id
-        if (!first) this.audio.warn()
+        if (!first) this.audio.warn(this.boss.headPos, b.atk.kind)
         if (this.atkInfo.size > 60) {
           const oldest = this.atkInfo.keys().next().value
           if (oldest !== undefined) this.atkInfo.delete(oldest)
@@ -1011,7 +1011,7 @@ export class RaidGame {
       if (!post.impact(0xffe9a8)) post.white(0.5)
       this.darken(0.4, 1.6)
       this.audio.stagger()
-      this.audio.boom(0, 2.2)
+      this.audio.boom(null, 2.2, 'rock')
     } else {
       this.roarT = ROAR_TIME
       this.audio.defeat()
@@ -1287,14 +1287,14 @@ export class RaidGame {
       if (weight > 0 && from) this.boss.jolt(weight, -from.x, -from.z)
     }
     if (reaction !== undefined) {
-      this.audio.react()
+      this.audio.react(pos, mine ? 0 : MATE)
       this.reactFx(mark, pos, element, mine)
     } else if (mark === MARK.crit) {
       // 爆擊：雷行者的是一道落雷，聖詠者的是一道聖光，其他的是一圈炸開的光
       const pal = ELEMENTS[element] ?? LIGHT
       if (element === 2) {
         this.vfx.thunder(pos, 1.3, { shake: mine ? 0.24 : 0.08, scar: false })
-        this.audio.thunder(pos.distanceTo(this.fx.listener) + 14)
+        this.audio.thunder(pos, true, mine ? 14 : 14 + MATE)
       } else if (element === 3) {
         this.vfx.holy(pos, 1.2, { height: 38, life: 0.6, sigil: false })
         this.fx.ring(pos, 0.4, 4.6, 0.4, pal.hex, { face: true, width: 0.24, glow: 3 })
@@ -1431,10 +1431,9 @@ export class RaidGame {
     const spells = this.spells
     const pal = PAL[cls]
     const big = slot === 3
-    const far = local ? 0 : o.distanceTo(fx.listener)
     s.rig.cast(spell.pose, cls === 'pyro' && big ? INFERNO_HOLD : 0)
     s.rig.flare = slot === 0 ? 2 : 2.8
-    this.audio.cast(cls, slot, far)
+    this.audio.cast(cls, slot, local ? null : o)
     const bx = s.body.x
     const bz = s.body.z
     const feet = this.v5.set(bx, 0.25, bz)
@@ -1577,7 +1576,7 @@ export class RaidGame {
             }
             post.ripple(end, 14, 0.4, 0.7)
           })
-          this.audio.thunder(far)
+          this.audio.thunder(local ? null : to)
           if (local) {
             fx.recoil(0, 0.7)
             fx.shake(0.5)
@@ -1604,8 +1603,8 @@ export class RaidGame {
           post.glare(0xb898ff, 0.2 * near)
           fx.quake(0.35, 0.6, core)
           if (local) fx.freeze(0.05)
-          this.audio.thunder(d)
-          this.audio.boom(d, 1.8)
+          this.audio.thunder(core)
+          this.audio.boom(core, 1.8, 'storm')
         } else {
           // 萬雷：法杖往天上劈一道雷，整片天亮一下（烏雲、法陣和落雷由 zones.ts 照伺服器的時間畫）
           fx.bolt(o, this.v4.set(o.x * 0.5, 50, o.z * 0.5), def.color, { width: 0.4, life: 0.5, jag: 2, fork: 4, glow: 3.6 })
@@ -1756,8 +1755,8 @@ export class RaidGame {
         if (!(mine && post.impact(0xc8a8ff))) post.glare(0xc8a8ff, mine ? 0.26 : 0.1)
         if (mine) fx.freeze(0.07)
         fx.quake(0.4, 0.7, at)
-        this.audio.thunder(at.distanceTo(fx.listener))
-        this.audio.boom(at.distanceTo(fx.listener), 1.8)
+        this.audio.thunder(at)
+        this.audio.boom(at, 1.8, 'storm')
         return
       }
       default:
@@ -1857,7 +1856,7 @@ export class RaidGame {
         this.v7.set(rand(-1, 1), rand(-0.2, 1), rand(-1, 1)).normalize()
         vfx.pillar(core, { r0: 0.25, r1: 0.9, h0: 46, h1: 60, life: 0.7, pal: LIGHT, pow: 2.2, rag: 0.3, scroll: [0, 6], ends: [0, 0.5], dir: this.v7, fadeIn: 0.04 })
         fx.debris(at, 5, 10, { color: 0x8a8fa8, size: 1.2 })
-        this.audio.boom(at.distanceTo(fx.listener) + 6, 0.9 + t * 0.3)
+        this.audio.boom(at, 0.9 + t * 0.3, 'rock', 6)
       }
     } else if (!this.deathDone) {
       this.deathDone = true
@@ -1883,8 +1882,8 @@ export class RaidGame {
       fx.shake(1)
       fx.freeze(1.1, 0.22)
       fx.quake(0.8, 2.4)
-      this.audio.boom(0, 2.6)
       this.audio.nova()
+      this.audio.boom(null, 2.6, 'light')
     } else if (t < 7 && t >= this.deathNext) {
       // 之後好一陣子：光點和羽毛慢慢飄下來
       this.deathNext = t + 0.07
@@ -1949,6 +1948,14 @@ export class RaidGame {
       const b = s.body
       // 打中時的定格不停角色：身體照真實的時間在走，動作停下來的話看起來像卡住、在地上滑
       s.rig.update(dt, this.time, b, s.down, s.shield > 0)
+      // 腳步和落地：隊友的要在旁邊才聽得到
+      if (s.rig.stepped || s.rig.landed > 0) {
+        const at = seat === this.me ? null : this.v1.set(b.x, 0, b.z)
+        if (!at || at.distanceTo(this.camTarget) < 14) {
+          if (s.rig.landed > 0) this.audio.land(at, s.rig.landed)
+          else this.audio.footstep(at)
+        }
+      }
       spots.push(b)
       const ring = s.ring
       ring.mesh.position.set(b.x, 0, b.z)
@@ -2033,7 +2040,7 @@ export class RaidGame {
     post.moon = this.world.moon
     post.render(this.scene, cam, this.time)
 
-    this.audio.tick()
+    this.audio.tick(this.camTarget, cam, battle && !view.ended && (me?.down ?? false))
     this.audio.beam(this.hazards.humming)
     this.updateNumbers(dt)
     this.fillHud(clock, view)
