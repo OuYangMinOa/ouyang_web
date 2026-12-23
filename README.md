@@ -1262,7 +1262,7 @@ GET  /api/games/lobby/{code}/ws?player=<id>&name=<暱稱>
   再拼成每種元素打中時的一整套（`blast`、`frost`、`thunder`、`holy`）；砸地時竄出來的岩刺和飛起來的碎石共用 `rock.ts` 的石頭（剛迸出來時裂縫裡燒紅、一秒左右冷掉）。還有幾個大場面：蕈狀雲（`nuke`）、好幾道粗雷劈在同一點的天雷（`megabolt`）、
   一直轉到時間到為止的火龍捲（`twister`：三層套在一起的漏斗，火帶、碎石纏著往上繞）；`spells.ts`、`zones.ts`、`game.ts` 決定每一招什麼時候放哪些。
   看得出形狀的東西是立體的模型（`props.ts` 的材質和動法，`relics.ts` 的法器）：冰晶、冰槍、冰劍、燒紅的隕石、聖槍、聖裁的神槍、金剛杵、雷鼓、盾徽、光翼、蓮花、火龍。
-  這些模型和煙、爆炸、法陣的圖都是 `frontend/scripts/raid-magic/` 的程式做的（沒有用別人的素材），放在 `magic/`，跟角色一起在進頁面時下載（`assets.ts`；電腦約 4 MB，手機用長寬各一半的貼圖、檔名後面有 `-s`，約 2.6 MB）：
+  這些模型和煙、爆炸、法陣的圖都是 `frontend/scripts/raid-magic/` 的程式做的（沒有用別人的素材），放在 `magic/`，跟角色一起在進頁面時下載（`assets.ts`；電腦約 4.1 MB，手機用長寬各一半的貼圖、檔名後面有 `-s`，約 2.7 MB）：
   爆炸和蕈狀雲是真的算一次氣體燃燒、膨脹、捲起來、冷掉變煙，存成逐格圖；四個通道分開存火有多燙、上面和下面照到的光、多濃，所以能換成任何元素的顏色；
   六張法陣用向量畫好，存的是離線條多遠，放再大線都是利的。要改的話在 `frontend/` 跑 `python scripts/raid-magic/build.py [props circles puffs burst cloud]`
   （先 `pip install bpy numpy pillow pycairo numba scipy`；爆炸要算十幾分鐘，算過的留在 `node_modules/.cache/raid-magic/`）。
