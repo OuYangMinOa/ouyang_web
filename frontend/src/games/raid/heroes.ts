@@ -8,7 +8,7 @@ import {
   Vector3,
   type Texture,
 } from 'three'
-import { bytes, picture, retry, unpack } from './assets'
+import { bytes, picture, retry, small, unpack } from './assets'
 import type { ClassId } from './spec'
 
 const FILES = import.meta.glob<string>('./heroes/*', { eager: true, query: '?url&no-inline', import: 'default' })
@@ -127,11 +127,10 @@ let loading: Promise<void> | null = null
 /** 四個角色都讀進來。讀不到會再試兩次；還是不行就丟出錯誤，下次呼叫重新來過 */
 export function loadHeroes(): Promise<void> {
   loading ??= (async () => {
-    // 手機的記憶體少、畫面小：貼圖用一半大
-    const small = window.matchMedia('(pointer: coarse)').matches
+    const size = small()
     const one = (cls: ClassId) =>
       retry(async () => {
-        const [data, map, mask] = await Promise.all([bytes(url(`${cls}.bin`)), picture(url(`${cls}.webp`), { small, color: true }), picture(url(`${cls}-m.webp`), { small })])
+        const [data, map, mask] = await Promise.all([bytes(url(`${cls}.bin`)), picture(url(`${cls}${size}.webp`), true), picture(url(`${cls}-m.webp`))])
         MODELS.set(cls, parse(cls, data, map, mask))
       })
     await Promise.all((['pyro', 'cryo', 'storm', 'lumen'] as ClassId[]).filter((c) => !MODELS.has(c)).map(one))

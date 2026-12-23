@@ -314,7 +314,7 @@ function sigil(g: Pen) {
 }
 
 // 畫布上的線 → 刻痕邊緣的斜面、深度、發光（線的邊稍微化開，刻痕才有斜面）
-const cutFragment = /* glsl */ `
+export const cutFragment = /* glsl */ `
   varying vec2 vUv;
   uniform sampler2D tIn;
   const vec2 T = vec2( ${(1 / WIDTH).toFixed(8)}, ${(1 / HEIGHT).toFixed(8)} );

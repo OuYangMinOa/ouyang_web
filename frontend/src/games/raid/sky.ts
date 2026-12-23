@@ -455,6 +455,9 @@ const seaFragment = /* glsl */ `
   }
 `
 
+/** 天空和雲海的貼圖用到的著色器（`paintAhead`） */
+export const SKY_PAINT = [bankFragment(false), bankFragment(true), slopeFragment, veilFragment, moonFragment, puffTileFragment, puffSlopeFragment]
+
 /** 島下面的雲海 */
 export class CloudSea {
   readonly mesh: Mesh

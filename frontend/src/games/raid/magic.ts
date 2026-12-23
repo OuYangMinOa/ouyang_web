@@ -1,7 +1,7 @@
 // 技能特效的素材（`scripts/raid-magic/` 產生 `magic/*`）：法陣、爆炸的逐格圖、煙團、立體的道具。
 // 跟角色的模型一起在進頁面時下載，遊戲等它們讀完才開始。
 import { BufferAttribute, BufferGeometry, ClampToEdgeWrapping, type Texture } from 'three'
-import { bytes, picture, retry, unpack } from './assets'
+import { bytes, picture, retry, small, unpack } from './assets'
 
 const FILES = import.meta.glob<string>('./magic/*', { eager: true, query: '?url&no-inline', import: 'default' })
 const url = (name: string) => FILES[`./magic/${name}`]
@@ -44,14 +44,14 @@ let loading: Promise<void> | null = null
 
 export function loadMagic(): Promise<void> {
   loading ??= (async () => {
-    const small = window.matchMedia('(pointer: coarse)').matches
+    const size = small()
     const image = (name: string) =>
       retry(async () => {
-        const map = await picture(url(`${name}.webp`), { small })
+        const map = await picture(url(`${name}.webp`))
         map.wrapS = map.wrapT = ClampToEdgeWrapping
         return map
       })
-    const [circles, burst, cloud, puffs, props] = await Promise.all([image('circles'), image('burst'), image('cloud'), image('puffs'), retry(async () => parse(await bytes(url('props.bin'))))])
+    const [circles, burst, cloud, puffs, props] = await Promise.all([image(`circles${size}`), image(`burst${size}`), image(`cloud${size}`), image('puffs'), retry(async () => parse(await bytes(url('props.bin'))))])
     magic = { circles, burst, cloud, puffs, props }
   })().catch((e: unknown) => {
     loading = null

@@ -662,6 +662,14 @@ export class Post {
     for (const r of this.ripples) if (r.age < r.life) r.age += dt
   }
 
+  /** 場景的著色器先送去編，不等它（`RaidGame` 還在等檔案的時候） */
+  ahead(scene: Scene, camera: Camera) {
+    const before = this.renderer.getRenderTarget()
+    this.renderer.setRenderTarget(this.target)
+    this.renderer.compile(scene, camera)
+    this.renderer.setRenderTarget(before)
+  }
+
   /** 先把場景的著色器準備好（`RaidGame.warm`）：場景是畫進這張貼圖，不是直接畫到畫面上 */
   warm(scene: Scene, camera: Camera) {
     prime(this.renderer, scene, camera, this.target)

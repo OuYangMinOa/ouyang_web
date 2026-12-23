@@ -51,8 +51,10 @@ import {
 } from './online'
 import { Post } from './post'
 import { NO_MIRROR } from './mirror'
+import { cutFragment } from './ornament'
 import { canopy, crest, Drums, wings } from './relics'
 import { HeroRig, heroSamples } from './rig'
+import { SKY_PAINT } from './sky'
 import { Spill } from './spill'
 import {
   ARENA,
@@ -76,6 +78,7 @@ import {
   type Quality,
 } from './spec'
 import { Spells } from './spells'
+import { paintAhead, STONE_PAINT } from './stone'
 import { ELEMENTS, FIRE, FROST, HEAL, LIGHT, LOOK, RUIN, SMOKE, STEAM, STORM, VOID, Vfx, type Palette } from './vfx'
 import { BLOCKERS, World } from './world'
 import { Adds, Fields, Hazards, Tele, type Shape } from './zones'
@@ -288,15 +291,16 @@ export class RaidGame {
   private readonly spill: Spill
   private world: World
   private readonly fx: Fx
-  private readonly vfx: Vfx
+  private vfx!: Vfx
   private readonly audio: RaidAudio
   private boss: Boss
   /** 巨像的模型：開場做一次，每一場共用 */
   private titan: Colossus
-  private readonly hazards: Hazards
-  private readonly fields: Fields
-  private readonly adds: Adds
-  private readonly spells: Spells
+  // 這幾樣和 `vfx` 要用到下載的模型和貼圖，`begin` 才做
+  private hazards!: Hazards
+  private fields!: Fields
+  private adds!: Adds
+  private spells!: Spells
   private readonly layer: HTMLDivElement
   private readonly numbers: Num[] = []
   private lane = 0
@@ -483,6 +487,10 @@ export class RaidGame {
   /** 角色的補光：跟著場景的天光走 */
   private readonly heroLight = new Color(0.2, 0.21, 0.25)
 
+  /**
+   * 開場分兩段做：這裡蓋場景和巨像、把它們的著色器送去編，都用不到下載的檔案，所以可以跟下載同時進行；
+   * 角色和特效的檔案都到了（`loadHeroes`、`loadMagic`）再叫 `begin` 做完剩下的，開始畫
+   */
   constructor(host: HTMLElement, emit: (e: GameEvent) => void, draw: (f: HudFrame) => void, sound: boolean, setting: QualitySetting) {
     this.host = host
     this.emit = emit
@@ -515,13 +523,25 @@ export class RaidGame {
     this.post = new Post(renderer)
     this.tele = new Tele(1024)
     this.spill = new Spill(SPILL_SIZES[this.quality])
+    const painted = paintAhead(renderer, [...STONE_PAINT, ...SKY_PAINT, cutFragment])
     this.world = new World(this.scene, renderer, this.quality, this.tele.texture)
     this.world.setPhase(1, true)
     this.fx = new Fx(this.scene, 9000, this.spill)
-    this.vfx = new Vfx(this.scene, this.fx, this.post, this.tele)
     this.audio = new RaidAudio(sound)
     this.titan = new Colossus(renderer, this.world.maps, SCULPT[this.quality])
+    painted()
     this.boss = new Boss(this.scene, this.titan)
+    this.camera.layers.enable(NO_MIRROR)
+    this.applyQuality()
+    this.post.ahead(this.scene, this.camera)
+    this.input.attach(renderer.domElement)
+    this.observer = new ResizeObserver(() => this.resize())
+    this.observer.observe(host)
+  }
+
+  /** 開場的後半段：特效、法術、四個角色，把所有的著色器準備好，開始畫 */
+  begin() {
+    this.vfx = new Vfx(this.scene, this.fx, this.post, this.tele)
     this.hazards = new Hazards(this.scene, this.tele, this.fx, this.vfx, this.post, this.audio)
     this.hazards.onNova = () => {
       this.pulse = 1
@@ -542,14 +562,9 @@ export class RaidGame {
       if (add !== null) hit.add = add
       this.pendingHits.push(hit)
     }
-    this.camera.layers.enable(NO_MIRROR)
-    this.applyQuality()
-    this.warm()
-
-    this.input.attach(renderer.domElement)
-    this.observer = new ResizeObserver(() => this.resize())
-    this.observer.observe(host)
+    // 四個角色先站上場再準備：他們的著色器才會跟大家一起編，不用等第一格畫面時一個一個來
     this.preview()
+    this.warm()
     this.raf = requestAnimationFrame(this.frame)
   }
 
@@ -3135,14 +3150,17 @@ export class RaidGame {
     this.seats = []
     for (const r of this.retired) r.dispose()
     this.retired.length = 0
-    this.spells.dispose()
-    this.hazards.dispose()
-    this.fields.dispose()
-    this.adds.dispose()
+    // 檔案還沒到就離開頁面：後半段（`begin`）的東西都還沒做
+    if (this.vfx) {
+      this.spells.dispose()
+      this.hazards.dispose()
+      this.fields.dispose()
+      this.adds.dispose()
+      this.vfx.dispose()
+    }
     this.drums?.dispose()
     this.boss.dispose()
     this.titan.dispose()
-    this.vfx.dispose()
     this.fx.dispose()
     this.world.dispose()
     this.tele.dispose()

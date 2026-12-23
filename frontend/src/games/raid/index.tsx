@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 import { lobbyPath, useLobby } from '../lobby/useLobby'
 import { load, save } from '../shared/storage'
 import { useParty } from '../shared/useParty'
+import { progress } from './assets'
 import { CAM_DIST, RaidGame, type GameEvent, type HudFrame, type Phase, type QualitySetting } from './game'
 import { loadHeroes } from './heroes'
 import { loadMagic } from './magic'
@@ -35,6 +36,8 @@ export default function Raid() {
   const frames = useRef<((f: HudFrame) => void) | null>(null)
   /** 3D 畫面做好了沒（做好之前蓋著「載入中」；底下用到遊戲的 effect 等它好了再跑一次） */
   const [ready, setReady] = useState(false)
+  /** 場景蓋好了、檔案還沒到齊：下載到百分之幾 */
+  const [got, setGot] = useState<number | null>(null)
   const [phase, setPhase] = useState<Phase>('preview')
   const [countdown, setCountdown] = useState<number | null>(null)
   const [toast, setToast] = useState<{ text: string; id: number } | null>(null)
@@ -147,38 +150,50 @@ export default function Raid() {
     }
     let game: RaidGame | null = null
     let frame = 0
+    let tick = 0
     let gone = false
-    const make = () => {
-      frame = 0
-      try {
-        game = new RaidGame(host, onEvent, (f) => frames.current?.(f), load('raid:sound', true), load<QualitySetting>('raid:quality', 'auto'))
-      } catch (e) {
-        console.error(e)
-        setError('這個瀏覽器沒辦法顯示 3D 畫面（WebGL 沒有開啟或不支援），換個瀏覽器或更新顯示卡驅動程式再試試。')
+    /** 等現在的畫面真的畫出來（隔兩格）：接下來那一步會讓整個頁面停住一兩秒 */
+    const painted = () =>
+      new Promise<void>((next) => {
+        frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(() => next())
+        })
+      })
+    const start = async () => {
+      // 蓋場景、編譯著色器要好幾秒，其中一半用不到下載的檔案：跟下載同時做，網路慢的人少等一點
+      const files = Promise.all([loadHeroes(), loadMagic()]).then(
+        () => true,
+        () => false,
+      )
+      await painted()
+      const made = new RaidGame(host, onEvent, (f) => frames.current?.(f), load('raid:sound', true), load<QualitySetting>('raid:quality', 'auto'))
+      game = made
+      tick = window.setInterval(() => setGot(Math.floor(progress() * 100)), 200)
+      const complete = await files
+      window.clearInterval(tick)
+      if (gone) return
+      if (!complete) {
+        setError('角色和特效的檔案下載不下來，檢查一下網路，再重新整理試試。')
         return
       }
-      game.setSensitivity(load('raid:sensitivity', 1))
-      game.setZoom(load('raid:zoom', CAM_DIST))
-      game.touch = isCoarse()
-      gameRef.current = game
+      setGot(null)
+      await painted()
+      made.begin()
+      made.setSensitivity(load('raid:sensitivity', 1))
+      made.setZoom(load('raid:zoom', CAM_DIST))
+      made.touch = isCoarse()
+      gameRef.current = made
       setReady(true)
     }
-    Promise.all([loadHeroes(), loadMagic()]).then(
-      () => {
-        if (gone) return
-        // 做 3D 畫面要一下子（蓋場景、種草、編譯著色器），這段時間整個頁面不會動：
-        // 先讓「載入中」畫出來，隔兩格才開始做
-        frame = requestAnimationFrame(() => {
-          frame = requestAnimationFrame(make)
-        })
-      },
-      () => {
-        if (!gone) setError('角色和特效的檔案下載不下來，檢查一下網路，再重新整理試試。')
-      },
-    )
+    start().catch((e: unknown) => {
+      console.error(e)
+      if (!gone) setError('這個瀏覽器沒辦法顯示 3D 畫面（WebGL 沒有開啟或不支援），換個瀏覽器或更新顯示卡驅動程式再試試。')
+    })
     return () => {
       gone = true
-      if (frame) cancelAnimationFrame(frame)
+      // 還在等畫面的話，取消之後 `start` 就停在那裡，不會再往下做
+      cancelAnimationFrame(frame)
+      window.clearInterval(tick)
       game?.dispose()
       gameRef.current = null
     }
@@ -684,7 +699,13 @@ export default function Raid() {
       {!ready && !error && (
         <div className="raid-loading" role="status">
           <strong>星穹祭壇成形中…</strong>
-          <span>正在鋪石板、種草、喚醒巨像，第一次進來要幾秒</span>
+          {got === null ? (
+            <span>正在鋪石板、種草、喚醒巨像，第一次進來要幾秒</span>
+          ) : (
+            <span>
+              正在下載角色和特效<b aria-hidden="true"> {got}%</b>
+            </span>
+          )}
           <div className="raid-loading-bar" aria-hidden="true" />
         </div>
       )}

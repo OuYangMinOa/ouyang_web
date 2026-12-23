@@ -89,6 +89,10 @@
   line-height: 1.6;
   text-wrap: balance;
 }
+/* 百分比在跳的時候，前面的字不要跟著左右晃 */
+.raid-loading b {
+  font-variant-numeric: tabular-nums;
+}
 .raid-loading-bar {
   width: min(260px, 70%);
   height: 4px;

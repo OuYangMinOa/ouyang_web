@@ -148,6 +148,30 @@ const vertex = /* glsl */ `
   }
 `
 
+const plate = (fragment: string, texel: number, from: Texture | null) =>
+  new ShaderMaterial({ vertexShader: vertex, fragmentShader: fragment, uniforms: { uTexel: { value: texel }, tIn: { value: from } }, depthTest: false, depthWrite: false })
+
+/**
+ * 等一下要 `drawTexture` 的著色器先全部送去編，再一張一張畫：驅動會同時編好幾個，比畫一張等一張快得多（開場少等兩秒左右）。
+ * 都畫完了再叫回傳的函式丟掉；太早丟的話，編好的也跟著不見
+ */
+export function paintAhead(renderer: WebGLRenderer, fragments: string[]): () => void {
+  const target = new WebGLRenderTarget(1, 1, { depthBuffer: false })
+  const geometry = new PlaneGeometry(2, 2)
+  const materials = fragments.map((f) => plate(f, 1, null))
+  const scene = new Scene()
+  scene.add(...materials.map((m) => new Mesh(geometry, m)))
+  const before = renderer.getRenderTarget()
+  renderer.setRenderTarget(target)
+  renderer.compile(scene, new OrthographicCamera(-1, 1, 1, -1, 0, 1))
+  renderer.setRenderTarget(before)
+  return () => {
+    for (const m of materials) m.dispose()
+    geometry.dispose()
+    target.dispose()
+  }
+}
+
 /** 在顯示卡上算一張貼圖。`fragment` 用 `vUv` 知道自己在哪、`uTexel` 是一格多大，`from` 是上一道的結果（`tIn`）；`half` 是中間結果（半精度浮點、不做縮小版） */
 export function drawTexture(renderer: WebGLRenderer, fragment: string, width: number, height: number, from: Texture | null = null, half = false, wrapT: Wrapping = RepeatWrapping): WebGLRenderTarget {
   const target = new WebGLRenderTarget(width, height, {
@@ -162,7 +186,7 @@ export function drawTexture(renderer: WebGLRenderer, fragment: string, width: nu
   })
   const scene = new Scene()
   const geometry = new PlaneGeometry(2, 2)
-  const material = new ShaderMaterial({ vertexShader: vertex, fragmentShader: fragment, uniforms: { uTexel: { value: 1 / width }, tIn: { value: from } }, depthTest: false, depthWrite: false })
+  const material = plate(fragment, 1 / width, from)
   const quad = new Mesh(geometry, material)
   quad.frustumCulled = false
   scene.add(quad)
@@ -174,6 +198,9 @@ export function drawTexture(renderer: WebGLRenderer, fragment: string, width: nu
   material.dispose()
   return target
 }
+
+/** 石頭的貼圖用到的著色器（`paintAhead`） */
+export const STONE_PAINT = [heightFragment, detailFragment, cracksFragment]
 
 export function createStoneMaps(renderer: WebGLRenderer, size: number): StoneMaps {
   const height = drawTexture(renderer, heightFragment, size, size, null, true)

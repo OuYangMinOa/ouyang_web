@@ -13,13 +13,27 @@ export async function retry<T>(job: () => Promise<T>): Promise<T> {
   }
 }
 
-async function get(url: string): Promise<Response> {
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`${url}：${res.status}`)
-  return res
+let asked = 0
+let arrived = 0
+/** 素材下載到哪裡了（0～1，照檔案數算） */
+export const progress = () => (asked ? arrived / asked : 0)
+
+async function get<T>(url: string, read: (res: Response) => Promise<T>): Promise<T> {
+  asked++
+  try {
+    const res = await fetch(url)
+    if (!res.ok) throw new Error(`${url}：${res.status}`)
+    const body = await read(res)
+    arrived++
+    return body
+  } catch (e) {
+    // 再試一次的時候會重新算進來
+    asked--
+    throw e
+  }
 }
 
-export const bytes = async (url: string) => (await get(url)).arrayBuffer()
+export const bytes = (url: string) => get(url, (res) => res.arrayBuffer())
 
 /** 一欄一欄存的差值還原成原本的數字（對應 `scripts/raid-heroes/kit.py` 的 `pack`） */
 function column(bytes: Uint8Array, at: number, count: number, wide: boolean, out: Uint8Array | Uint16Array, offset: number, step: number) {
@@ -65,21 +79,17 @@ export function unpack<Head>(data: ArrayBuffer, mark: string) {
   return { head, read, spread, facing }
 }
 
-/** 貼圖的解碼不佔主執行緒；舊的 Safari 會把透明度先乘進顏色，改用一般的圖片。
- * `small`：超過 1024 的縮成一半（手機的記憶體少、畫面小）；`color`：是顏色，不是數字 */
-export async function picture(url: string, { small = false, color = false } = {}): Promise<Texture> {
-  const blob = await (await get(url)).blob()
+/** 手機的記憶體少、畫面小、網路慢：大張的貼圖用長寬各一半的那一份（檔名後面有 `-s`） */
+export const small = () => (window.matchMedia('(pointer: coarse)').matches ? '-s' : '')
+
+/** 貼圖的解碼不佔主執行緒；舊的 Safari 會把透明度先乘進顏色，改用一般的圖片。`color`：是顏色，不是數字 */
+export async function picture(url: string, color = false): Promise<Texture> {
+  const blob = await get(url, (res) => res.blob())
   const agent = navigator.userAgent
   const safari = /^(?:(?!chrome|android).)*safari/i.test(agent) ? Number(/version\/(\d+)/i.exec(agent)?.[1] ?? 0) : 99
   let image: ImageBitmap | HTMLImageElement
   if (typeof createImageBitmap === 'function' && safari >= 17) {
-    const options: ImageBitmapOptions = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }
-    image = await createImageBitmap(blob, options)
-    if (small && image.width > 1024) {
-      const half = await createImageBitmap(blob, { ...options, resizeWidth: image.width / 2, resizeHeight: image.height / 2, resizeQuality: 'high' })
-      image.close()
-      image = half
-    }
+    image = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
   } else {
     const el = new Image()
     const src = URL.createObjectURL(blob)

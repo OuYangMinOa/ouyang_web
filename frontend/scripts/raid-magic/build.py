@@ -8,6 +8,7 @@
 
 全部都是這裡的程式畫出來、算出來的，沒有用別人的素材。
 爆炸的模擬結果留在 node_modules/.cache/raid-magic/，刪掉就會重算。
+名字後面有 `-s` 的是手機用的，長寬各一半。
 """
 import json
 import os
@@ -69,7 +70,14 @@ def film(name):
     im = Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA')
     file = OUT / f'{name}.webp'
     im.save(file, quality=84, method=6, alpha_quality=88, exact=True)
+    if im.width > 1024:
+        half(im).save(OUT / f'{name}-s.webp', quality=84, method=6, alpha_quality=88, exact=True)
     print(f'{name:8} {im.width}×{im.height} {file.stat().st_size // 1024} KB')
+
+
+def half(im):
+    """長寬各縮成一半；四個通道各存各的東西，分開算"""
+    return Image.merge(im.mode, [c.reduce(2) for c in im.split()])
 
 
 def circles():
@@ -78,6 +86,7 @@ def circles():
     im = art.sheet()
     file = OUT / 'circles.webp'
     im.save(file, quality=86, method=6)
+    half(im).save(OUT / 'circles-s.webp', quality=88, method=6)
     print(f'{"circles":8} {im.width}×{im.height} {file.stat().st_size // 1024} KB')
 
 
