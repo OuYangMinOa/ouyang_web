@@ -208,10 +208,11 @@ const gradeFragment = /* glsl */ `
   #include <colorspace_pars_fragment>
   varying vec2 vUv;
   float gGlow;
-  // 場景（乘上接觸陰影；會發光的東西不受影響）加上暈開的光。場景的透明度是「這裡吃不吃暈開的光」（日蝕的圓盤不吃）
+  // 場景（乘上接觸陰影；會發光的東西不受影響）加上暈開的光。場景的透明度是記號：0～1 是「吃多少暈開的光」
+  // （日蝕的圓盤不吃），超過 1 的部分是「少吃多少接觸陰影」（角色是 2，完全不吃）
   vec3 finish( vec4 c, vec3 glow, float open ) {
     float lum = dot( c.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
-    return c.rgb * mix( 1.0, open, uAo * ( 1.0 - smoothstep( 0.7, 1.8, lum ) ) ) + glow * gGlow * mix( 0.18, 1.0, clamp( c.a, 0.0, 1.0 ) );
+    return c.rgb * mix( 1.0, open, uAo * ( 1.0 - smoothstep( 0.7, 1.8, lum ) ) * clamp( 2.0 - c.a, 0.0, 1.0 ) ) + glow * gGlow * mix( 0.18, 1.0, clamp( c.a, 0.0, 1.0 ) );
   }
   float hash( vec2 p ) {
     return fract( sin( dot( p, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );

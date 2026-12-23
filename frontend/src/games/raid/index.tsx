@@ -4,6 +4,7 @@ import { lobbyPath, useLobby } from '../lobby/useLobby'
 import { load, save } from '../shared/storage'
 import { useParty } from '../shared/useParty'
 import { CAM_DIST, RaidGame, type GameEvent, type HudFrame, type Phase, type QualitySetting } from './game'
+import { loadHeroes } from './heroes'
 import { Hud } from './Hud'
 import { seatName, type RaidParty } from './online'
 import { ClassSelect, DummyTools, OnlineMenu, PauseMenu, Results, Scoreboard } from './Panels'
@@ -143,26 +144,38 @@ export default function Raid() {
           break
       }
     }
-    // 做 3D 畫面要一下子（蓋場景、種草、編譯著色器），這段時間整個頁面不會動：
-    // 先讓「載入中」畫出來，隔兩格才開始做
     let game: RaidGame | null = null
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        frame = 0
-        try {
-          game = new RaidGame(host, onEvent, (f) => frames.current?.(f), load('raid:sound', true), load<QualitySetting>('raid:quality', 'auto'))
-        } catch {
-          setError('這個瀏覽器沒辦法顯示 3D 畫面（WebGL 沒有開啟或不支援），換個瀏覽器或更新顯示卡驅動程式再試試。')
-          return
-        }
-        game.setSensitivity(load('raid:sensitivity', 1))
-        game.setZoom(load('raid:zoom', CAM_DIST))
-        game.touch = isCoarse()
-        gameRef.current = game
-        setReady(true)
-      })
-    })
+    let frame = 0
+    let gone = false
+    const make = () => {
+      frame = 0
+      try {
+        game = new RaidGame(host, onEvent, (f) => frames.current?.(f), load('raid:sound', true), load<QualitySetting>('raid:quality', 'auto'))
+      } catch {
+        setError('這個瀏覽器沒辦法顯示 3D 畫面（WebGL 沒有開啟或不支援），換個瀏覽器或更新顯示卡驅動程式再試試。')
+        return
+      }
+      game.setSensitivity(load('raid:sensitivity', 1))
+      game.setZoom(load('raid:zoom', CAM_DIST))
+      game.touch = isCoarse()
+      gameRef.current = game
+      setReady(true)
+    }
+    loadHeroes().then(
+      () => {
+        if (gone) return
+        // 做 3D 畫面要一下子（蓋場景、種草、編譯著色器），這段時間整個頁面不會動：
+        // 先讓「載入中」畫出來，隔兩格才開始做
+        frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(make)
+        })
+      },
+      () => {
+        if (!gone) setError('角色的模型下載不下來，檢查一下網路，再重新整理試試。')
+      },
+    )
     return () => {
+      gone = true
       if (frame) cancelAnimationFrame(frame)
       game?.dispose()
       gameRef.current = null

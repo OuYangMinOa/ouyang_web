@@ -479,6 +479,8 @@ export class RaidGame {
   private readonly quat = new Quaternion()
   private readonly screen = { x: 0, y: 0 }
   private readonly heroSpots: { x: number; z: number }[] = []
+  /** 角色的補光：跟著場景的天光走 */
+  private readonly heroLight = new Color(0.2, 0.21, 0.25)
 
   constructor(host: HTMLElement, emit: (e: GameEvent) => void, draw: (f: HudFrame) => void, sound: boolean, setting: QualitySetting) {
     this.host = host
@@ -653,6 +655,13 @@ export class RaidGame {
     this.post.rich = preset.rich && step.rich
     this.world.setMirror(preset.rich && step.rich)
     this.post.resize()
+    this.outlines()
+  }
+
+  /** 角色的描邊要多畫一次整個人：低畫質不畫 */
+  private outlines() {
+    const step = this.setting === 'auto' ? AUTO_STEPS[this.autoStep] : AUTO_STEPS[0]
+    for (const s of this.seats) s.rig.outline(this.quality !== 'low' && !step.bare)
   }
 
   private applyPixelRatio() {
@@ -739,6 +748,7 @@ export class RaidGame {
         ring,
       }
     })
+    this.outlines()
     this.frameData.seats = this.seats.map((s) => ({ hp: s.hp, maxHp: s.maxHp, shield: 0, ult: 0, down: false, revive: 0, cls: s.cls }))
   }
 
@@ -1947,6 +1957,7 @@ export class RaidGame {
     this.seats.forEach((s, seat) => {
       const b = s.body
       // 打中時的定格不停角色：身體照真實的時間在走，動作停下來的話看起來像卡住、在地上滑
+      s.rig.light(this.heroLight)
       s.rig.update(dt, this.time, b, s.down, s.shield > 0)
       // 腳步和落地：隊友的要在旁邊才聽得到
       if (s.rig.stepped || s.rig.landed > 0) {
