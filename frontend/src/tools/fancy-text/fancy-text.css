@@ -1,0 +1,56 @@
+.fancy-cursed {
+  overflow: hidden;
+  padding: 70px 16px;
+  border-radius: 12px;
+  background: var(--crt-bg);
+  color: var(--crt-text);
+  font-size: 30px;
+  line-height: 1.6;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.fancy-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
+  gap: 10px;
+}
+.fancy-list li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.fancy-list p {
+  flex: 1;
+  width: 100%;
+  max-height: 200px;
+  overflow: auto;
+  color: var(--text-h);
+  font-size: 18px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.fancy-strike {
+  text-decoration: line-through;
+}
+.fancy-under {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.fancy-wave {
+  text-decoration: underline wavy;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+.fancy-slash {
+  background: repeating-linear-gradient(115deg, transparent 0 8px, currentColor 8px 9px, transparent 9px 18px);
+}

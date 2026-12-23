@@ -198,7 +198,7 @@ export const GAMES: GameInfo[] = [
     tags: ['單人', '線上', '電腦', '3D'],
     category: '多人對戰',
     component: lazyPage(() => import('./racing')),
-    lobby: { kind: 'party', players: '2～8 人' },
+    lobby: { kind: 'party', players: '2～8 人，可以加電腦' },
     fullscreen: true,
   },
   {

@@ -1,0 +1,120 @@
+.meet-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.meet-hero.on {
+  border-color: var(--accent);
+}
+.meet-hero .kit-actions {
+  justify-content: center;
+}
+.meet-hero p {
+  min-height: 1.6em;
+  color: var(--text-h);
+}
+.meet-flame {
+  display: inline-block;
+  filter: grayscale(1);
+  opacity: 0.5;
+}
+.meet-flame.on {
+  filter: none;
+  opacity: 1;
+  animation: meet-flicker 0.5s infinite alternate ease-in-out;
+  transform-origin: 50% 100%;
+}
+@keyframes meet-flicker {
+  from {
+    transform: scale(1, 0.94) rotate(-3deg);
+  }
+  to {
+    transform: scale(1.04, 1.08) rotate(3deg);
+  }
+}
+
+.meet-roles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.meet-roles li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.meet-role {
+  flex: 1 1 90px;
+  color: var(--text-h);
+}
+.meet-stepper {
+  display: flex;
+  align-items: center;
+}
+.meet-stepper button {
+  width: 40px;
+  padding: 0;
+}
+.meet-stepper output {
+  min-width: 36px;
+  color: var(--text-h);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.meet-salary {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.meet-salary input {
+  width: 104px;
+}
+
+.meet-big {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  font-size: clamp(16px, 2.4vw, 32px);
+}
+.meet-big > div:last-child {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2vh;
+  padding: 0 16px;
+}
+.meet-big strong {
+  font-size: clamp(56px, 16vw, 260px);
+  line-height: 1;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.meet-embers {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.meet-embers span {
+  position: absolute;
+  bottom: -60px;
+  opacity: 0.55;
+  animation: meet-float 6s linear forwards;
+}
+@keyframes meet-float {
+  to {
+    transform: translate(var(--sway), -115vh) rotate(220deg);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .meet-embers {
+    display: none;
+  }
+}

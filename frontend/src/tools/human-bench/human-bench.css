@@ -1,0 +1,242 @@
+.hb-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 10px;
+}
+button.hb-item,
+button.hb-item:hover {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-h);
+  text-align: left;
+}
+button.hb-item:hover {
+  border-color: var(--accent);
+}
+.hb-item > span:last-child {
+  display: grid;
+  min-width: 0;
+}
+.hb-item small {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 400;
+}
+.hb-icon {
+  font-size: 30px;
+}
+.hb-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.hb-head h2 {
+  margin: 0;
+}
+
+/* 測驗的大方塊 */
+.hb-pad,
+button.hb-pad,
+button.hb-pad:hover {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  height: auto;
+  min-height: 380px;
+  padding: 20px 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--text-h);
+  font-size: 17px;
+  font-weight: 400;
+  text-align: center;
+  touch-action: manipulation;
+  user-select: none;
+}
+.hb-pad > strong {
+  font-size: clamp(34px, 9cqi, 64px);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.hb-pad small {
+  font-size: 0.45em;
+  font-weight: 400;
+}
+button.hb-pad.wait,
+button.hb-pad.wait:hover {
+  background: color-mix(in srgb, var(--danger) 78%, var(--stone-black));
+  color: var(--stone-white);
+}
+button.hb-pad.go,
+button.hb-pad.go:hover {
+  background: color-mix(in srgb, var(--lot-4) 78%, var(--stone-black));
+  color: var(--stone-white);
+}
+button.hb-pad.early,
+button.hb-pad.early:hover,
+.hb-pad.early {
+  background: color-mix(in srgb, var(--warn) 16%, var(--surface));
+}
+.hb-number {
+  max-width: 100%;
+  letter-spacing: 0.08em;
+  overflow-wrap: anywhere;
+}
+.hb-timer {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 6px;
+  background: var(--accent);
+  transform-origin: left;
+  animation: hb-timer linear forwards;
+}
+@keyframes hb-timer {
+  to {
+    transform: scaleX(0);
+  }
+}
+.hb-pad.type input {
+  width: min(320px, 100%);
+  font-size: 24px;
+  letter-spacing: 0.1em;
+  text-align: center;
+}
+.hb-pad.type label {
+  align-items: center;
+}
+.hb-grid {
+  display: grid;
+  gap: 6px;
+  width: min(340px, 100%);
+}
+button.hb-cell,
+button.hb-cell:hover {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  aspect-ratio: 1;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--cell);
+  transition: background 0.15s;
+}
+button.hb-cell.lit {
+  background: var(--accent);
+}
+button.hb-cell.miss {
+  background: color-mix(in srgb, var(--danger) 45%, var(--cell));
+}
+.hb-corner {
+  position: absolute;
+  top: 12px;
+  left: 0;
+  right: 0;
+}
+button.hb-target,
+button.hb-target:hover {
+  position: absolute;
+  width: 60px;
+  height: 60px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  translate: -50% -50%;
+}
+.hb-target i {
+  position: absolute;
+  inset: 6px;
+  border: 7px solid var(--danger);
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--danger) 26%, var(--stone-white) 30%);
+}
+.hb-pad .hb-word {
+  font-size: clamp(80px, 26cqi, 140px);
+}
+.hb-word.shake {
+  animation: hb-shake 0.2s linear;
+}
+@keyframes hb-shake {
+  25% {
+    transform: translateX(-10px);
+  }
+  75% {
+    transform: translateX(10px);
+  }
+}
+.hb-answers {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  width: min(420px, 100%);
+}
+.hb-answers button {
+  min-height: 56px;
+  padding: 0;
+  touch-action: manipulation;
+}
+
+/* 規格表 */
+.hb-report {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  align-items: center;
+  gap: 16px;
+}
+.hb-report svg {
+  display: block;
+  width: 100%;
+  max-height: 380px;
+}
+.hb-report text {
+  fill: var(--text-h);
+  font-size: 11px;
+}
+.hb-report small {
+  font-size: 0.5em;
+}
+.hb-web {
+  fill: none;
+  stroke: var(--border);
+}
+.hb-shape {
+  fill: color-mix(in srgb, var(--accent) 30%, transparent);
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.hb-specs {
+  margin: 0;
+}
+.hb-specs div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
+}
+.hb-specs dd {
+  margin: 0;
+  color: var(--text-h);
+  font-weight: 600;
+}

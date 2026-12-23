@@ -1,0 +1,39 @@
+.hear-card {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+  padding: 28px 18px;
+  text-align: center;
+}
+.hear-card > .kit-stats,
+.hear-card > .ik-field {
+  width: 100%;
+}
+.hear-card .kit-actions {
+  justify-content: center;
+}
+.hear-icon {
+  font-size: 72px;
+  line-height: 1.2;
+}
+.hear-icon.on {
+  animation: hear-ring 0.5s ease-in-out infinite alternate;
+}
+@keyframes hear-ring {
+  from {
+    transform: rotate(-8deg);
+  }
+  to {
+    transform: rotate(8deg) scale(1.1);
+  }
+}
+.hear-answers button {
+  min-height: 56px;
+  min-width: 110px;
+}
+.hear-lie {
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--text-h);
+}

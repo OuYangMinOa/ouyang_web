@@ -1,0 +1,69 @@
+.planet {
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--ww-night);
+  color: var(--ww-night-text-h);
+}
+.planet-sky {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  max-height: 520px;
+  width: 100%;
+  background: var(--crt-bg);
+}
+.planet-sky canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.planet-sky p {
+  position: absolute;
+  inset: 40% 16px auto;
+  text-align: center;
+}
+/* 通常一眨眼就編譯好了，等久一點才顯示 */
+.planet-sky .planet-wait {
+  opacity: 0;
+  animation: planet-wait 0.3s 0.4s forwards;
+}
+@keyframes planet-wait {
+  to {
+    opacity: 1;
+  }
+}
+.planet-info {
+  padding: 16px 20px 20px;
+}
+.planet-info h2 {
+  margin: 0 0 4px;
+  color: inherit;
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+.planet-info .chip {
+  border-color: var(--ww-night-border);
+  background: transparent;
+  color: var(--ww-night-text-h);
+  vertical-align: 4px;
+}
+.planet-info p {
+  color: var(--ww-moon);
+}
+.planet-info dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 6px 24px;
+  margin: 12px 0 0;
+}
+.planet-info dl div {
+  display: flex;
+  gap: 12px;
+}
+.planet-info dt {
+  flex: none;
+  width: 4.5em;
+  color: var(--ww-night-text);
+}
+.planet-info dd {
+  margin: 0;
+}

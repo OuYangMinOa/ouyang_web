@@ -1,0 +1,192 @@
+.busy-scenes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: 12px;
+}
+.busy-scenes li {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.busy-scenes h2 {
+  margin: 0;
+}
+.busy-scenes p {
+  flex: 1;
+}
+.busy-icon {
+  font-size: 34px;
+  line-height: 1;
+}
+.busy-scenes select {
+  width: 100%;
+}
+
+.busy-full {
+  background: var(--crt-bg);
+  color: var(--crt-text);
+  font-family: var(--mono);
+}
+/* 太明顯會穿幫，平常幾乎看不到 */
+button.busy-close {
+  opacity: 0.25;
+  background: transparent;
+}
+button.busy-close:hover,
+button.busy-close:focus-visible {
+  opacity: 1;
+}
+
+.busy-term {
+  height: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 20px;
+  overflow: hidden;
+  color: var(--crt-text);
+  font: 15px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.busy-term .c {
+  color: var(--crt-dim);
+}
+.busy-term .s {
+  color: var(--crt-amber);
+}
+.busy-term .k {
+  color: var(--crt-blue);
+}
+.busy-cursor {
+  display: inline-block;
+  width: 9px;
+  height: 1.1em;
+  background: var(--crt-text);
+  vertical-align: text-bottom;
+  animation: busy-blink 1s steps(2) infinite;
+}
+@keyframes busy-blink {
+  50% {
+    opacity: 0;
+  }
+}
+.busy-granted {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  padding: 24px 40px;
+  border: 3px solid var(--crt-text);
+  background: var(--crt-bg);
+  font-size: clamp(28px, 7vw, 64px);
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+  translate: -50% -50%;
+}
+.busy-granted small {
+  display: block;
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.busy-log {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.busy-log > span {
+  flex: none;
+}
+.busy-log .info {
+  color: var(--crt-blue);
+}
+.busy-log .warn {
+  color: var(--crt-amber);
+}
+.busy-log .dim {
+  color: var(--crt-dim);
+}
+
+.busy-update {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  height: 100%;
+  padding: 0 24px;
+  color: var(--crt-white);
+  font: clamp(17px, 2.2vw, 26px) var(--sans);
+  text-align: center;
+}
+.busy-update p {
+  margin: 0;
+}
+.busy-spinner {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+.busy-spinner span {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: busy-bounce 1.2s infinite ease-in-out;
+}
+@keyframes busy-bounce {
+  0%,
+  70%,
+  100% {
+    transform: none;
+    opacity: 0.35;
+  }
+  35% {
+    transform: translateY(-12px);
+    opacity: 1;
+  }
+}
+
+.busy-full.busy-copy {
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  color: var(--text-h);
+  font-family: var(--sans);
+}
+div.busy-copy.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(460px, calc(100vw - 32px));
+  box-sizing: border-box;
+}
+.busy-copy svg {
+  width: 100%;
+  height: 90px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.busy-copy path {
+  fill: color-mix(in srgb, var(--ok) 45%, transparent);
+  stroke: var(--ok);
+  stroke-width: 0.3;
+}
+.busy-copy-bar {
+  height: 12px;
+  background: var(--cell);
+}
+.busy-copy-bar span {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+
+.busy-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

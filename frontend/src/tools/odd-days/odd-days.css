@@ -1,0 +1,74 @@
+.odd-people {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 14px;
+}
+.odd-people li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.odd-people input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.odd-people p {
+  flex-basis: 100%;
+}
+.odd-people strong {
+  color: var(--accent);
+  font-size: 1.3em;
+}
+.odd-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.odd-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+/* 一輩子一次的 */
+.odd-list li.rare {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.odd-icon {
+  font-size: 30px;
+}
+.odd-list div {
+  display: grid;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.odd-list strong {
+  color: var(--text-h);
+  font-size: 17px;
+}
+.odd-list em {
+  margin-right: 8px;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: var(--cell);
+  font-size: 14px;
+  font-style: normal;
+  font-weight: 400;
+}
+.odd-list small {
+  font-size: 14px;
+}
+.odd-gap {
+  color: var(--text-h);
+  font-variant-numeric: tabular-nums;
+}

@@ -10,6 +10,7 @@ export function DropZone({
   title,
   dropTitle = '放開就開始',
   button = '選擇圖片',
+  paste = true,
   children,
 }: {
   dragging: boolean
@@ -18,6 +19,8 @@ export function DropZone({
   title: string
   dropTitle?: string
   button?: string
+  /** 能不能用 Ctrl+V 貼上 */
+  paste?: boolean
   /** 補充說明、錯誤訊息 */
   children?: ReactNode
 }) {
@@ -37,7 +40,7 @@ export function DropZone({
       >
         {button}
       </button>
-      <span className="muted">也可以直接貼上（Ctrl+V）</span>
+      {paste && <span className="muted">也可以直接貼上（Ctrl+V）</span>}
       {children}
     </div>
   )

@@ -43,9 +43,19 @@ export const PROFILE = [
 /** 結構化資料（JSON-LD）裡的 Person，跟上面的經歷是同一份 */
 export const PERSON = { jobTitle: JOB, alumniOf: SCHOOL, knowsAbout: SKILLS }
 
-export const WORKS = { title: '作品與工具', note: '點進去就能用，大部分不用登入。' }
+/** 風景底下的一行小字 */
+export const VISTA_NOTE = '從七星山頂往南看，山照真實的地形畫'
 
-/** 作品清單的第一項：Discord 機器人不在站上，沒有連結。其他項目來自 apps/registry.ts */
+/** 首頁每一段的標題和旁邊的一句話 */
+export const SECTIONS = {
+  today: { title: '今天' },
+  play: { title: '來玩', note: `${GAMES.length} 款遊戲，打開就能玩。開個房間，把連結傳給朋友就能一起玩，人不夠的話大部分都能加電腦。` },
+  tools: { title: '小工具', note: `${TOOLS.length} 個，臨時要用的時候打開網頁就有，不用安裝。` },
+  works: { title: '常用的', note: '自己每天會用的 APP，點進去就能用，大部分不用登入。' },
+  guestbook: { title: '留言牆', note: '不用登入，留一句話給我，所有人都看得到。' },
+}
+
+/** 「常用的」第一項：Discord 機器人不在站上，沒有連結。其他項目來自 apps/registry.ts */
 export const BOT = {
   glyph: '俠',
   name: '歐陽小俠',

@@ -1,0 +1,57 @@
+/* 風格「青花」的共用元件：顏色和形狀在 index.css，這裡只調全站共用元件的質感。
+   各頁面自己的青花樣式放在該頁的 CSS 裡（例如 pages/Home.css）。
+
+   青花的原則：線條像器物口沿的弦紋，一粗一細兩圈；圓角小，不加影子。
+
+   權重的規則跟 doodle.css 一樣：每條都跟 App.css 裡對應的那條一樣重（前面的 :where() 不算權重），
+   App.css 沒有的新屬性整條包在 :where() 裡、權重是 0。這個檔案要在 App.css 後面載入。 */
+
+:where(:root[data-style='porcelain']) {
+  accent-color: var(--accent);
+}
+:where(:root[data-style='porcelain']) ::selection {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+/* ---- 頁首：底下兩道弦紋 ---- */
+
+:where(:root[data-style='porcelain']) .site-header {
+  border-bottom: 3px double var(--border);
+}
+:where(:root[data-style='porcelain']) .brand {
+  letter-spacing: 0.06em;
+}
+
+/* ---- 按鈕、輸入框 ---- */
+
+:where(:root[data-style='porcelain']) button {
+  border-radius: var(--radius-ctl);
+}
+:where(:root[data-style='porcelain'] button:is(:not([class]), .secondary, .danger)) {
+  transition: background-color 0.15s;
+}
+@media (hover: hover) {
+  :where(:root[data-style='porcelain']) button:where(:not([class]):enabled:hover) {
+    background: color-mix(in srgb, var(--accent) 86%, var(--text-h));
+  }
+  :where(:root[data-style='porcelain']) button.secondary:where(:enabled:hover),
+  :where(:root[data-style='porcelain']) button.danger:where(:enabled:hover) {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+  }
+}
+:where(:root[data-style='porcelain'])
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+:where(:root[data-style='porcelain']) select,
+:where(:root[data-style='porcelain']) textarea {
+  border-radius: var(--radius-ctl);
+  background: var(--surface);
+}
+
+/* ---- 卡片：框線裡面再描一圈細線 ---- */
+
+:where(:root[data-style='porcelain']) .card {
+  border-radius: var(--radius-card);
+}
+:where(:root[data-style='porcelain'] .card) {
+  box-shadow: var(--shadow-card);
+}

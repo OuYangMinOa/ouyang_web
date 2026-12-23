@@ -1,0 +1,22 @@
+.sheep-canvas {
+  display: block;
+  width: 100%;
+  height: clamp(260px, 52cqi, 440px);
+  border-radius: 16px;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.sheep-night {
+  background: var(--ww-night);
+}
+.sheep-night .sheep-canvas {
+  height: 100%;
+  border-radius: 0;
+}
+.sheep-night .kit-full-close {
+  opacity: 0.4;
+}
+.sheep-notes {
+  margin: 0;
+  padding-left: 20px;
+}

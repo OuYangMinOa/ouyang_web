@@ -1,0 +1,23 @@
+.jing-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 10px;
+  align-items: start;
+}
+.jing-cards details {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.jing-cards summary {
+  padding: 12px 14px;
+  color: var(--text-h);
+  cursor: pointer;
+}
+.jing-cards details p {
+  padding: 0 14px 12px;
+  color: var(--accent);
+}

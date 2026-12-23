@@ -1,0 +1,54 @@
+.meow-say {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 14px 18px;
+  align-items: end;
+}
+.meow-say .kit-actions {
+  grid-column: 1 / -1;
+}
+.meow-face {
+  font-size: clamp(56px, 14cqi, 96px);
+  line-height: 1;
+}
+.meow-face.talking {
+  animation: meow-talk 0.32s ease-in-out infinite;
+}
+.meow-bubble {
+  position: relative;
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 18px 18px 18px 4px;
+  background: var(--cell);
+  color: var(--text-h);
+}
+.meow-bubble p {
+  max-height: 260px;
+  overflow-y: auto;
+  font-size: 20px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+@keyframes meow-talk {
+  50% {
+    transform: translateY(-6px) rotate(-5deg) scale(1.05);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .meow-face.talking {
+    animation: none;
+  }
+}
+@container (max-width: 480px) {
+  .meow-say {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .meow-say .meow-bubble {
+    order: -1;
+    border-radius: 18px 18px 18px 4px;
+  }
+  .meow-say .kit-actions {
+    order: 2;
+  }
+}

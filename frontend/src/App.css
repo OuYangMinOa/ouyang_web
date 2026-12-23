@@ -17,6 +17,56 @@ main:has(.app-layout) {
   z-index: 20;
   background: var(--bg);
 }
+/* 首頁最上面的風景延伸到頁首後面（scene/Vista.tsx 寫 <html data-sky>，值是頁首的字要用深色還是淺色，--sky-zenith 是天頂的顏色）：
+   頁首沒有底色，字和框線照天空的明暗；捲過天空那一段就恢復原樣 */
+:root[data-sky='dark'] {
+  --sky-ink: var(--on-sky-dark);
+  --sky-strip: var(--sky-zenith);
+}
+/* 淺色的字：天頂壓暗一點，日落那幾分鐘天空半亮不暗也看得清楚 */
+:root[data-sky='light'] {
+  --sky-ink: var(--on-sky-light);
+  --sky-strip: color-mix(in srgb, var(--sky-zenith) 70%, #060a1c);
+}
+:root[data-sky] .site-top {
+  background: none;
+}
+/* 頁首後面留一條天頂的顏色、往下淡掉：停在最上面時看不出來，往下捲時名字和山從它底下經過，不會跟頁首的字疊在一起 */
+:root[data-sky] .site-top::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 -30px;
+  z-index: -1;
+  background: linear-gradient(
+    var(--sky-strip) 48%,
+    color-mix(in srgb, var(--sky-strip) 68%, transparent) 66%,
+    color-mix(in srgb, var(--sky-strip) 20%, transparent) 86%,
+    transparent
+  );
+  pointer-events: none;
+}
+:root[data-sky] .site-header {
+  border-bottom-color: transparent;
+}
+:root[data-sky] .site-header::after {
+  content: none;
+}
+:root[data-sky] .site-header .header-link {
+  color: var(--sky-ink);
+}
+/* 貼紙風格的站名和按鈕本來就是貼在上面的貼紙，維持原樣 */
+:root[data-sky]:not([data-style='sticker']) .site-header :is(.brand, .menu-button, .fb-button, .appearance-button) {
+  color: var(--sky-ink);
+}
+:root[data-sky]:not([data-style='sticker']) .site-header :is(.menu-button, .fb-button, .appearance-button) {
+  border-color: color-mix(in srgb, var(--sky-ink) 34%, transparent);
+}
+:root[data-sky]:not([data-style='sticker'])
+  .site-header
+  :is(.menu-button, .fb-button, .appearance-button):is(:hover, [aria-expanded='true']) {
+  background: color-mix(in srgb, var(--sky-ink) 14%, transparent);
+}
+
 /* 跳到頁內錨點時不要被頁首蓋住 */
 :root {
   scroll-padding-top: var(--site-top-h, 0px);
