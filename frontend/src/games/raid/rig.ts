@@ -7,7 +7,6 @@ import {
   BufferGeometry,
   Color,
   DetachedBindMode,
-  Float32BufferAttribute,
   FrontSide,
   Group,
   Matrix4,
@@ -17,8 +16,8 @@ import {
   ShaderMaterial,
   Skeleton,
   SkinnedMesh,
+  Sphere,
   SphereGeometry,
-  Uint16BufferAttribute,
   Vector3,
   type MeshStandardMaterial,
 } from 'three'
@@ -142,16 +141,21 @@ const gemFragment = /* glsl */ `
   }
 `
 
-/** 開場先編好著色器用的樣本（殘影要等第一次有人雷躍才看得到） */
+/**
+ * 開場先編好著色器用的樣本（殘影要等第一次有人雷躍才看得到）。拿真的身體和臉來做：
+ * 臉有表情的變形，著色器和身體的不是同一支，隨便做一個三角形的話臉的那一支沒有準備到
+ */
 export function heroSamples(): Object3D[] {
-  const g = new BufferGeometry()
-  g.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3))
-  g.setAttribute('normal', new Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3))
-  g.setAttribute('skinIndex', new Uint16BufferAttribute(new Uint16Array(12), 4))
-  g.setAttribute('skinWeight', new Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4))
-  const mesh = new SkinnedMesh(g, ghostLook(LIGHT))
-  mesh.bind(new Skeleton([new Bone()]))
-  return [mesh]
+  const { parts } = heroModel('storm')
+  const material = ghostLook(LIGHT)
+  const skeleton = new Skeleton([new Bone()])
+  return [parts.body, parts.face].filter((part) => part !== undefined).map((part) => {
+    const mesh = new SkinnedMesh(part, material)
+    mesh.bind(skeleton, new Matrix4())
+    // 沒有給範圍的話 three 會自己照骨頭算，這裡只有一根骨頭、算不出來
+    if (part.boundingSphere) mesh.boundingSphere = part.boundingSphere
+    return mesh
+  })
 }
 
 // ───────────────────────── 骨頭 ─────────────────────────
@@ -1107,9 +1111,12 @@ export class HeroRig {
     const material = ghostLook(pal)
     material.uniforms.uFoot.value = this.root.position.y
     const node = new Group()
+    // 範圍直接給：不給的話 three 會把每個頂點照骨頭算一遍，每一個殘影都要停一下
+    const around = new Sphere(this.root.position.clone(), 2.6)
     for (const part of [model.parts.body, model.parts.face]) {
       if (!part) continue
       const mesh = new SkinnedMesh(part, material)
+      mesh.boundingSphere = around
       // 骨頭已經是世界座標；身體不跟著 `node` 抵銷掉，搬得動
       mesh.bindMode = DetachedBindMode
       mesh.bind(still, new Matrix4())

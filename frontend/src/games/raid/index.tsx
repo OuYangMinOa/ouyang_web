@@ -152,7 +152,8 @@ export default function Raid() {
       frame = 0
       try {
         game = new RaidGame(host, onEvent, (f) => frames.current?.(f), load('raid:sound', true), load<QualitySetting>('raid:quality', 'auto'))
-      } catch {
+      } catch (e) {
+        console.error(e)
         setError('這個瀏覽器沒辦法顯示 3D 畫面（WebGL 沒有開啟或不支援），換個瀏覽器或更新顯示卡驅動程式再試試。')
         return
       }
