@@ -600,13 +600,14 @@ const TEMPEST_ORB = 40
 /** 萬雷最後那一道留下來的光柱一開始多粗（公尺） */
 const LAST_BEAM = 4
 /**
- * 萬雷的金剛杵：放大幾倍（原本十公尺長）、插進巨像之後中心在多高、蓄力的那半秒過了幾成才往下掉、掉之前先往上提幾公尺。
- * 從第一道雷開始就在天上的法陣底下一點一點凝出來；劈中之後在光柱裡 `VAJRA_BURN` 秒燒光（插著不走的話，看起來像巨像戴了一頂帽子）
+ * 萬雷的金剛杵：放大幾倍（原本十公尺長）、插進巨像之後中心在多高、蓄力的那半秒過了幾成才往下掉。
+ * 從第一道雷開始就在天上的法陣底下一點一點凝出來，中心從 `VAJRA_PATH` 的第一個高度慢慢降到第二個；蓄力的時候再降到第三個
+ * （尖端就懸在巨像頭頂上，站得近、看不到天上的法陣也看得到它）；劈中之後在光柱裡 `VAJRA_BURN` 秒燒光（插著不走的話，看起來像巨像戴了一頂帽子）
  */
 const VAJRA_SIZE = 2.1
 const VAJRA_REST = CORE_Y - 1.5 + 5 * VAJRA_SIZE
 const VAJRA_DROP = 0.72
-const VAJRA_LIFT = 2.5
+const VAJRA_PATH = [TEMPEST_ORB + 2, 37, HEAD_Y + 2.6 + 5 * VAJRA_SIZE]
 const VAJRA_BURN = 0.7
 /** 離得越遠，畫面的反應越小（0～1） */
 const nearness = (fx: Fx, at: Vector3, reach: number) => 1 / (1 + at.distanceTo(fx.listener) / reach)
@@ -2279,14 +2280,14 @@ export class Fields {
     if (v.stage < 2 && clock >= f.t1) this.lastBolt(v, boss)
     const vajra = v.vajra
     if (vajra) {
-      // 每劈一道雷就多凝出一截；最後停住的那半秒往上提一下，一瞬間砸下來插進巨像
+      // 每劈一道雷就多凝出一截、降低一點；最後停住的那半秒懸在巨像頭上，一瞬間砸下來插進去
       const k = v.stage === 1 ? clamp(1 - (f.t1 - clock) / TEMPEST_HUSH, 0, 1) : v.stage ? 1 : 0
       const drop = clamp((k - VAJRA_DROP) / (1 - VAJRA_DROP), 0, 1)
-      const lift = VAJRA_LIFT * Math.sin(Math.min(1, k / VAJRA_DROP) * 1.571) * (1 - drop)
       const grown = clamp((clock - f.t0) / Math.max(1, f.t1 - TEMPEST_HUSH - f.t0), 0, 1)
       const burnt = v.stage === 2 ? clamp(v.tick4 / VAJRA_BURN, 0, 1) : 0
       vajra.visible = burnt < 1 && (v.stage === 2 || v.alive)
-      vajra.position.set(f.x, TEMPEST_ORB + lift + (VAJRA_REST - TEMPEST_ORB) * drop * drop, f.z)
+      const hang = VAJRA_PATH[0] + (VAJRA_PATH[1] - VAJRA_PATH[0]) * grown + (VAJRA_PATH[2] - VAJRA_PATH[1]) * Math.sin(Math.min(1, k / VAJRA_DROP) * 1.571)
+      vajra.position.set(f.x, hang + (VAJRA_REST - hang) * drop * drop, f.z)
       if (v.stage < 2) vajra.rotation.z += dt * (1.2 + 3 * grown + 14 * k)
       const u = (vajra.material as ShaderMaterial).uniforms
       u.uTime.value = time
