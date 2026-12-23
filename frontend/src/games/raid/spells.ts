@@ -3,24 +3,27 @@
 //
 // 每一招都是大招的份量，連按住連發的那一招也是：爆炎彈是一顆拖著火舌的彗星、打中炸出一根火柱；
 // 冰河槍打中竄出一叢冰晶，貫星冰槍炸出一座冰山；落雷是天上劈下來的一道粗雷；聖光槍打中降下一道光柱。
+// 彈體是建好的模型（`magic/props.bin`）加 props.ts 的材質，外面包一層迎風的火焰罩；
 // 飛的時候後面有拖尾（fx.ts 的光帶），打中時的爆炸在 vfx.ts。
-import { AdditiveBlending, Color, Group, Mesh, OctahedronGeometry, ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial, Vector3, type Material, type Scene } from 'three'
+import { AdditiveBlending, Color, Group, Mesh, Sprite, SpriteMaterial, Vector3, type BufferGeometry, type Material, type Scene, type ShaderMaterial } from 'three'
 import { MATE, type RaidAudio } from './audio'
 import type { Boss } from './boss'
 import { rand, type Fx, type Trail } from './fx'
+import { theMagic } from './magic'
 import type { Post } from './post'
+import { cometMaterial, cometMesh, iceMaterial, magmaMaterial, relicMaterial } from './props'
 import { ZAP_REACH } from './spec'
-import { FIRE, FROST, ICE, LIGHT, LOOK, SMOKE, STEAM, STORM, type Palette, type Vfx } from './vfx'
+import { FIRE, FROST, ICE, LIGHT, LOOK, STEAM, STORM, type Palette, type Vfx } from './vfx'
 import type { Adds } from './zones'
 
 export type ShotKind = 'fire' | 'lance' | 'glacier' | 'spear'
 
 /** 判定的半徑、光暈的大小和顏色、照在地上多亮、拖尾（寬度、顏色、亮度、留多久） */
 const SHOTS: Record<ShotKind, { r: number; halo: number; color: number; shine: number; trail: [number, number, number, number] }> = {
-  fire: { r: 0.7, halo: 7, color: 0xff7a22, shine: 16, trail: [2, 0xff8a2a, 2.8, 0.36] },
-  lance: { r: 0.45, halo: 3.6, color: 0x7fe0ff, shine: 9, trail: [1.1, 0xa8ecff, 2.6, 0.3] },
-  glacier: { r: 0.9, halo: 8, color: 0x7fe0ff, shine: 22, trail: [2.6, 0xa8ecff, 2.8, 0.46] },
-  spear: { r: 0.4, halo: 4.4, color: 0xffc83a, shine: 11, trail: [1.2, 0xffc83a, 2.8, 0.34] },
+  fire: { r: 0.7, halo: 4.2, color: 0xff7a22, shine: 16, trail: [0.5, 0xc02c04, 0.7, 0.22] },
+  lance: { r: 0.45, halo: 2, color: 0x4fc4ff, shine: 9, trail: [0.8, 0x58c8ff, 2.2, 0.26] },
+  glacier: { r: 0.9, halo: 4, color: 0x4fc4ff, shine: 22, trail: [1.8, 0x58c8ff, 2.2, 0.4] },
+  spear: { r: 0.4, halo: 2.4, color: 0xffb02a, shine: 11, trail: [0.8, 0xffb02a, 2.4, 0.3] },
 }
 
 type Shot = {
@@ -33,6 +36,8 @@ type Shot = {
   id: number
   local: boolean
   ribbon: Trail
+  /** 繞著彈轉的兩條細光帶 */
+  coils: Trail[]
   /** 跟著彈的那一團光暈（每一發自己一份：貼著鏡頭飛過去時要各自收掉） */
   halo: SpriteMaterial
   /** 幾種東西各自多久噴一次的計時 */
@@ -48,51 +53,19 @@ export type Targets = {
   adds: Adds
 }
 
-const gemVertex = /* glsl */ `
-  varying vec3 vN;
-  varying vec3 vV;
-  varying float vDepth;
-  void main() {
-    vN = normalize( normalMatrix * normal );
-    vec4 mv = modelViewMatrix * vec4( position, 1.0 );
-    vV = normalize( -mv.xyz );
-    vDepth = length( mv.xyz );
-    gl_Position = projectionMatrix * mv;
-  }
-`
-// 貼著鏡頭飛過去的彈（隊友從背後射過來的）用網點透過去、暗下來：一根十幾公尺長又很亮的冰槍擦過鏡頭的那幾格，整個畫面會是白的。
-// 自己放的一離開法杖就在鏡頭前面六公尺多，不受影響
-const nearFade = /* glsl */ `
-    float keep = smoothstep( 1.5, 6.0, vDepth );
-    if ( keep < fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) ) discard;
-    keep = 0.4 + 0.6 * keep;
-`
-const gemFragment = /* glsl */ `
-  uniform vec3 uDeep;
-  uniform vec3 uTint;
-  uniform vec3 uRim;
-  varying vec3 vN;
-  varying vec3 vV;
-  varying float vDepth;
-  void main() {
-${nearFade}
-    vec3 n = normalize( vN );
-    float f = pow( clamp( 1.0 - abs( dot( n, normalize( vV ) ) ), 0.0, 1.0 ), 2.0 );
-    float facet = 0.5 + 0.5 * dot( n, normalize( vec3( 0.35, 0.8, 0.5 ) ) );
-    gl_FragColor = vec4( ( mix( uDeep, uTint, facet * facet ) + uRim * f ) * keep, 1.0 );
-  }
-`
-// 整顆同一個顏色、亮到會泛光的芯（火球的芯、聖光槍）
-const glowFragment = /* glsl */ `
-  uniform vec3 uColor;
-  varying float vDepth;
-  void main() {
-${nearFade}
-    gl_FragColor = vec4( uColor * keep, 1.0 );
-  }
-`
 /** 一發彈離鏡頭幾公尺以內光暈開始收、幾公尺以內整個收掉 */
 const HALO_NEAR = [6, 1.5] as const
+/** 貼著鏡頭飛過去的彈（隊友從背後射過來的）用網點透過去、暗下來：一根十幾公尺長又很亮的冰槍擦過鏡頭的那幾格，
+ * 整個畫面會是白的。自己放的一離開法杖就在鏡頭前面六公尺多，不受影響 */
+const LENS: [number, number] = [1.5, 6]
+/** 繞著彈轉的兩條光帶：離中心多遠、多寬、什麼顏色、多亮、一秒轉幾圈 */
+const COILS: Record<ShotKind, { r: number; w: number; color: number; glow: number; turns: number } | null> = {
+  // 火球不纏：從背後看就是一個圈，蓋掉了石頭和火
+  fire: null,
+  lance: { r: 0.62, w: 0.2, color: 0x7fd8ff, glow: 2.4, turns: 3 },
+  glacier: { r: 1.9, w: 0.46, color: 0x7fd8ff, glow: 2.4, turns: 2.4 },
+  spear: { r: 0.8, w: 0.22, color: 0xffd070, glow: 2.6, turns: 3 },
+}
 
 const FORWARD = new Vector3(0, 0, 1)
 const UP = new Vector3(0, 1, 0)
@@ -121,14 +94,12 @@ export class Spells {
   private readonly targets: Targets
   private readonly shots: Shot[] = []
   private readonly free: Record<ShotKind, Group[]> = { fire: [], lance: [], glacier: [], spear: [] }
-  private readonly sphere = new SphereGeometry(1, 20, 14)
-  private readonly gem = new OctahedronGeometry(1, 0)
   private readonly materials: Material[] = []
-  private readonly fireShell: ShaderMaterial
-  private readonly fireWisp: ShaderMaterial
-  private readonly fireCore: ShaderMaterial
-  private readonly ice: ShaderMaterial
-  private readonly gold: ShaderMaterial
+  /** 紋路會動的材質（每一格要告訴它們現在幾秒） */
+  private readonly timed: ShaderMaterial[] = []
+  private readonly magma = magmaMaterial({ ...FIRE, hot: FIRE.hot.clone().multiplyScalar(1.3) }, new Vector3())
+  private readonly ice = iceMaterial({ near: LENS, frost: 0.4, bright: 1.12 })
+  private readonly gold = relicMaterial('holy', LIGHT, LENS)
   private readonly halos = new Map<ShotKind, SpriteMaterial>()
 
   constructor(scene: Scene, fx: Fx, vfx: Vfx, post: Post, audio: RaidAudio, targets: Targets) {
@@ -138,21 +109,9 @@ export class Spells {
     this.post = post
     this.audio = audio
     this.targets = targets
-    this.fireShell = vfx.orb(FIRE, { tile: 2, rise: 2.6, bump: 0.5, dissolve: 0.2 })
-    this.fireWisp = vfx.orb(FIRE, { tile: 3, rise: 3.4, bump: 0.9, dissolve: 0.5, occlude: 0.8 })
-    const glow = (r: number, g: number, b: number) => new ShaderMaterial({ vertexShader: gemVertex, fragmentShader: glowFragment, uniforms: { uColor: { value: new Color(r, g, b) } } })
-    this.fireCore = glow(2.6, 1.9, 0.7)
-    this.ice = new ShaderMaterial({
-      vertexShader: gemVertex,
-      fragmentShader: gemFragment,
-      uniforms: {
-        uDeep: { value: new Color(0x0a48c8).multiplyScalar(0.9) },
-        uTint: { value: new Color(0x2aa8ff).multiplyScalar(1.3) },
-        uRim: { value: new Color(0xb8eeff).multiplyScalar(1.6) },
-      },
-    })
-    this.gold = glow(2.6, 1.9, 0.6)
-    this.materials.push(this.fireCore, this.ice, this.gold)
+    this.magma.uniforms.uHeat.value = 1.5
+    this.materials.push(this.magma, this.ice, this.gold)
+    this.timed.push(this.magma, this.ice, this.gold)
     for (const kind of Object.keys(SHOTS) as ShotKind[]) {
       const material = new SpriteMaterial({ map: fx.texture, color: new Color(SHOTS[kind].color).multiplyScalar(0.7), blending: AdditiveBlending, transparent: true, depthWrite: false })
       this.halos.set(kind, material)
@@ -190,37 +149,39 @@ export class Spells {
   /** 一發彈的樣子：整個朝 +z 飛 */
   private build(kind: ShotKind): Group {
     const node = new Group()
-    const part = (geometry: SphereGeometry | OctahedronGeometry, material: Material, x: number, y: number, z: number, back = 0) => {
+    // 會繞著自己的軸轉的那一半（彈體）、不轉的那一半（火焰罩）
+    const spin = new Group()
+    node.add(spin)
+    node.userData.spin = spin
+    const { props } = theMagic()
+    const body = (geometry: BufferGeometry, material: Material, size: number) => {
       const mesh = new Mesh(geometry, material)
-      mesh.scale.set(x, y, z)
-      mesh.position.z = -back
-      node.add(mesh)
+      mesh.scale.setScalar(size)
+      spin.add(mesh)
       return mesh
     }
+    const shell = (pal: Palette, wide: number, long: number, z: number, o: Parameters<typeof cometMaterial>[1]) => {
+      const material = cometMaterial(pal, o)
+      this.materials.push(material)
+      this.timed.push(material)
+      node.add(cometMesh(material, wide, long, z))
+    }
     if (kind === 'fire') {
-      const k = 2.5
-      // 火焰的紋路沿著球自己的 +y 流：把 +y 轉到後面，火就往後燒；整顆往後拉長成一顆彗星
-      part(this.sphere, this.fireShell, 0.46 * k, 0.95 * k, 0.46 * k, 0.32 * k).rotation.x = -Math.PI / 2
-      part(this.sphere, this.fireWisp, 0.72 * k, 1.5 * k, 0.72 * k, 0.75 * k).rotation.x = -Math.PI / 2
-      part(this.sphere, this.fireCore, 0.2 * k, 0.2 * k, 0.24 * k)
+      // 爆炎彈：一顆燒透的小隕石，外面兩層往後掃的火
+      body(props.meteor, this.magma, 0.62)
+      shell(FIRE, 1.2, 2, -0.04, { heat: 1.16, hollow: 0.35, rag: 1.3 })
+      shell(FIRE, 0.88, 1.5, 0, { heat: 1.3, hollow: 0.1, rag: 1.1 })
     } else if (kind === 'lance') {
-      part(this.gem, this.ice, 0.42, 0.42, 3.3)
-      part(this.gem, this.ice, 0.62, 0.62, 0.7, 1.6)
+      body(props.lance, this.ice, 3.3)
+      shell(FROST, 0.72, 1.3, 2.1, { heat: 1.05, hollow: 1, occlude: 0.25 })
     } else if (kind === 'glacier') {
-      // 貫星冰槍：一根比人還長的冰槍，後面一圈護手和四片冰翼
-      part(this.gem, this.ice, 1.05, 1.05, 8.4)
-      part(this.gem, this.ice, 1.7, 1.7, 1.9, 4)
-      part(this.gem, this.ice, 2.5, 0.3, 1.7, 3.1)
-      part(this.gem, this.ice, 0.3, 2.5, 1.7, 3.1)
-      part(this.gem, this.ice, 0.5, 0.5, 2.6, 7.4)
+      // 貫星冰槍：一根比人還長的冰槍
+      body(props.glacier, this.ice, 0.56)
+      shell(FROST, 2.2, 3.2, 4.4, { heat: 1.1, hollow: 1, occlude: 0.25 })
     } else {
-      // 聖光槍：細長的槍身、槍尖後面一顆光核、兩對光翼
-      part(this.gem, this.gold, 0.22, 0.22, 3.6)
-      part(this.gem, this.gold, 0.6, 0.6, 0.6, -1.5)
-      part(this.gem, this.gold, 0.95, 0.09, 0.5, 1.3)
-      part(this.gem, this.gold, 0.09, 0.95, 0.5, 1.3)
-      part(this.gem, this.gold, 0.6, 0.07, 0.34, 2.3)
-      part(this.gem, this.gold, 0.07, 0.6, 0.34, 2.3)
+      // 聖光槍：帶翼的聖槍
+      body(props.spear, this.gold, 0.5)
+      shell(LIGHT, 0.8, 1.5, 2, { heat: 1.05, hollow: 1, occlude: 0.2 })
     }
     // 光暈的材質每一發自己一份（彈是回收再用的，所以最多就同時在飛的那幾份）
     const glow = this.halos.get(kind)!.clone()
@@ -243,41 +204,37 @@ export class Spells {
     // 剛離手的時候是小的，飛出去才長到全尺寸（一出手就全尺寸的話會整根擋在鏡頭前面）
     node.scale.setScalar(GROW_FROM)
     this.scene.add(node)
-    const ribbon = fx.trail(s.trail[0], s.trail[1], s.trail[2], s.trail[3], 1)
+    const ribbon = fx.trail(s.trail[0], s.trail[1], s.trail[2], s.trail[3], 0.4)
     ribbon.move(origin)
+    const coil = COILS[kind]
+    const coils = coil && fx.density > 0.5 ? [0, 1].map(() => fx.trail(coil.w, coil.color, coil.glow, 0.24, 0.35)) : []
     const halo = node.userData.halo as SpriteMaterial
     halo.opacity = this.haloAt(origin)
-    this.shots.push({ kind, node, pos: origin.clone(), vel: direction.clone().multiplyScalar(speed), dir: direction.clone(), life: SHOT_LIFE, id, local, ribbon, halo, a: 0, b: 0, c: 0, spin: Math.random() * 6.283 })
+    this.shots.push({ kind, node, pos: origin.clone(), vel: direction.clone().multiplyScalar(speed), dir: direction.clone(), life: SHOT_LIFE, id, local, ribbon, coils, halo, a: 0, b: 0, c: 0, spin: Math.random() * 6.283 })
 
     // 出手的那一下
-    fx.flash(origin, s.halo * 0.6, s.color, 0.1, 2.8)
     switch (kind) {
       case 'fire':
-        vfx.sprite(LOOK.burst, origin.x, origin.y, origin.z, 0, 0, 0, 2.6, 5, 0.22, FIRE.hot, FIRE.mid)
-        fx.ring(origin, 0.4, 3.6, 0.3, s.color, { normal: direction, width: 0.3, glow: 3 })
-        vfx.flames(origin, 10, 1.1, FIRE, 0.3, 5, 0)
-        vfx.sparks(origin, 14, 13, FIRE, 0.22, 0.1)
+        this.muzzle(origin, direction, FIRE, 1.25, 0.36)
+        this.spray(origin, direction, 14, 15, FIRE)
         fx.light(origin, s.color, 150, 0.25, 18)
         if (local) fx.recoil(0.4, 0.32)
         break
       case 'lance':
-        // 出手：一圈斜斜的寒氣、一圈往外刺的冰芒，碎冰往後噴（順著槍的方向排的圓圈從背後看是同心圓，像泡泡）
-        fx.ring(origin, 0.3, 3, 0.28, s.color, { face: true, width: 0.34, glow: 2.8 })
-        vfx.pop(origin, 2.6, FROST, 0.22)
-        vfx.sprite(LOOK.flare, origin.x, origin.y, origin.z, 0, 0, 0, 2.6, 4, 0.2, FROST.hot, FROST.mid)
-        vfx.smoke(origin, 3, 0.8, STEAM, 0.4, 0.6, 0, LOOK.mist)
+        // 出手：一個雪花法陣，碎冰往後噴
+        this.muzzle(origin, direction, FROST, 1.35, 0.36)
+        this.spray(origin, direction, 8, 14, FROST)
         for (let i = 0; i < 8; i++) vfx.sprite(LOOK.shard, origin.x, origin.y, origin.z, -direction.x * 5 + rand(-6, 6), rand(0, 7), -direction.z * 5 + rand(-6, 6), rand(0.16, 0.32), 0.06, rand(0.4, 0.8), FROST.hot, FROST.mid)
         fx.light(origin, s.color, 110, 0.25, 16)
         if (local) fx.recoil(0.24, 0.2)
         break
       case 'glacier':
         // 法杖前面張開一個雪花形的法陣，冰槍從中間穿出去；一圈冰晶往後炸
-        vfx.sigil(a.copy(origin).addScaledVector(direction, 1.4), direction, 3.4, 0.7, FROST, { sides: 6, spin: 2.4, reveal: 0.12 })
-        vfx.sigil(a.copy(origin).addScaledVector(direction, 2.6), direction, 2, 0.6, FROST, { sides: 3, spin: -3.2, reveal: 0.1 })
-        fx.ring(origin, 0.5, 6.5, 0.4, s.color, { face: true, width: 0.34, glow: 3 })
-        vfx.pop(origin, 5.5, FROST, 0.3)
-        vfx.sprite(LOOK.flare, origin.x, origin.y, origin.z, 0, 0, 0, 5, 8, 0.26, FROST.hot, FROST.mid)
-        vfx.smoke(origin, 7, 1.5, STEAM, 0.8, 1, 0, LOOK.mist)
+        this.muzzle(a.copy(origin).addScaledVector(direction, 1.2), direction, FROST, 2.1, 0.55)
+        vfx.sigil(a.copy(origin).addScaledVector(direction, 4), direction, 1.3, 0.45, FROST, { spin: -4, reveal: 0.1 })
+        this.spray(origin, direction, 18, 22, FROST)
+        fx.ring(origin, 0.5, 6.5, 0.4, s.color, { face: true, width: 0.3, glow: 2.6 })
+        vfx.smoke(origin, 5, 1.2, STEAM, 0.8, 1, 0, LOOK.mist)
         for (let i = 0; i < 6; i++) {
           c.set(-direction.x + rand(-0.9, 0.9), rand(0.1, 1), -direction.z + rand(-0.9, 0.9)).normalize()
           vfx.spike(ICE, a.copy(origin).addScaledVector(direction, -0.4), c, rand(1.6, 2.8), rand(0.3, 0.45), 0, 0.07, rand(0.3, 0.5))
@@ -291,14 +248,30 @@ export class Spells {
         }
         break
       case 'spear':
-        fx.ring(origin, 0.2, 2.6, 0.24, s.color, { normal: direction, width: 0.3, glow: 2.8 })
-        vfx.sprite(LOOK.flare, origin.x, origin.y, origin.z, 0, 0, 0, 3, 4.8, 0.2, LIGHT.hot, LIGHT.mid)
-        vfx.pop(origin, 2.4, LIGHT, 0.2)
-        vfx.sparks(origin, 8, 9, LIGHT, 0.18, 0.2)
+        this.muzzle(origin, direction, LIGHT, 1.3, 0.36)
+        this.spray(origin, direction, 9, 12, LIGHT)
         for (let i = 0; i < 5; i++) vfx.sprite(LOOK.petal, origin.x, origin.y, origin.z, -direction.x * 3 + rand(-3, 3), rand(0.5, 4), -direction.z * 3 + rand(-3, 3), rand(0.25, 0.4), 0.14, rand(0.5, 0.9), LIGHT.hot, LIGHT.mid)
         fx.light(origin, s.color, 110, 0.25, 16)
         if (local) fx.recoil(0.22, 0.18)
         break
+    }
+  }
+
+  /** 法杖前面張開一個小法陣（面朝飛出去的方向），中間一顆星芒 */
+  private muzzle(at: Vector3, dir: Vector3, pal: Palette, r: number, life: number) {
+    const vfx = this.vfx
+    vfx.sigil(a.copy(at).addScaledVector(dir, 0.35), dir, r, life, pal, { spin: 4, reveal: 0.09, alpha: 0.9 })
+    vfx.sprite(LOOK.flare, at.x, at.y, at.z, 0, 0, 0, r * 1.5, r * 2.6, 0.16, pal.hot, pal.mid)
+    vfx.pop(at, r * 1.1, pal, 0.18)
+  }
+
+  /** 順著飛出去的方向往前噴的一把火花 */
+  private spray(at: Vector3, dir: Vector3, count: number, speed: number, pal: Palette) {
+    const n = Math.max(2, Math.round(count * this.fx.density))
+    for (let i = 0; i < n; i++) {
+      const v = speed * rand(0.5, 1.2)
+      const w = speed * 0.42
+      this.vfx.sprite(LOOK.streak, at.x, at.y, at.z, dir.x * v + rand(-w, w), dir.y * v + rand(-w, w), dir.z * v + rand(-w, w), rand(0.14, 0.24), 0.05, rand(0.2, 0.4), pal.spark, pal.mid)
     }
   }
 
@@ -363,6 +336,7 @@ export class Spells {
 
   private retire(s: Shot) {
     s.ribbon.end()
+    for (const c of s.coils) c.end()
     s.node.removeFromParent()
     this.free[s.kind].push(s.node)
   }
@@ -373,6 +347,7 @@ export class Spells {
   }
 
   update(dt: number) {
+    if (this.shots.length) for (const m of this.timed) m.uniforms.uTime.value = this.fx.time
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i]
       const spec = SHOTS[s.kind]
@@ -399,10 +374,31 @@ export class Spells {
       s.node.scale.setScalar(GROW_FROM + (1 - GROW_FROM) * Math.min(1, (SHOT_LIFE - s.life) / GROW_TIME))
       s.halo.opacity = this.haloAt(b)
       s.ribbon.move(b)
+      this.coil(s, dt)
       // 飛過去的時候一路照亮底下的地面
       this.fx.spill.point(b.x, b.y, b.z, 1, light.setHex(spec.color), spec.shine)
       this.wake(s, dt)
     }
+  }
+
+  /** 彈體繞著自己的軸轉，兩條光帶跟著纏上去 */
+  private coil(s: Shot, dt: number) {
+    const o = COILS[s.kind]
+    if (!o) return
+    s.spin += dt * o.turns * 6.283
+    ;(s.node.userData.spin as Group).rotation.z = s.spin * (s.kind === 'glacier' ? 0.3 : 0.5)
+    if (s.kind === 'fire') (s.node.userData.spin as Group).rotation.x = s.spin * 0.37
+    if (!s.coils.length) return
+    side.crossVectors(s.dir, UP)
+    if (side.lengthSq() < 1e-4) side.set(1, 0, 0)
+    side.normalize()
+    c.crossVectors(side, s.dir)
+    const r = o.r * s.node.scale.x
+    s.coils.forEach((trail, k) => {
+      const ang = s.spin + k * Math.PI
+      a.copy(s.pos).addScaledVector(side, Math.cos(ang) * r).addScaledVector(c, Math.sin(ang) * r)
+      trail.move(a)
+    })
   }
 
   /** 飛的時候後面留下的東西 */
@@ -416,26 +412,11 @@ export class Spells {
     s.c += dt
     switch (s.kind) {
       case 'fire': {
-        while (s.a > 0.012) {
-          s.a -= 0.012
-          const back = rand(0.4, 1.6)
-          vfx.sprite(LOOK.flame, p.x + rand(-0.5, 0.5) - s.dir.x * back, p.y + rand(-0.8, 0) - s.dir.y * back, p.z + rand(-0.5, 0.5) - s.dir.z * back, v.x * 0.12 + rand(-2, 2), v.y * 0.12 + rand(0, 3), v.z * 0.12 + rand(-2, 2), rand(1.3, 1.9), 0.7, rand(0.28, 0.5), FIRE.hot, FIRE.mid)
-        }
-        if (s.b > 0.055) {
-          s.b = 0
-          vfx.sprite(LOOK.smoke, p.x - s.dir.x * 1.8, p.y - s.dir.y * 1.8, p.z - s.dir.z * 1.8, rand(-0.6, 0.6), rand(0.4, 1.2), rand(-0.6, 0.6), 0.9, 2.3, rand(0.8, 1.2), SMOKE.hot, SMOKE.dark)
-        }
-        // 繞著飛的兩顆火星
-        s.spin += dt * 20
-        side.crossVectors(s.dir, UP)
-        if (side.lengthSq() < 1e-4) side.set(1, 0, 0)
-        side.normalize()
-        c.crossVectors(side, s.dir)
-        for (let k = 0; k < 2; k++) {
-          const ang = s.spin + k * Math.PI
-          const cx = Math.cos(ang) * 1.2
-          const sy = Math.sin(ang) * 1.2
-          fx.spark(p.x + side.x * cx + c.x * sy, p.y + side.y * cx + c.y * sy, p.z + side.z * cx + c.z * sy, v.x * 0.3, v.y * 0.3, v.z * 0.3, 0xffd070, 0.36, 0.3, 0, 2, 2.8)
+        while (s.a > 0.02) {
+          s.a -= 0.02
+          if (SHOT_LIFE - s.life < 0.07) continue
+          const back = rand(1, 2.2)
+          vfx.sprite(LOOK.boom, p.x + rand(-0.25, 0.25) - s.dir.x * back, p.y + rand(-0.25, 0.25) - s.dir.y * back, p.z + rand(-0.25, 0.25) - s.dir.z * back, v.x * 0.16 + rand(-1, 1), v.y * 0.16 + rand(-0.6, 1), v.z * 0.16 + rand(-1, 1), rand(0.9, 1.3), rand(1.3, 1.9), rand(0.24, 0.38), FIRE.hot, FIRE.mid)
         }
         while (s.c > 0.02) {
           s.c -= 0.02
@@ -453,7 +434,7 @@ export class Spells {
         }
         while (s.b > 0.02) {
           s.b -= 0.02
-          vfx.sprite(LOOK.mist, p.x + rand(-0.3, 0.3) * k - s.dir.x * k, p.y + rand(-0.3, 0.3) * k - s.dir.y * k, p.z + rand(-0.3, 0.3) * k - s.dir.z * k, v.x * 0.05, v.y * 0.05, v.z * 0.05, 0.8 * k, 1.7 * k, rand(0.35, 0.6), STEAM.hot, FROST.mid)
+          vfx.sprite(LOOK.mist, p.x + rand(-0.3, 0.3) * k - s.dir.x * 2 * k, p.y + rand(-0.3, 0.3) * k - s.dir.y * 2 * k, p.z + rand(-0.3, 0.3) * k - s.dir.z * 2 * k, v.x * 0.05, v.y * 0.05, v.z * 0.05, 0.5 * k, 1.3 * k, rand(0.25, 0.45), STEAM.hot, STEAM.mid)
           vfx.sprite(LOOK.shard, p.x + rand(-0.4, 0.4) * k, p.y + rand(-0.4, 0.4) * k, p.z + rand(-0.4, 0.4) * k, v.x * 0.15 + rand(-2, 2) * k, v.y * 0.15 + rand(-1, 3) * k, v.z * 0.15 + rand(-2, 2) * k, rand(0.12, 0.26) * (0.6 + 0.4 * k), 0.06, rand(0.4, 0.7), FROST.hot, FROST.mid)
         }
         // 貫星冰槍飛過的地面結一道霜、竄出一排冰晶
@@ -491,8 +472,8 @@ export class Spells {
     switch (s.kind) {
       case 'fire':
         // 爆炎彈：一顆火球炸開、一根火柱竄上去，火舌和碎石往外噴
-        vfx.blast(at, 4.4, FIRE, { ground, pillar: true, shake: s.local ? 0.5 : 0.24 })
-        vfx.flames(at, 16, 1.8, FIRE, 1.6, 10, ground ? 0.6 : 0.1)
+        vfx.blast(at, 3.9, FIRE, { ground, pillar: true, smoke: false, shake: s.local ? 0.5 : 0.24 })
+        this.spray(at, c.copy(s.dir).negate(), 18, 20, FIRE)
         if (ground) vfx.decal('crack', at.x, at.z, 4.6, 8, FIRE.mid, FIRE.dark, { sides: 7, heat: 1.5 })
         else fx.debris(at, 7, 10, { size: 1 })
         this.audio.boom(at, 1.5, 'fire', s.local ? 0 : MATE)
@@ -506,7 +487,7 @@ export class Spells {
         else c.set(-s.dir.x * 0.5, 0.9, -s.dir.z * 0.5).normalize()
         // 冰河槍：打中的地方炸出一大叢冰晶，一層寒氣的殼撐開、一根冷光竄上去
         vfx.frost(at, 5, { normal: c, ground, spikes: 22, hold: 1.2, shake: s.local ? 0.45 : 0.2 })
-        vfx.shock(at, { r0: 1, r1: 6.5, life: 0.45, pal: FROST, rim: 1.6, dome: ground, tile: 5, hold: true, alpha: 0.5 })
+        this.spray(at, c, 20, 20, FROST)
         vfx.pillar(a.set(at.x, ground ? 0 : at.y - 1, at.z), { r0: 0.7, r1: 1.6, h0: 8, h1: 20, life: 0.5, pal: FROST, pow: 1.4, rag: 0.9, cut: 0.42, tile: [3, 1.4], scroll: [0.3, 3], ends: [0, 0.55], alpha: 0.6 })
         fx.debris(at, 12, 11, { color: 0xcfeeff, size: 1 })
         fx.ring(at, 0.6, 9, 0.4, 0x8fe0ff, { width: 0.22, glow: 3, face: !ground })
@@ -530,12 +511,12 @@ export class Spells {
         const crown = at.clone().addScaledVector(c, 1.5)
         const lean = c.clone()
         vfx.later(0.07, () => vfx.frost(crown, 4.6, { normal: lean, ground: false, spikes: 16, hold: 2 }))
-        vfx.shock(at, { r0: 2, r1: 12, life: 0.6, pal: FROST, rim: 1.6, dome: ground, tile: 5, hold: true, alpha: 0.5 })
+        this.spray(at, c, 40, 30, FROST)
         vfx.spikeRing(ICE, at.x, at.z, 6.5, 14, 5.4, 1.1, { wave: 0.22, hold: 2.2, lean: 0.55 })
         vfx.spikeRing(ICE, at.x, at.z, 10.5, 16, 2.8, 0.7, { wave: 0.3, delay: 0.12, hold: 1.7, lean: 0.75 })
         vfx.wave(a.set(at.x, 0.2, at.z), 2, 22, 0.75, FROST, { height: 5 })
         vfx.decal('frost', at.x, at.z, 16, 12, FROST.hot, FROST.mid)
-        vfx.smoke(at, 12, 2.6, STEAM, 4, 1.6, 0, LOOK.mist)
+        vfx.smoke(at, 8, 2.6, STEAM, 4, 1.6, 0, LOOK.mist)
         fx.debris(at, 26, 15, { color: 0xcfeeff, size: 1.3 })
         fx.ring(a.set(at.x, 0.3, at.z), 1, 24, 0.6, 0x8fe0ff, { width: 0.24, glow: 3.2 })
         fx.light(at, 0x58d0ff, 420, 0.6, 60)
@@ -550,8 +531,8 @@ export class Spells {
       case 'spear': {
         // 聖光槍：打中的地方降下一道光柱，十字的光、羽毛往上飄
         vfx.holy(at, 2.6, { height: 44, life: 0.7, sigil: ground, shake: s.local ? 0.36 : 0.14 })
-        vfx.shock(at, { r0: 0.8, r1: 5.5, life: 0.4, pal: LIGHT, rim: 1.6, dome: ground, tile: 5, hold: true, alpha: 0.5 })
-        fx.flash(at, 5, 0xffc83a, 0.16, 3)
+        this.spray(at, c.copy(s.dir).negate(), 18, 18, LIGHT)
+        fx.flash(at, 4, 0xffc83a, 0.14, 2.6)
         vfx.sprite(LOOK.burst, at.x, at.y, at.z, 0, 0, 0, 4.4, 8.4, 0.28, LIGHT.hot, LIGHT.mid)
         // 十字的那一橫：對著鏡頭橫過去的兩道細光
         side.set(at.z - fx.listener.z, 0, fx.listener.x - at.x)
@@ -577,10 +558,6 @@ export class Spells {
 
   dispose() {
     this.clear()
-    this.sphere.dispose()
-    this.gem.dispose()
-    this.vfx.release(this.fireShell)
-    this.vfx.release(this.fireWisp)
     for (const m of this.materials) m.dispose()
   }
 }

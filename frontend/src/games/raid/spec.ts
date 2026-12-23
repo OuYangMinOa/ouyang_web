@@ -161,6 +161,8 @@ export function classOf(value: unknown): ClassId {
  * 焚天的法陣疊多久火柱才砸下來、之後每半秒燒一下；永冬最後多久是冰劍、多久一把；萬雷多久一道、最後停多久才劈最大的那一道
  */
 export const INFERNO_DELAY = 2200
+/** 雷印在巨像身上多久（毫秒） */
+export const MARK_TIME = 6000
 export const INFERNO_EVERY = 500
 export const SWORDS_TIME = 2000
 export const SWORD_EVERY = 100

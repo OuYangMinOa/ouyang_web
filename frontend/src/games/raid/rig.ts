@@ -6,10 +6,10 @@ import {
   Bone,
   BufferGeometry,
   Color,
-  DoubleSide,
+  DetachedBindMode,
   Float32BufferAttribute,
+  FrontSide,
   Group,
-  IcosahedronGeometry,
   Matrix4,
   Mesh,
   Object3D,
@@ -18,56 +18,75 @@ import {
   Skeleton,
   SkinnedMesh,
   SphereGeometry,
+  Uint16BufferAttribute,
   Vector3,
   type MeshStandardMaterial,
 } from 'three'
+import { noiseMap } from './fx'
 import { heroModel, type HeroModel } from './heroes'
 import { clamp, wrapAngle, type HeroBody } from './online'
+import { HexShell, LAYER } from './props'
 import { CLASSES, type ClassId, type SpellDef } from './spec'
 import { Sway } from './sway'
 import { heroLook, heroMaterial } from './toon'
+import { LIGHT, type Palette } from './vfx'
 
 type Pose = SpellDef['pose']
 
 /** 每種施法動作播多久（秒） */
 const POSE_TIME: Record<Pose, number> = { thrust: 0.38, rapid: 0.22, raise: 0.7, sweep: 0.55, float: 1.1, lance: 0.6 }
 
-// 護盾：一顆一片一片切面拼起來的晶殼（圓滑的球殼看起來像肥皂泡）。切面的稜線是亮的，每一片各自一明一滅
-const shieldVertex = /* glsl */ `
-  attribute vec3 bary;
-  attribute float face;
+// 殘影：把某一刻的姿勢凍起來的一份身體，只有輪廓是亮的，從腳往上化成電光
+const ghostVertex = /* glsl */ `
+  #include <common>
+  #include <skinning_pars_vertex>
   varying vec3 vN;
   varying vec3 vV;
-  varying vec3 vB;
-  varying float vF;
+  varying vec3 vP;
   void main() {
-    vN = normalize( normalMatrix * normal );
-    vec4 mv = modelViewMatrix * vec4( position, 1.0 );
-    vV = normalize( -mv.xyz );
-    vB = bary;
-    vF = face;
-    gl_Position = projectionMatrix * mv;
+    #include <beginnormal_vertex>
+    #include <skinbase_vertex>
+    #include <skinnormal_vertex>
+    #include <defaultnormal_vertex>
+    #include <begin_vertex>
+    #include <skinning_vertex>
+    #include <project_vertex>
+    vN = normalize( transformedNormal );
+    vV = normalize( - mvPosition.xyz );
+    vP = transformed;
   }
 `
-const shieldFragment = /* glsl */ `
-  uniform vec3 uColor;
+const ghostFragment = /* glsl */ `
+  uniform sampler2D uNoise;
+  uniform vec3 uHot;
+  uniform vec3 uMid;
   uniform float uAlpha;
   uniform float uTime;
+  uniform float uFoot;
   varying vec3 vN;
   varying vec3 vV;
-  varying vec3 vB;
-  varying float vF;
+  varying vec3 vP;
   void main() {
-    float f = pow( clamp( 1.0 - abs( dot( normalize( vN ), normalize( vV ) ) ), 0.0, 1.0 ), 2.0 );
-    float e = min( vB.x, min( vB.y, vB.z ) );
-    float line = 1.0 - smoothstep( 0.0, fwidth( e ) * 1.5 + 0.012, e );
-    float blink = pow( 0.5 + 0.5 * sin( uTime * 2.6 + vF * 6.2832 ), 4.0 );
-    float a = line * ( 0.22 + 0.78 * f ) * 0.85 + ( 0.03 + 0.3 * blink ) * ( 0.25 + 0.75 * f );
-    // 背面那一半淡一點：前後兩層稜線疊在一起太花
-    if ( ! gl_FrontFacing ) a *= 0.35;
-    gl_FragColor = vec4( uColor, a * uAlpha );
+    float n = texture2D( uNoise, vec2( ( vP.x + vP.z ) * 0.42, vP.y * 0.34 - uTime * 0.5 ) ).r;
+    float gone = ( 1.0 - uAlpha ) * 1.9 - ( vP.y - uFoot ) * 0.42;
+    if ( n < gone ) discard;
+    float f = 1.0 - clamp( dot( normalize( vN ), normalize( vV ) ), 0.0, 1.0 );
+    float bar = smoothstep( 0.36, 0.5, abs( fract( vP.y * 7.0 - uTime * 2.6 ) - 0.5 ) );
+    float edge = smoothstep( 0.16, 0.0, n - gone );
+    vec3 c = mix( uMid, uHot, clamp( f * f * 0.9 + edge, 0.0, 1.0 ) ) * ( 0.22 + 1.1 * f * f + 0.22 * bar + 0.9 * edge );
+    gl_FragColor = vec4( c * uAlpha, uAlpha * ( 0.3 + 0.4 * f ) );
   }
 `
+const ghostLook = (pal: Palette) =>
+  new ShaderMaterial({
+    vertexShader: ghostVertex,
+    fragmentShader: ghostFragment,
+    uniforms: { uNoise: { value: noiseMap() }, uHot: { value: pal.hot.clone() }, uMid: { value: pal.mid.clone() }, uAlpha: { value: 1 }, uTime: { value: 0 }, uFoot: { value: 0 } },
+    ...LAYER,
+    // 只留最前面那一層：衣服、手、身體疊在一起才不會糊成一團白
+    depthWrite: true,
+    side: FrontSide,
+  })
 
 // 水晶外面的一團光：中間亮、越往邊緣越淡（不是一顆看得到邊的球）
 const glowVertex = /* glsl */ `
@@ -123,46 +142,16 @@ const gemFragment = /* glsl */ `
   }
 `
 
-const shieldLook = () =>
-  new ShaderMaterial({
-    vertexShader: shieldVertex,
-    fragmentShader: shieldFragment,
-    uniforms: { uColor: { value: new Color(0xffb020).multiplyScalar(1.5) }, uAlpha: { value: 0 }, uTime: { value: 0 } },
-    blending: AdditiveBlending,
-    transparent: true,
-    depthWrite: false,
-    side: DoubleSide,
-  })
-/** 開場先編好著色器用的樣本（護盾要等第一次有人開才看得到） */
-export const heroSamples = (): Object3D[] => [new Mesh(new IcosahedronGeometry(1, 0), shieldLook())]
-
-/** 護盾的晶殼：所有角色共用一個 */
-let shell: BufferGeometry | null = null
-let shellUses = 0
-function acquireShell(): BufferGeometry {
-  if (!shell) {
-    // 每個三角形三個角各給 (1,0,0)、(0,1,0)、(0,0,1)：片段著色器靠它知道離邊多遠，畫得出稜線
-    shell = new IcosahedronGeometry(1.08, 1)
-    const corners = shell.getAttribute('position').count
-    const bary = new Float32Array(corners * 3)
-    const face = new Float32Array(corners)
-    for (let i = 0; i < corners; i += 3) {
-      const id = Math.random()
-      for (let j = 0; j < 3; j++) {
-        bary[(i + j) * 3 + j] = 1
-        face[i + j] = id
-      }
-    }
-    shell.setAttribute('bary', new Float32BufferAttribute(bary, 3))
-    shell.setAttribute('face', new Float32BufferAttribute(face, 1))
-  }
-  shellUses++
-  return shell
-}
-function releaseShell() {
-  if (--shellUses > 0 || !shell) return
-  shell.dispose()
-  shell = null
+/** 開場先編好著色器用的樣本（殘影要等第一次有人雷躍才看得到） */
+export function heroSamples(): Object3D[] {
+  const g = new BufferGeometry()
+  g.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3))
+  g.setAttribute('normal', new Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3))
+  g.setAttribute('skinIndex', new Uint16BufferAttribute(new Uint16Array(12), 4))
+  g.setAttribute('skinWeight', new Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4))
+  const mesh = new SkinnedMesh(g, ghostLook(LIGHT))
+  mesh.bind(new Skeleton([new Bone()]))
+  return [mesh]
 }
 
 // ───────────────────────── 骨頭 ─────────────────────────
@@ -419,8 +408,9 @@ export class HeroRig {
   private readonly haloColor = new Color()
   private readonly haloMaterial: ShaderMaterial
   private readonly haloGeometry = new SphereGeometry(0.26, 14, 10)
-  private readonly shield: Mesh
-  private readonly shieldMaterial: ShaderMaterial
+  /** 護盾：六角格子一格一格拼起來的光罩（圓滑的球殼看起來像肥皂泡） */
+  private readonly ward = new HexShell(LIGHT, { detail: 1, near: [0.8, 2.6] })
+  private wardT = 0
   private readonly glow = new Color()
   private readonly tmp = new Vector3()
   private readonly tmp2 = new Vector3()
@@ -486,11 +476,9 @@ export class HeroRig {
       depthWrite: false,
     })
     this.halo = new Mesh(this.haloGeometry, this.haloMaterial)
-    this.shieldMaterial = shieldLook()
-    this.shield = new Mesh(acquireShell(), this.shieldMaterial)
-    this.shield.position.y = 0.98
-    this.shield.visible = false
-    this.root.add(this.shield)
+    this.ward.mesh.position.y = 1
+    this.ward.mesh.visible = false
+    this.root.add(this.ward.mesh)
     this.build()
   }
 
@@ -1081,15 +1069,55 @@ export class HeroRig {
     this.haloColor.copy(this.glow).multiplyScalar((0.45 + 0.5 * hot) * alive)
     this.look.uGlow.value = (0.85 + 0.15 * Math.sin(time * 1.7 + this.seed) + hot * 0.6) * (1 - this.downK * 0.75)
 
-    this.shield.visible = this.shieldK > 0.02
-    if (this.shield.visible) {
-      this.shieldMaterial.uniforms.uAlpha.value = this.shieldK
-      this.shieldMaterial.uniforms.uTime.value = time
-      // 套上去的時候從外面一圈收進來，之後慢慢地轉
-      const grow = 1 + (1 - this.shieldK) * 0.5
-      this.shield.scale.set(grow, grow * 1.1, grow)
-      this.shield.rotation.y = time * 0.45
+    const ward = this.ward
+    const warded = shield && !down
+    this.wardT = warded ? this.wardT + dt : 0
+    ward.mesh.visible = this.shieldK > 0.02
+    if (ward.mesh.visible) {
+      // 一格一格拼起來，剛套上去最亮；沒有了就往外碎開
+      const u = ward.u
+      u.uTime.value = time
+      u.uShow.value = warded ? Math.min(1, this.wardT / 0.5) : 1
+      u.uBreak.value = warded ? 0 : 1 - this.shieldK
+      u.uAlpha.value = 0.5 + 0.6 * Math.exp(-this.wardT * 1.6)
+      u.uHit.value.w = Math.max(0, u.uHit.value.w - dt * 1.9)
+      ward.mesh.scale.set(1.16, 1.24, 1.16)
     }
+  }
+
+  /** 護盾被打到：從 (`x`, `z`) 那個方向往四周盪開一圈 */
+  ripple(x: number, z: number) {
+    const a = Math.atan2(x - this.root.position.x, z - this.root.position.z) - this.root.rotation.y
+    const hit = this.ward.u.uHit.value
+    hit.x = Math.sin(a) * 0.95
+    hit.y = 0.3
+    hit.z = Math.cos(a) * 0.95
+    hit.w = 1
+  }
+
+  /**
+   * 殘影：把上一格畫出來的姿勢凍起來的一份身體。`node` 不動的話就在原地，可以整個搬到別的地方；
+   * `free` 把凍起來的骨頭丟掉（材質由放它的人丟）
+   */
+  ghost(pal: Palette): { node: Group; u: ShaderMaterial['uniforms']; free: () => void } {
+    const { skeleton, model } = this.p
+    const still = new Skeleton(skeleton.bones, skeleton.boneInverses)
+    still.boneMatrices?.set(skeleton.boneMatrices?.subarray(0, still.boneMatrices.length) ?? [])
+    still.update = () => {}
+    const material = ghostLook(pal)
+    material.uniforms.uFoot.value = this.root.position.y
+    const node = new Group()
+    for (const part of [model.parts.body, model.parts.face]) {
+      if (!part) continue
+      const mesh = new SkinnedMesh(part, material)
+      // 骨頭已經是世界座標；身體不跟著 `node` 抵銷掉，搬得動
+      mesh.bindMode = DetachedBindMode
+      mesh.bind(still, new Matrix4())
+      mesh.frustumCulled = false
+      mesh.renderOrder = 4
+      node.add(mesh)
+    }
+    return { node, u: material.uniforms, free: () => still.dispose() }
   }
 
   /** 描邊要不要畫（低畫質省下來） */
@@ -1113,8 +1141,7 @@ export class HeroRig {
     this.gemMaterial.dispose()
     this.haloMaterial.dispose()
     this.haloGeometry.dispose()
-    this.shieldMaterial.dispose()
-    releaseShell()
+    this.ward.dispose()
     this.root.removeFromParent()
   }
 }

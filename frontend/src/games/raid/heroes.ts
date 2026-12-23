@@ -3,15 +3,12 @@
 import {
   BufferAttribute,
   BufferGeometry,
-  LinearFilter,
-  LinearMipmapLinearFilter,
-  NoColorSpace,
   Quaternion,
-  SRGBColorSpace,
   Sphere,
-  Texture,
   Vector3,
+  type Texture,
 } from 'three'
+import { bytes, picture, retry, unpack } from './assets'
 import type { ClassId } from './spec'
 
 const FILES = import.meta.glob<string>('./heroes/*', { eager: true, query: '?url&no-inline', import: 'default' })
@@ -67,32 +64,8 @@ type Head = {
 const UPRIGHT = new Vector3(0, 0, 1)
 const ARM = /^(?:upper|fore|hand|thumb|index|mid|ring|little)([LR])\d?$/
 
-/** 一欄一欄存的差值還原成原本的數字（對應 `kit.py` 的 `pack`） */
-function column(bytes: Uint8Array, at: number, count: number, wide: boolean, out: Uint8Array | Uint16Array, offset: number, step: number) {
-  const top = wide ? 0xffff : 0xff
-  let value = 0
-  for (let i = 0; i < count; i++) {
-    const z = wide ? bytes[at + i] | (bytes[at + count + i] << 8) : bytes[at + i]
-    value = (value + (z & 1 ? -((z + 1) >> 1) : z >> 1)) & top
-    out[offset + i * step] = value
-  }
-}
-
 function parse(cls: ClassId, data: ArrayBuffer, map: Texture, mask: Texture): HeroModel {
-  const bytes = new Uint8Array(data)
-  if (String.fromCharCode(...bytes.subarray(0, 4)) !== 'HERO') throw new Error(`${cls}：不是角色檔`)
-  const length = new DataView(data).getUint32(4, true)
-  const head = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + length))) as Head
-  let at = 8 + length
-  /** 讀 `width` 欄、每欄 `count` 個；放進每個頂點 `step` 格的陣列 */
-  const read = (count: number, width: number, wide: boolean, step = width) => {
-    const out = wide ? new Uint16Array(count * step) : new Uint8Array(count * step)
-    for (let c = 0; c < width; c++) {
-      column(bytes, at, count, wide, out, c, step)
-      at += count * (wide ? 2 : 1)
-    }
-    return out
-  }
+  const { head, read, spread, facing } = unpack<Head>(data, 'HERO')
   // 做衣服時手臂是往兩邊張開 `arms` 的；手臂的骨頭換成「沒有轉就是直直垂下」：
   // 動作的程式只要管垂下的手臂要轉多少（往前抬、往旁邊張開）
   const bones = head.bones.map(([name, parent, x, y, z]): BoneSpec => {
@@ -106,14 +79,8 @@ function parse(cls: ClassId, data: ArrayBuffer, map: Texture, mask: Texture): He
   for (const part of head.parts) {
     const n = part.verts
     const g = new BufferGeometry()
-    const p = read(n, 3, true)
-    const position = new Float32Array(n * 3)
-    for (let i = 0; i < p.length; i++) position[i] = part.lo[i % 3] + (p[i] / 65535) * (part.hi[i % 3] - part.lo[i % 3])
-    g.setAttribute('position', new BufferAttribute(position, 3))
-    const normal = new Int8Array(n * 4)
-    const nq = read(n, 3, false, 4)
-    for (let i = 0; i < nq.length; i++) normal[i] = i % 4 === 3 ? 0 : Math.round((nq[i] / 255) * 254 - 127)
-    g.setAttribute('normal', new BufferAttribute(normal, 4, true))
+    g.setAttribute('position', spread(n, part.lo, part.hi))
+    g.setAttribute('normal', facing(n))
     g.setAttribute('uv', new BufferAttribute(read(n, 2, true), 2, true))
     g.setAttribute('skinIndex', new BufferAttribute(read(n, 4, false), 4))
     g.setAttribute('skinWeight', new BufferAttribute(read(n, 4, false), 4, true))
@@ -154,40 +121,6 @@ function parse(cls: ClassId, data: ArrayBuffer, map: Texture, mask: Texture): He
   }
 }
 
-/** 貼圖的解碼不佔主執行緒；舊的 Safari 會把透明度先乘進顏色，改用一般的圖片 */
-async function picture(name: string, small: boolean): Promise<Texture> {
-  const res = await fetch(url(name))
-  if (!res.ok) throw new Error(`${name}：${res.status}`)
-  const blob = await res.blob()
-  const agent = navigator.userAgent
-  const safari = /^(?:(?!chrome|android).)*safari/i.test(agent) ? Number(/version\/(\d+)/i.exec(agent)?.[1] ?? 0) : 99
-  let image: ImageBitmap | HTMLImageElement
-  if (typeof createImageBitmap === 'function' && safari >= 17) {
-    const options: ImageBitmapOptions = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }
-    image = await createImageBitmap(blob, options)
-    if (small && image.width > 1024) {
-      const half = await createImageBitmap(blob, { ...options, resizeWidth: image.width / 2, resizeHeight: image.height / 2, resizeQuality: 'high' })
-      image.close()
-      image = half
-    }
-  } else {
-    const el = new Image()
-    const src = URL.createObjectURL(blob)
-    el.src = src
-    await el.decode()
-    URL.revokeObjectURL(src)
-    image = el
-  }
-  const texture = new Texture(image)
-  texture.flipY = false
-  texture.colorSpace = name.endsWith('-m.webp') ? NoColorSpace : SRGBColorSpace
-  texture.minFilter = LinearMipmapLinearFilter
-  texture.magFilter = LinearFilter
-  texture.anisotropy = 4
-  texture.needsUpdate = true
-  return texture
-}
-
 const MODELS = new Map<ClassId, HeroModel>()
 let loading: Promise<void> | null = null
 
@@ -196,25 +129,11 @@ export function loadHeroes(): Promise<void> {
   loading ??= (async () => {
     // 手機的記憶體少、畫面小：貼圖用一半大
     const small = window.matchMedia('(pointer: coarse)').matches
-    const one = async (cls: ClassId) => {
-      for (let tries = 0; ; tries++) {
-        try {
-          const [data, map, mask] = await Promise.all([
-            fetch(url(`${cls}.bin`)).then((r) => {
-              if (!r.ok) throw new Error(`${cls}.bin：${r.status}`)
-              return r.arrayBuffer()
-            }),
-            picture(`${cls}.webp`, small),
-            picture(`${cls}-m.webp`, small),
-          ])
-          MODELS.set(cls, parse(cls, data, map, mask))
-          return
-        } catch (e) {
-          if (tries >= 2) throw e
-          await new Promise((next) => setTimeout(next, 600 * (tries + 1)))
-        }
-      }
-    }
+    const one = (cls: ClassId) =>
+      retry(async () => {
+        const [data, map, mask] = await Promise.all([bytes(url(`${cls}.bin`)), picture(url(`${cls}.webp`), { small, color: true }), picture(url(`${cls}-m.webp`), { small })])
+        MODELS.set(cls, parse(cls, data, map, mask))
+      })
     await Promise.all((['pyro', 'cryo', 'storm', 'lumen'] as ClassId[]).filter((c) => !MODELS.has(c)).map(one))
   })().catch((e: unknown) => {
     loading = null

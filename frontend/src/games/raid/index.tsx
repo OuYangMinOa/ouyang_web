@@ -5,6 +5,7 @@ import { load, save } from '../shared/storage'
 import { useParty } from '../shared/useParty'
 import { CAM_DIST, RaidGame, type GameEvent, type HudFrame, type Phase, type QualitySetting } from './game'
 import { loadHeroes } from './heroes'
+import { loadMagic } from './magic'
 import { Hud } from './Hud'
 import { seatName, type RaidParty } from './online'
 import { ClassSelect, DummyTools, OnlineMenu, PauseMenu, Results, Scoreboard } from './Panels'
@@ -161,7 +162,7 @@ export default function Raid() {
       gameRef.current = game
       setReady(true)
     }
-    loadHeroes().then(
+    Promise.all([loadHeroes(), loadMagic()]).then(
       () => {
         if (gone) return
         // 做 3D 畫面要一下子（蓋場景、種草、編譯著色器），這段時間整個頁面不會動：
@@ -171,7 +172,7 @@ export default function Raid() {
         })
       },
       () => {
-        if (!gone) setError('角色的模型下載不下來，檢查一下網路，再重新整理試試。')
+        if (!gone) setError('角色和特效的檔案下載不下來，檢查一下網路，再重新整理試試。')
       },
     )
     return () => {
