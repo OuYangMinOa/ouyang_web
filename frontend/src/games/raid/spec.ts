@@ -262,7 +262,6 @@ export type FoeDef = {
   name: string
   /** 選首領時的一句話 */
   blurb: string
-  icon: string
   /** 三個階段的名字、換階段在血條的哪裡（剩幾成） */
   phases: readonly [string, string, string]
   ticks: readonly number[]
@@ -282,7 +281,6 @@ export const FOES: Record<Foe, FoeDef> = {
   colossus: {
     name: '渾天巨像',
     blurb: '守著祭壇的石巨像。兩隻大手和掃過全場的光束，第一次打從這裡開始。',
-    icon: '🗿',
     phases: ['黃昏', '星夜', '蝕'],
     ticks: [0.33, 0.66],
     stagger: ['癱瘓！', '巨像動不了，全力輸出', '癱瘓中'],
@@ -295,7 +293,6 @@ export const FOES: Record<Foe, FoeDef> = {
   twins: {
     name: '參商',
     blurb: '永遠見不到面的兩尊星君，共用一條血。一尊倒下、另一尊就升起來，最後一起上。招式比巨像多，也比較難。',
-    icon: '🌗',
     phases: ['商在天', '參在天', '今夕何夕'],
     ticks: [0.05, 0.25, 0.6],
     stagger: ['破勢！', '弱點全開，全力輸出', '破勢'],

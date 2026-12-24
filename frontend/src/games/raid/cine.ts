@@ -63,6 +63,9 @@ export const REST: readonly Take[] = [
 /** 參商：特寫演多久、倒下之後幾秒開始散成光（之後的時間都從這裡算） */
 export const REST_CLOSE = 2.3
 export const REST_AWAY = 2
+/** 最後一擊留在場上的煙和冰晶，這段時間裡走快幾倍：不要擋住額頭靠上額頭 */
+export const REST_CLEAR = 0.55
+export const REST_HURRY = 4
 /** 特寫演多久；炸開之後幾秒鏡頭開始升起來、幾秒出大字、幾秒換結算面板 */
 export const FALL_CLOSE = 1.5
 export const BLAST_CRANE = 1.5

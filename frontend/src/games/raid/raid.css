@@ -185,9 +185,11 @@ button.raid-icon.on {
   font-variant-numeric: tabular-nums;
 }
 
-/* 巨像：名字、血、韌性、身上的元素、正在出的招 */
+/* 首領：名字、血、韌性、身上的元素、正在出的招。
+   疊在場景標記（`.raid-mark`）上面：弱點飄到畫面上緣時不要蓋住提示的字 */
 .raid-boss {
   position: absolute;
+  z-index: 1;
   top: var(--r-top);
   left: 50%;
   width: min(580px, calc(100% - 420px));
@@ -1111,9 +1113,9 @@ button.raid-icon.on {
   transform: translateX(-50%);
   animation: raid-banner 2.8s ease-out both;
 }
-/* 大字還在的時候，小提示排在它下面 */
+/* 大字還在的時候，小提示排在它下面（大字和小字加起來的高度，再空一點） */
 .raid-banner ~ .raid-toast {
-  top: calc(max(15%, var(--r-under)) + clamp(68px, 14vmin + 4px, 128px));
+  top: calc(max(15%, var(--r-under)) + clamp(72px, 15.4vmin + 10px, 146px));
 }
 .raid-banner.good strong {
   color: var(--r-on-warn);
@@ -1548,12 +1550,12 @@ button.raid-start {
 }
 button.raid-foe {
   display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
   align-content: start;
-  gap: 4px 8px;
+  justify-items: start;
+  gap: 2px;
   min-height: 84px;
-  padding: 10px 12px;
+  padding: 0 0 10px;
+  overflow: hidden;
   border-radius: 12px;
   background: var(--surface);
   color: var(--text-h);
@@ -1568,15 +1570,24 @@ button.raid-foe.active {
 button.raid-foe:disabled {
   opacity: 0.75;
 }
-.raid-foe-icon {
-  font-size: 24px;
-  line-height: 1.1;
+.raid-foe img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: 6px;
+  filter: saturate(0.55) brightness(0.9);
+  transition: filter 0.2s;
+}
+.raid-foe.active img,
+.raid-foe:hover:not(:disabled) img {
+  filter: none;
 }
 .raid-foe strong {
+  margin: 0 12px;
   font-size: 15px;
 }
 .raid-foe small {
-  grid-column: 1 / -1;
+  margin: 0 12px;
   font-size: 12px;
   font-weight: 400;
   line-height: 1.55;

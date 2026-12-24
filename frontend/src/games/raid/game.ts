@@ -19,7 +19,9 @@ import {
   LOST_TITLE,
   REST,
   REST_AWAY,
+  REST_CLEAR,
   REST_CLOSE,
+  REST_HURRY,
   SKIP_LOCK,
   WAKE,
   WAKE_END,
@@ -2309,7 +2311,7 @@ export class RaidGame {
     const scale = (this.renderer.domElement.height * 0.5) / Math.tan((cam.fov * Math.PI) / 360)
     fx.listener.copy(this.camTarget)
     fx.update(vdt, cam, scale)
-    vfx.update(vdt)
+    vfx.update(this.foe === 'twins' && this.deadT >= 0 && this.deadT < REST_CLEAR ? vdt * REST_HURRY : vdt)
     this.pulse = Math.max(this.pulse * Math.exp(-dt * 3), fx.trauma * 0.5)
     const dread = battle ? this.dread(view, clock) : 0
     // `post.dim` 是上一格的：大招（自己的、場上正在演的）要周圍暗多少
@@ -2984,11 +2986,11 @@ export class RaidGame {
     return part >= PART.star ? tw.star > 1 : part === PART.core ? tw.chest > 1 || tw.dawn !== null : part === PART.head
   }
 
-  /** 參商現在打得痛的地方，一個一個交給 `each` */
+  /** 參商現在打得痛的地方，一個一個交給 `each`；換階段打不動的時候不指（同輝一開始也打不動，但要先讓人看到往哪裡瞄） */
   private weakSpots(each: (at: Vector3) => void) {
     const pair = this.twins
     const tw = this.bossInput.twins
-    if (!pair || !tw || this.mode !== 'battle') return
+    if (!pair || !tw || this.mode !== 'battle' || (this.bossInput.immune && !tw.dawn)) return
     if (tw.chest > 1 || tw.dawn) each(pair.partPos(PART.core, this.v3))
     if (tw.star > 1) for (let i = 0; i < 3; i++) if (tw.stars[i] > 0) each(pair.partPos(PART.star + i, this.v3))
   }

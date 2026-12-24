@@ -3,6 +3,8 @@ import { ChatBox, Countdown, PartyEntry, PartyHeader, PartyLobby, PartyNotice } 
 import { load, save } from '../shared/storage'
 import { Segmented } from '../shared/ui'
 import type { Party } from '../shared/useParty'
+import colossus from './foes/colossus.webp'
+import twins from './foes/twins.webp'
 import { CAM_MAX, CAM_MIN, type QualitySetting } from './game'
 import { seatName, type RaidParty, type RaidView } from './online'
 import { CLASS_IDS, CLASSES, DIFFICULTIES, FOE_IDS, FOES, formatTime, QUALITIES, type ClassId, type Foe, type Reach } from './spec'
@@ -34,6 +36,9 @@ const MODES: { value: 'raid' | 'dummy'; label: string }[] = [
 ]
 const DUMMY_NOTE = '拿來試招式：首領不會出招也打不死，血打完會補滿。開打後還能換流派、把冷卻歸零，畫面上會算你打了多少。這一局不會自己結束，房主從選單結束練習。'
 
+/** 卡片上的圖：遊戲裡「高」畫質的截圖 */
+const FOE_ART: Record<Foe, string> = { colossus, twins }
+
 /** 挑一隻首領：一隻一張卡片 */
 function FoePick({ value, onChange, disabled }: { value: Foe; onChange: (foe: Foe) => void; disabled?: boolean }) {
   const id = useId()
@@ -45,9 +50,7 @@ function FoePick({ value, onChange, disabled }: { value: Foe; onChange: (foe: Fo
       <div className="raid-foes" role="radiogroup" aria-labelledby={id}>
         {FOE_IDS.map((foe) => (
           <button key={foe} type="button" role="radio" aria-checked={foe === value} className={`raid-foe ${foe}${foe === value ? ' active' : ''}`} disabled={disabled} onClick={() => onChange(foe)}>
-            <span className="raid-foe-icon" aria-hidden="true">
-              {FOES[foe].icon}
-            </span>
+            <img src={FOE_ART[foe]} alt="" width={480} height={200} decoding="async" />
             <strong>{FOES[foe].name}</strong>
             <small>{FOES[foe].blurb}</small>
           </button>
