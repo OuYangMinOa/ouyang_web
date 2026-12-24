@@ -1,0 +1,994 @@
+/* ---- 台灣麻將 ----
+   牌面在 tiles.tsx（SVG，顏色是 --mj-*），牌桌用畫牌的綠色桌布 --felt。
+   大小：--t 是手牌、--p 是打出來的牌、--m 是別人吃碰的牌，都是一張牌的寬度。 */
+
+.mj,
+.mj-board {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.mj-board {
+  position: relative;
+  /* 裡面的 z-index 自己一組：小手機的「再來一局」那條要蓋在結果上面 */
+  isolation: isolate;
+}
+.mj-sprite {
+  position: absolute;
+}
+
+/* ---- 一張牌 ---- */
+
+.mj-tile {
+  --w: var(--m, 22px);
+  position: relative;
+  display: inline-block;
+  flex: 0 0 auto;
+  width: var(--w);
+  height: calc(var(--w) * 1.34);
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--w) * 0.14);
+  background: linear-gradient(var(--mj-face) 82%, color-mix(in srgb, var(--mj-face) 88%, var(--mj-edge)));
+  box-shadow:
+    inset 0 0 0 1px var(--mj-edge),
+    0 calc(var(--w) * 0.06) 0 var(--mj-edge),
+    0 calc(var(--w) * 0.13) 0 var(--mj-back),
+    0 calc(var(--w) * 0.18) calc(var(--w) * 0.16) rgb(0 0 0 / 0.28);
+}
+.mj-tile.back {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--mj-back) 82%, white), var(--mj-back) 45%);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--mj-back) 72%, black),
+    0 calc(var(--w) * 0.1) 0 var(--mj-edge),
+    0 calc(var(--w) * 0.16) calc(var(--w) * 0.16) rgb(0 0 0 / 0.28);
+}
+.mj-tile > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.mj-glyph {
+  font-family: 'Noto Serif TC', 'Songti TC', 'PMingLiU', serif;
+  font-weight: 900;
+  text-anchor: middle;
+}
+.mj-number {
+  font: 700 10px var(--sans);
+  text-anchor: middle;
+}
+.mj-ink {
+  fill: var(--mj-ink);
+}
+.mj-red {
+  fill: var(--mj-red);
+}
+.mj-green {
+  fill: var(--mj-green);
+}
+.mj-blue {
+  fill: var(--mj-blue);
+}
+.mj-face {
+  fill: var(--mj-face);
+}
+.mj-frame {
+  fill: none;
+  stroke: var(--mj-blue);
+}
+.mj-tile.same {
+  outline: 2px solid var(--warn);
+  outline-offset: 0;
+}
+.mj-tile.last {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---- 桌子 ---- */
+
+.mj-table {
+  --grow-min: 316px;
+  --grow-max: 620px;
+  border-radius: 18px;
+  background: var(--felt-rim);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.2);
+}
+.mj-felt {
+  --m: clamp(14px, 3cqw, 23px);
+  position: relative;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 6px;
+  border: 5px solid var(--felt-rim);
+  border-radius: inherit;
+  background: radial-gradient(circle at 50% 55%, color-mix(in srgb, var(--felt) 86%, white), var(--felt) 70%);
+  color: var(--on-felt);
+}
+.mj-felt.watching {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.mj-opponent {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.mj-opponent.p0 {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.mj-center {
+  grid-column: 1 / -1;
+  container-type: size;
+  min-width: 0;
+}
+.mj-backs {
+  display: none;
+}
+
+.mj-chip {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 5px;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text-h);
+  font-size: 13px;
+  line-height: 1.3;
+  box-shadow: 0 0 0 1px var(--border);
+}
+.mj-chip.on {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.mj-wind {
+  grid-row: 1 / 3;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text-h);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+}
+.mj-wind.dealer {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.mj-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mj-chips {
+  grid-column: 2 / -1;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.mj-melds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 5px 5px;
+  min-width: 0;
+}
+.mj-meld {
+  position: relative;
+  display: inline-flex;
+  gap: 1px;
+}
+.mj-meld .over {
+  position: absolute;
+  left: calc(var(--w) + 1px);
+  top: calc(var(--w) * -0.22);
+}
+.mj-meld.flowers {
+  --m: clamp(13px, 2.4cqw, 18px);
+  flex-wrap: wrap;
+}
+
+/* ---- 打出來的牌：中間是局數，四邊是四家 ---- */
+
+.mj-ponds {
+  --info: clamp(84px, 24cqw, 150px);
+  /* 高：上下各兩排、中間四排；寬：左右各六張加中間 */
+  --p: min(calc((100cqh - 14px) / 11.9), calc((100cqw - var(--info) - 14px) / 12.6), 34px);
+  display: grid;
+  grid-template: 'top top top' auto 'left info right' auto 'me me me' auto / 1fr var(--info) 1fr;
+  gap: 5px 6px;
+  align-content: center;
+  height: 100%;
+}
+.mj-pond {
+  --m: var(--p);
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: calc(var(--p) * 0.13) 1px;
+  /* 兩排的高度，打得少的時候桌面才不會一直變 */
+  min-height: calc(var(--p) * 2.95);
+  width: calc((var(--p) + 1px) * 12);
+  max-width: 100%;
+  justify-self: center;
+}
+.mj-pond.p2 {
+  grid-area: top;
+}
+.mj-pond.p0 {
+  grid-area: me;
+}
+.mj-pond.p1,
+.mj-pond.p3 {
+  width: calc((var(--p) + 1px) * 6);
+  min-height: calc(var(--p) * 5.9);
+}
+.mj-pond.p3 {
+  grid-area: left;
+  justify-self: end;
+}
+.mj-pond.p1 {
+  grid-area: right;
+  justify-self: start;
+}
+.mj-pond .last {
+  animation: mj-drop 0.22s ease-out;
+}
+@keyframes mj-drop {
+  from {
+    transform: translateY(-40%) scale(1.35);
+    opacity: 0.2;
+  }
+}
+
+.mj-info {
+  grid-area: info;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  aspect-ratio: 1;
+  max-height: calc(var(--p) * 5.9);
+  width: 100%;
+  justify-self: center;
+  box-sizing: border-box;
+  border-radius: 14px;
+  background: rgb(0 0 0 / 0.24);
+  font-size: clamp(11px, 3.2cqw, 15px);
+  line-height: 1.35;
+  text-align: center;
+}
+.mj-info strong {
+  color: var(--on-felt);
+}
+.mj-left b {
+  font-size: 1.35em;
+  font-variant-numeric: tabular-nums;
+}
+.mj-streak {
+  font-size: 0.86em;
+  opacity: 0.85;
+}
+.mj-info > i {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  color: var(--on-felt);
+  font-size: 12px;
+  font-style: normal;
+  line-height: 18px;
+  opacity: 0.65;
+}
+.mj-info > i.on {
+  background: var(--accent);
+  color: var(--on-accent);
+  opacity: 1;
+}
+.mj-info > i.p0 {
+  bottom: 2px;
+}
+.mj-info > i.p1 {
+  right: 2px;
+}
+.mj-info > i.p2 {
+  top: 2px;
+}
+.mj-info > i.p3 {
+  left: 2px;
+}
+
+/* 吃、碰、胡喊出來 */
+.mj-shout {
+  position: absolute;
+  z-index: 3;
+  padding: 4px 16px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 26px;
+  line-height: 1.4;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+  animation: mj-shout 1.3s ease-out both;
+  pointer-events: none;
+  --dx: -50%;
+}
+.mj-shout.hu,
+.mj-shout.zimo {
+  background: var(--danger);
+  color: var(--surface);
+  font-size: 38px;
+}
+.mj-shout.flower {
+  background: var(--surface);
+  color: var(--text-h);
+  font-size: 16px;
+}
+.mj-shout.p0 {
+  left: 50%;
+  bottom: 8%;
+}
+.mj-shout.p2 {
+  left: 50%;
+  top: 14%;
+}
+.mj-shout.p1 {
+  right: 4%;
+  top: 44%;
+  --dx: 0%;
+}
+.mj-shout.p3 {
+  left: 4%;
+  top: 44%;
+  --dx: 0%;
+}
+@keyframes mj-shout {
+  from {
+    transform: translateX(var(--dx)) scale(0.4);
+    opacity: 0;
+  }
+  14% {
+    transform: translateX(var(--dx)) scale(1.12);
+    opacity: 1;
+  }
+  24%,
+  80% {
+    transform: translateX(var(--dx)) scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(var(--dx)) scale(1);
+    opacity: 0;
+  }
+}
+
+/* ---- 自己這邊 ---- */
+
+.mj-mine {
+  --t: min(46px, calc((100cqw - 28px) / 9));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  container-type: inline-size;
+}
+.mj-mine-top {
+  --m: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.mj-mine-top .mj-chip {
+  grid-template-columns: auto auto auto auto;
+}
+.mj-mine-top .mj-chips {
+  grid-column: auto;
+}
+.mj-mine-top .mj-wind {
+  grid-row: auto;
+}
+.mj-mine-top .flowers {
+  --m: 16px;
+}
+.mj-actions {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 46px;
+  font-size: 14px;
+}
+.mj-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 42px;
+  padding: 4px 16px;
+}
+.mj-actions button .mj-tile {
+  --w: 20px;
+}
+.mj-actions .mj-hu {
+  background: var(--danger);
+  color: var(--surface);
+  font-size: 18px;
+  font-weight: 800;
+}
+.mj-hu small {
+  margin-left: 6px;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+.mj-offer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.mj-chi {
+  padding-inline: 10px !important;
+}
+.mj-chi .taken {
+  outline: 2px solid var(--accent);
+}
+.mj-waits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+  margin: 0;
+  color: var(--text-h);
+}
+.mj-waits > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.mj-waits .mj-tile {
+  --w: 22px;
+}
+.mj-waits small {
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--text);
+}
+.mj-waits .none {
+  opacity: 0.45;
+}
+.mj-time {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -4px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  transform-origin: left;
+  animation: mj-drain var(--ms) linear both;
+}
+@keyframes mj-drain {
+  from {
+    transform: scaleX(var(--from));
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.mj-hand {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 3px;
+  padding: 12px 0 8px;
+}
+.mj-hand .mj-tile {
+  --w: var(--t);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.1s;
+}
+.mj-hand .drawn {
+  margin-left: 8px;
+}
+.mj-hand .picked {
+  transform: translateY(-10px);
+  outline: 2px solid var(--accent);
+}
+@media (hover: hover) {
+  .mj-hand .mj-tile:hover {
+    transform: translateY(-8px);
+  }
+}
+.mj-hand .mj-tile:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+/* 打出去就聽牌的 */
+.mj-hand .ready::after {
+  content: '聽';
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: var(--ok);
+  color: var(--surface);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 15px;
+  transform: translateX(-50%);
+}
+
+/* ---- 寬的時候：上家在左、對家在上、下家在右，手牌一排 ---- */
+
+@container (min-width: 600px) {
+  .mj-felt {
+    grid-template: 'left top right' auto 'left center right' minmax(0, 1fr) / minmax(0, 122px) minmax(0, 1fr) minmax(0, 122px);
+    gap: 8px;
+    padding: 8px;
+  }
+  .mj-felt.watching {
+    grid-template: 'left top right' auto 'left center right' minmax(0, 1fr) 'left me right' auto / minmax(0, 122px) minmax(0, 1fr) minmax(0, 122px);
+  }
+  .mj-center {
+    grid-area: center;
+  }
+  .mj-opponent.p3 {
+    grid-area: left;
+  }
+  .mj-opponent.p1 {
+    grid-area: right;
+    align-items: flex-end;
+  }
+  .mj-opponent.p2,
+  .mj-opponent.p0 {
+    grid-area: top;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+  .mj-opponent.p0 {
+    grid-area: me;
+  }
+  .mj-opponent .mj-chip {
+    align-self: stretch;
+  }
+  .mj-opponent.p2 .mj-chip,
+  .mj-opponent.p0 .mj-chip {
+    align-self: center;
+    min-width: 104px;
+  }
+  .mj-opponent:is(.p0, .p2) .mj-melds {
+    flex-wrap: nowrap;
+  }
+  /* 別人的手牌：立著的牌，只看得到背 */
+  .mj-backs {
+    --m: 17px;
+    display: flex;
+    gap: 1px;
+  }
+  .mj-backs > i {
+    width: 13px;
+    height: 24px;
+    border-radius: 3px;
+    background: linear-gradient(color-mix(in srgb, var(--mj-back) 80%, white), var(--mj-back) 30%);
+    box-shadow:
+      0 -3px 0 var(--mj-face),
+      0 2px 4px rgb(0 0 0 / 0.3);
+  }
+  .mj-backs > i.new {
+    margin-left: 6px;
+  }
+  .mj-opponent:is(.p1, .p3) .mj-backs {
+    flex-direction: column;
+    gap: 1px;
+  }
+  .mj-opponent:is(.p1, .p3) .mj-backs > i {
+    width: 25px;
+    height: 9px;
+    box-shadow:
+      0 2px 0 color-mix(in srgb, var(--mj-back) 60%, black),
+      0 3px 4px rgb(0 0 0 / 0.25);
+  }
+  .mj-opponent:is(.p1, .p3) .mj-backs > i.new {
+    margin: 5px 0 0;
+  }
+  .mj-opponent:is(.p1, .p3) .mj-backs:has(.mj-tile) {
+    flex-flow: row wrap;
+    gap: 3px 1px;
+  }
+}
+@container (min-width: 620px) {
+  .mj-hand {
+    --t: clamp(33px, calc((100cqw - 68px) / 17), 48px);
+    flex-wrap: nowrap;
+  }
+  .mj-mine-top {
+    --m: 24px;
+  }
+}
+
+/*
+ * ---- 手機橫放：桌子矮矮寬寬的，三家的名牌和吃碰的牌放到四個角，中間整個給打出來的牌；
+ * 狀態、自己吃碰的牌和按鈕排到桌子右邊，手牌在最下面一整排 ----
+ */
+
+@container (min-width: 400px) and (max-height: 330px) {
+  .mj-felt {
+    --m: 14px;
+    display: block;
+  }
+  .mj-center {
+    position: absolute;
+    inset: 5px;
+  }
+  .mj-opponent,
+  .mj-opponent.p1,
+  .mj-opponent.p2 {
+    position: absolute;
+    z-index: 1;
+    flex-flow: column;
+    align-items: stretch;
+    gap: 4px;
+    width: 104px;
+  }
+  .mj-opponent.p3 {
+    left: 5px;
+    top: 5px;
+  }
+  .mj-opponent.p2 {
+    right: 5px;
+    top: 5px;
+  }
+  .mj-opponent.p1 {
+    right: 5px;
+    bottom: 5px;
+    flex-direction: column-reverse;
+  }
+  .mj-opponent.p2 .mj-chip {
+    align-self: stretch;
+    min-width: 0;
+  }
+  .mj-opponent.p2 .mj-melds {
+    flex-wrap: wrap;
+  }
+  .mj-backs {
+    display: none;
+  }
+}
+@media (pointer: coarse) and (max-height: 500px) {
+  .mj-board:has(.mj-mine) {
+    display: grid;
+    grid-template: 'table status' auto 'table top' auto 'table actions' 1fr 'hand hand' auto / minmax(0, 1fr) clamp(170px, 27vw, 230px);
+    gap: 5px 8px;
+  }
+  .mj-board > .game-status {
+    grid-area: status;
+    font-size: 15px;
+  }
+  .mj-table {
+    --grow-min: 240px;
+    grid-area: table;
+  }
+  .mj-mine {
+    display: contents;
+  }
+  .mj-mine-top {
+    --m: 16px;
+    grid-area: top;
+  }
+  .mj-actions {
+    grid-area: actions;
+    align-content: center;
+  }
+  .mj-hand {
+    --t: calc((100vw - 118px) / 17);
+    grid-area: hand;
+    flex-wrap: nowrap;
+    padding: 10px 0 4px;
+  }
+}
+
+/* ---- 結果：蓋在牌桌和手牌上 ---- */
+
+.mj-result {
+  position: absolute;
+  z-index: 5;
+  inset: 32px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--text);
+  animation: mj-result 0.3s ease-out 0.9s both;
+}
+/* 關掉再打開的，不用再等一次 */
+.mj-result.again {
+  animation: none;
+}
+/* 結果蓋好了，底下看不到的牌桌可以再矮一點，把畫面讓給「再來一局」 */
+.mj-board:has(> .mj-result.settled) .mj-table {
+  --grow-min: 90px;
+}
+@keyframes mj-result {
+  from {
+    transform: translateY(14px);
+    opacity: 0;
+  }
+}
+.mj-result-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* 太長時從上面開始捲 */
+  justify-content: safe center;
+  gap: 10px;
+  min-height: 0;
+  padding-bottom: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* 底下還有東西時淡出，看得出可以捲；沒有的話那一段是空的 */
+  mask-image: linear-gradient(to bottom, black calc(100% - 20px), transparent);
+}
+.mj-result h3 {
+  margin: 0;
+  font-size: 22px;
+  text-align: center;
+}
+.mj-result p {
+  margin: 0;
+  text-align: center;
+}
+.mj-result article {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.mj-win-hand {
+  --m: clamp(18px, 5.4vw, 30px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px 10px;
+  padding: 4px 0 6px;
+}
+.mj-win-tiles .last {
+  margin-left: 8px;
+}
+@media (max-width: 640px) {
+  /* 吃碰的牌和花自己一排 */
+  .mj-win-hand > .mj-melds {
+    flex: 1 0 100%;
+    justify-content: center;
+  }
+  /* 沒有吃碰的有十七張：平分成兩排（--row 是一排幾張），張數少就大一點 */
+  .mj-win-tiles {
+    --m: clamp(17px, calc((100vw - 92px) / var(--row) - 1px), 28px);
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: calc(var(--row) * (var(--m) + 1px) + 9px);
+    gap: 7px 1px;
+  }
+}
+.mj-tai {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+}
+.mj-tai > li {
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-h);
+  font-size: 14px;
+}
+.mj-tai b {
+  color: var(--accent);
+}
+.mj-sum b {
+  color: var(--text-h);
+  font-size: 1.3em;
+}
+.mj-delta {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  width: min(100%, 520px);
+  margin: 0;
+  padding: 0;
+}
+.mj-delta > li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: 5px 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.mj-delta > li.me {
+  border-color: var(--accent);
+}
+.mj-delta span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--text-h);
+}
+.mj-delta b {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.mj-delta small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.mj-delta .up {
+  color: var(--ok);
+}
+.mj-delta .down {
+  color: var(--danger);
+}
+.mj-result-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.mj-result-buttons button,
+.mj-reopen {
+  min-height: 42px;
+  white-space: nowrap;
+}
+.mj-result-buttons .party-timer {
+  color: inherit;
+}
+/* 手機橫放：很矮，按鈕放右邊，每個人的輸贏排成一行 */
+@media (max-height: 500px) {
+  .mj-result {
+    inset: 0;
+    flex-direction: row;
+    align-items: center;
+    padding: 8px 12px;
+  }
+  .mj-result-body {
+    align-self: stretch;
+    gap: 6px;
+    padding-bottom: 8px;
+    mask-image: linear-gradient(to bottom, black calc(100% - 12px), transparent);
+  }
+  .mj-result article {
+    gap: 5px;
+  }
+  .mj-result h3 {
+    font-size: 18px;
+  }
+  .mj-win-hand {
+    padding: 2px 0 4px;
+  }
+  .mj-delta > li {
+    flex-flow: row wrap;
+    justify-content: center;
+    column-gap: 6px;
+  }
+  .mj-result-buttons {
+    flex-direction: column;
+  }
+}
+/* 蓋在牌桌中間那一塊（局、剩幾張）上面：小手機的底下被「再來一局」佔住了 */
+.mj-reopen {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+}
+
+/* ---- 側欄 ---- */
+
+.mj-quick {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  margin-top: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.mj-quick input {
+  width: 18px;
+  height: 18px;
+}
+.mj-log summary,
+.mj-tai-table summary {
+  min-height: 40px;
+  line-height: 40px;
+  cursor: pointer;
+}
+.mj-log ol {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.mj-log li > span {
+  margin-right: 6px;
+  color: var(--text-h);
+  font-weight: 600;
+}
+.mj-tai-table dl {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+}
+.mj-tai-table dl > div {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 6px;
+}
+.mj-tai-table dt {
+  color: var(--accent);
+  font-weight: 700;
+}
+.mj-tai-table dd {
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mj-pond .last,
+  .mj-result {
+    animation: none;
+  }
+  .mj-shout {
+    animation: none;
+    transform: translateX(var(--dx));
+  }
+  .mj-hand .mj-tile {
+    transition: none;
+  }
+}

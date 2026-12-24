@@ -1,0 +1,523 @@
+/* ---- 吃不下了 ----
+   顏色都借現有的變數：盤子用撲克牌的牌面（--card-face／--card-ink），熱量越高邊框越紅（--lot-*），桌子是棋盤的木頭色 --board */
+
+.bf,
+.bf-board {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.bf-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+.bf-status .game-status {
+  flex: 1 1 260px;
+}
+.bf-status > .muted {
+  margin: 0;
+  font-size: 13px;
+}
+.bf-side-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  color: var(--text-h);
+}
+
+/* ---- 一盤菜：左上編號、右下是菜、左下是熱量；大小跟著外面的格子 ---- */
+
+.bf-dish {
+  --k: var(--lot-3);
+  --u: 40px;
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 2px solid color-mix(in srgb, var(--k) 60%, var(--card-edge));
+  border-radius: calc(var(--u) * 0.18);
+  background: color-mix(in srgb, var(--k) 12%, var(--card-face));
+  color: var(--card-ink);
+  user-select: none;
+}
+.bf-dish.c2 {
+  --k: var(--lot-7);
+}
+.bf-dish.c3 {
+  --k: var(--lot-1);
+}
+.bf-dish.c5 {
+  --k: var(--lot-4);
+}
+.bf-dish.c7 {
+  --k: var(--lot-5);
+}
+.bf-no {
+  position: absolute;
+  top: calc(var(--u) * 0.05);
+  left: calc(var(--u) * 0.1);
+  font-size: calc(var(--u) * 0.4);
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.bf-food {
+  position: absolute;
+  right: calc(var(--u) * 0.06);
+  bottom: calc(var(--u) * 0.02);
+  font-size: calc(var(--u) * 0.5);
+  line-height: 1.15;
+}
+.bf-cal {
+  position: absolute;
+  left: calc(var(--u) * 0.08);
+  bottom: calc(var(--u) * 0.08);
+  min-width: 1.5em;
+  padding: 0 0.3em;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--k);
+  color: var(--lot-ink);
+  font-size: max(10px, calc(var(--u) * 0.24));
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* ---- 四張桌子：高度跟著畫面縮（.fit-grow 是尺寸容器），盤子大小用 cqh／cqw 算 ---- */
+
+.bf-table {
+  --grow-min: 200px;
+  --grow-max: 420px;
+  position: relative;
+  display: grid;
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.bf-row {
+  --u: min(17cqh, 13cqw, 66px);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(34px, 0.62fr) repeat(6, minmax(0, 1fr));
+  gap: 5px;
+  min-height: 0;
+  padding: 4px 6px 4px 2px;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background: var(--board);
+  color: var(--board-line);
+}
+.bf-row.target {
+  border-color: var(--accent);
+}
+.bf-row.full {
+  background: color-mix(in srgb, var(--danger) 26%, var(--board));
+}
+.bf-row-cal {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.1;
+  font-size: 11px;
+}
+.bf-row-cal b {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.bf-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--board-line) 28%, transparent);
+  font-size: 12px;
+}
+.bf-slot .bf-dish {
+  --u: inherit;
+}
+.bf-slot.last {
+  box-shadow: none;
+  border: 2px dashed color-mix(in srgb, var(--danger) 65%, transparent);
+  box-sizing: border-box;
+  opacity: 0.85;
+}
+.bf-row.full .bf-slot.last {
+  opacity: 1;
+  font-size: 20px;
+}
+.bf-dish.new {
+  animation: bf-serve 0.42s cubic-bezier(0.2, 1.3, 0.5, 1) both;
+  box-shadow: 0 0 0 3px var(--accent);
+}
+@keyframes bf-serve {
+  from {
+    transform: translateY(-60%) scale(1.25);
+    opacity: 0;
+  }
+}
+/* 吃光：這桌原本的菜往右飛走 */
+.bf-eaten {
+  position: absolute;
+  inset: 4px 6px 4px 2px;
+  display: grid;
+  grid-template-columns: minmax(34px, 0.62fr) repeat(6, minmax(0, 1fr));
+  gap: 5px;
+  pointer-events: none;
+}
+.bf-eaten .bf-dish {
+  --u: inherit;
+  grid-row: 1;
+  grid-column: calc(var(--i) + 2);
+  animation: bf-gulp 0.7s calc(var(--i) * 0.09s + 0.1s) ease-in both;
+}
+.bf-eaten b {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: 90%;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transform: translate(-50%, -50%);
+  animation: bf-bubble 0.5s 0.35s cubic-bezier(0.2, 1.4, 0.5, 1) both;
+}
+.bf-eaten b.mine {
+  background: var(--danger);
+  color: var(--bg);
+}
+@keyframes bf-gulp {
+  to {
+    transform: translate(60%, -30%) rotate(24deg) scale(0.2);
+    opacity: 0;
+  }
+}
+@keyframes bf-bubble {
+  from {
+    transform: translate(-50%, -50%) scale(0.3);
+    opacity: 0;
+  }
+}
+/* 選桌吃光：整排都能按 */
+.bf-row.taking {
+  border-color: var(--danger);
+}
+.bf-take {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(90deg, transparent 35%, color-mix(in srgb, var(--danger) 88%, transparent) 78%);
+  color: var(--bg);
+  font-weight: 700;
+}
+.bf-warn {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  left: 50%;
+  margin: 0;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: var(--bg);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  animation: bf-bubble 0.3s both;
+}
+
+/* ---- 每個人面前：選好了是蓋著的罩子，掀開後照編號排 ---- */
+
+.bf-players {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
+  gap: 6px;
+}
+.bf-players > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 4px;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-h);
+  font-size: 12px;
+  transition: opacity 0.3s;
+}
+.bf-players > li.me {
+  border-color: var(--accent);
+}
+.bf-players > li.next {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.bf-players > li.done {
+  opacity: 0.5;
+}
+.bf-players > li.offline {
+  opacity: 0.6;
+}
+.bf-players .bf-dish,
+.bf-cloche {
+  --u: 38px;
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: 54px;
+  height: 38px;
+}
+/* 小盤子看顏色就知道熱量，位置留給編號（上菜的順序看編號） */
+.bf-players .bf-cal {
+  display: none;
+}
+.bf-players .bf-no {
+  font-size: calc(var(--u) * 0.47);
+}
+.bf-player-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bf-player-cal {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.bf-dish.flip {
+  animation: bf-flip 0.4s calc(var(--i) * 0.05s) ease-out both;
+}
+@keyframes bf-flip {
+  from {
+    transform: rotateX(90deg);
+  }
+}
+/* 餐廳的保溫罩：選好了才蓋下來 */
+.bf-cloche {
+  position: relative;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.bf-cloche.on {
+  box-shadow: none;
+  animation: bf-serve 0.3s ease-out both;
+}
+.bf-cloche.on::before,
+.bf-cloche.on::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.bf-cloche.on::before {
+  bottom: 7px;
+  width: 40px;
+  height: 22px;
+  border-radius: 22px 22px 3px 3px;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--chip) 45%, var(--card-face)), var(--chip) 55%, var(--felt-rim));
+}
+.bf-cloche.on::after {
+  bottom: 3px;
+  width: 50px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--felt-rim);
+  box-shadow: 0 -30px 0 -1px transparent;
+}
+
+/* ---- 自己的菜 ---- */
+
+.bf-mine {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bf-hand {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+}
+.bf-hand > button {
+  --u: 58px;
+  height: 66px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: none;
+  transition: transform 0.15s;
+}
+.bf-hand .bf-dish {
+  --u: inherit;
+}
+.bf-hand > button.pending,
+.bf-hand > button.picked {
+  transform: translateY(-6px);
+  box-shadow: 0 0 0 3px var(--accent);
+}
+.bf-hand > button.picked {
+  box-shadow: 0 0 0 3px var(--ok);
+}
+.bf-hand > button:disabled {
+  opacity: 1;
+}
+.bf-hand.wait {
+  opacity: 0.55;
+}
+.bf-send {
+  min-height: 44px;
+}
+@media (max-width: 640px) {
+  .bf-hand {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .bf-hand > button {
+    --u: 50px;
+    height: 50px;
+  }
+  .bf-players {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .bf-players > li {
+    padding: 3px 4px;
+    font-size: 11px;
+  }
+  .bf-players .bf-dish,
+  .bf-cloche {
+    --u: 32px;
+    width: 46px;
+    height: 30px;
+  }
+  .bf-cloche.on::before {
+    bottom: 5px;
+    width: 32px;
+    height: 18px;
+  }
+  .bf-cloche.on::after {
+    bottom: 1px;
+    width: 40px;
+  }
+  .bf-table {
+    gap: 4px;
+  }
+  .bf-row,
+  .bf-eaten {
+    gap: 3px;
+  }
+  .bf-row {
+    padding-block: 3px;
+  }
+}
+
+/* ---- 一攤結束、結算 ---- */
+
+.bf-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bf-next {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 0;
+}
+.bf-next button {
+  min-width: 160px;
+  min-height: 44px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-dish.new,
+  .bf-dish.flip,
+  .bf-cloche.on,
+  .bf-eaten b {
+    animation: none;
+  }
+  .bf-eaten .bf-dish {
+    display: none;
+  }
+}
+
+/* 手機橫放：桌子在左、大家在右，手牌和「上這盤」排成一排，一個畫面放得下 */
+@media (pointer: coarse) and (max-height: 500px) {
+  .bf-board:has(.bf-mine) {
+    display: grid;
+    grid-template: 'status status' auto 'table players' auto 'mine mine' auto / minmax(0, 1fr) 212px;
+    gap: 6px 8px;
+  }
+  .bf-board > .bf-status {
+    grid-area: status;
+  }
+  .bf-table {
+    --grow-min: 180px;
+    grid-area: table;
+  }
+  .bf-board > .bf-players {
+    grid-area: players;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 4px;
+  }
+  .bf-players > li {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    padding: 3px 5px;
+    font-size: 12px;
+  }
+  .bf-players .bf-dish,
+  .bf-cloche {
+    --u: 26px;
+    grid-column: 3;
+    grid-row: 1;
+    width: 36px;
+    height: 25px;
+  }
+  .bf-cloche.on::before {
+    bottom: 6px;
+    width: 28px;
+    height: 16px;
+    border-radius: 16px 16px 2px 2px;
+  }
+  .bf-cloche.on::after {
+    bottom: 2px;
+    width: 36px;
+  }
+  .bf-mine {
+    grid-area: mine;
+    flex-direction: row;
+    align-items: center;
+  }
+  .bf-hand {
+    flex: 1 1 auto;
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+  }
+  .bf-hand > button {
+    --u: 46px;
+    height: 50px;
+  }
+  .bf-send {
+    flex: 0 0 auto;
+  }
+}

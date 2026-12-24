@@ -1,0 +1,456 @@
+/* ---- 鬼屋試膽 ----
+   鬼屋裡面一直是晚上：借狼人殺的夜色 --ww-*（亮色、深色各一組），元寶是 --chip，其他地方照一般的介面顏色 */
+
+.ha,
+.ha-board {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.ha-side-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  color: var(--text-h);
+}
+
+.ha-house {
+  --grow-min: 190px;
+  --grow-max: 380px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  overflow: hidden;
+  border-radius: 16px;
+  background:
+    radial-gradient(60% 80% at 50% 58%, color-mix(in srgb, var(--ww-moon) 17%, transparent), transparent 75%),
+    linear-gradient(var(--ww-night), var(--ww-night-surface));
+  color: var(--ww-night-text-h);
+  box-shadow: inset 0 0 0 3px var(--ww-night-border);
+}
+/* 手電筒閃一下 */
+.ha-house.at-card {
+  animation: ha-flicker 0.5s steps(2) 1;
+}
+@keyframes ha-flicker {
+  0%,
+  60% {
+    filter: brightness(0.75);
+  }
+  30%,
+  100% {
+    filter: none;
+  }
+}
+.ha-sign {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+  font-size: 13px;
+  color: var(--ww-night-text);
+}
+.ha-sign strong {
+  font-size: 15px;
+  color: var(--ww-moon);
+}
+
+/* ---- 走廊 ---- */
+
+.ha-path {
+  --w: min(15cqw, 30cqh, 92px);
+  list-style: none;
+  flex: 1 1 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: center;
+  gap: 6px;
+}
+/* 才走沒幾步：牌大一點，走廊才不會空空的 */
+.ha-path.xl {
+  --w: min(20cqw, 42cqh, 128px);
+}
+.ha-path.m {
+  --w: min(14cqw, 23cqh, 78px);
+}
+.ha-path.s {
+  --w: min(11cqw, 17cqh, 62px);
+  gap: 4px;
+}
+/* 手機直拿：走廊高又窄，多排幾行 */
+@container (max-aspect-ratio: 5/4) {
+  .ha-path.xl,
+  .ha-path.l {
+    --w: min(26cqw, 26cqh, 128px);
+  }
+  .ha-path.m {
+    --w: min(20cqw, 18cqh, 92px);
+  }
+  .ha-path.s {
+    --w: min(15cqw, 13cqh, 72px);
+  }
+}
+.ha-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: var(--w);
+  height: calc(var(--w) * 1.22);
+  box-sizing: border-box;
+  border: 2px solid var(--ww-night-border);
+  border-radius: calc(var(--w) * 0.14);
+  background: var(--ww-night-surface);
+}
+.ha-card.fresh {
+  animation: ha-turn 0.45s ease-out both;
+}
+@keyframes ha-turn {
+  from {
+    transform: rotateY(90deg) scale(1.15);
+  }
+}
+.ha-card.gold {
+  border-color: color-mix(in srgb, var(--chip) 60%, var(--ww-night-border));
+}
+.ha-card.gold b {
+  font-size: calc(var(--w) * 0.34);
+  line-height: 1.1;
+  color: var(--ww-moon);
+}
+.ha-card.empty {
+  opacity: 0.6;
+}
+.ha-card.relic {
+  border-color: var(--ww-moon);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--ww-moon) 45%, transparent);
+}
+.ha-card.relic.empty {
+  box-shadow: none;
+}
+.ha-relic {
+  font-size: calc(var(--w) * 0.6);
+  line-height: 1;
+}
+.ha-card.ghost {
+  border-color: var(--ww-night-danger);
+  background: color-mix(in srgb, var(--ww-night-danger) 22%, var(--ww-night-surface));
+}
+.ha-ghost {
+  width: 88%;
+  height: 88%;
+}
+.ha-ingot {
+  width: 66%;
+}
+/* 走廊上還剩幾個：掛在牌的下緣，牌很小的時候也不會壓到數字 */
+.ha-left {
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ww-moon);
+  color: var(--ww-night);
+  font-size: max(10px, calc(var(--w) * 0.15));
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  translate: -50% 0;
+}
+.ha-card.scary {
+  animation: ha-shake 0.5s linear 4;
+}
+@keyframes ha-shake {
+  25% {
+    transform: translate(-3px, 2px) rotate(-3deg);
+  }
+  75% {
+    transform: translate(3px, -2px) rotate(3deg);
+  }
+}
+.ha-card.door {
+  border-style: dashed;
+  background: var(--ww-night);
+  font-size: calc(var(--w) * 0.5);
+  font-weight: 700;
+  color: var(--ww-night-text);
+}
+.ha-card.door.ask {
+  border-color: var(--ww-moon);
+  color: var(--ww-moon);
+  animation: ha-breathe 1.6s ease-in-out infinite;
+}
+@keyframes ha-breathe {
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 18px color-mix(in srgb, var(--ww-moon) 45%, transparent);
+  }
+}
+
+/* 下一張出事的機率 */
+.ha-odds {
+  position: relative;
+  flex: 0 0 auto;
+  height: 22px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--ww-night);
+  box-shadow: inset 0 0 0 1px var(--ww-night-border);
+}
+.ha-odds > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--ww-night-danger) 62%, var(--ww-night));
+  transition: width 0.4s;
+}
+.ha-odds > em {
+  position: relative;
+  display: block;
+  font-size: 13px;
+  font-style: normal;
+  line-height: 22px;
+  text-align: center;
+  color: var(--ww-night-text-h);
+}
+
+/* 第二次遇到同一種鬼：整隻衝到臉上 */
+.ha-scare {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--ww-night-danger) 45%, transparent);
+  animation: ha-out 3.4s ease-in both;
+}
+.ha-scare .ha-ghost {
+  width: min(80cqw, 88cqh);
+  height: min(80cqw, 88cqh);
+  animation: ha-jump 0.7s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+@keyframes ha-jump {
+  from {
+    transform: scale(0.1) rotate(-20deg);
+  }
+}
+@keyframes ha-out {
+  0%,
+  55% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ---- 大家在哪裡 ---- */
+
+.ha-crew {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  gap: 6px;
+}
+.ha-crew > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 6px;
+  min-width: 0;
+  padding: 5px 9px;
+  border: 1px solid var(--ww-night-border);
+  border-radius: 10px;
+  background: var(--ww-night-surface);
+  color: var(--ww-night-text-h);
+  font-size: 13px;
+}
+.ha-crew > li.home {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text-h);
+}
+.ha-crew > li.me {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.ha-crew > li.offline {
+  opacity: 0.6;
+}
+.ha-crew-name {
+  grid-column: 1 / -1;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ha-crew-carry,
+.ha-crew-bank {
+  white-space: nowrap;
+}
+.ha-crew-bank {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.ha-tag {
+  position: absolute;
+  top: -7px;
+  right: 6px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--ww-moon);
+  color: var(--ww-night);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+}
+.ha-tag em {
+  font-style: normal;
+}
+.ha-tag i {
+  display: none;
+  font-style: normal;
+}
+.ha-tag.go,
+.ha-tag.leave {
+  animation: ha-jump 0.3s both;
+}
+.ha-tag.leave {
+  background: var(--ww-night-ok);
+}
+.ha-gain {
+  position: absolute;
+  right: 8px;
+  top: 20px;
+  font-weight: 800;
+  color: var(--chip);
+  animation: ha-rise 1.4s ease-out both;
+  pointer-events: none;
+}
+@keyframes ha-rise {
+  to {
+    transform: translateY(-34px);
+    opacity: 0;
+  }
+}
+
+.ha-choice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.ha-choice button {
+  min-height: 54px;
+  font-size: 17px;
+  font-weight: 700;
+}
+.ha-choice .go {
+  background: var(--ww-night);
+  color: var(--ww-moon);
+}
+.ha-choice .leave {
+  background: var(--ok);
+  color: var(--bg);
+}
+.ha-choice .on {
+  box-shadow:
+    0 0 0 3px var(--bg),
+    0 0 0 6px var(--accent);
+}
+.ha-home {
+  margin: 0;
+  min-height: 54px;
+  text-align: center;
+}
+
+.ha-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ha-took {
+  color: var(--c);
+}
+.ha-next {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 0;
+}
+.ha-next button {
+  min-width: 160px;
+  min-height: 44px;
+}
+
+@media (max-width: 480px) {
+  .ha-crew {
+    grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
+    gap: 5px;
+  }
+  .ha-crew > li {
+    padding: 4px 6px;
+    font-size: 12px;
+  }
+  .ha-crew-bank small {
+    display: none;
+  }
+  /* 牌子縮成打勾、選好的那塊改放下面，才不會蓋住名字 */
+  .ha-tag.done {
+    top: -6px;
+    right: -3px;
+    width: 18px;
+    padding: 0;
+    text-align: center;
+  }
+  .ha-tag.done > i {
+    display: inline;
+  }
+  .ha-tag.done > em {
+    display: none;
+  }
+  .ha-tag.go,
+  .ha-tag.leave {
+    top: auto;
+    right: 3px;
+    bottom: 3px;
+    left: 3px;
+    padding: 0;
+    text-align: center;
+  }
+  .ha-choice button {
+    padding-inline: 8px;
+    font-size: 16px;
+  }
+}
+
+/* 手機橫放：人多的時候一個畫面放不下，按鈕黏在最下面 */
+@media (max-height: 500px) {
+  .ha-choice {
+    position: sticky;
+    bottom: 6px;
+    z-index: 2;
+  }
+  .ha-choice button {
+    min-height: 46px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ha-house.at-card,
+  .ha-card,
+  .ha-card.fresh,
+  .ha-card.scary,
+  .ha-card.door.ask,
+  .ha-scare .ha-ghost {
+    animation: none;
+  }
+}

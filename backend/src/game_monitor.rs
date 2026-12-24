@@ -141,6 +141,16 @@ pub async fn report(State(state): State<AppState>, _: Require<AdminUsers>) -> Re
     rooms.extend(state.werewolf.snapshot(now));
     rooms.extend(state.chinesecheckers.snapshot(now));
     rooms.extend(state.towerdefense.snapshot(now));
+    rooms.extend(state.buffet.snapshot(now));
+    rooms.extend(state.haunted.snapshot(now));
+    rooms.extend(state.telepathy.snapshot(now));
+    rooms.extend(state.tenseconds.snapshot(now));
+    rooms.extend(state.penguins.snapshot(now));
+    rooms.extend(state.cowcannon.snapshot(now));
+    rooms.extend(state.minigolf.snapshot(now));
+    rooms.extend(state.trails.snapshot(now));
+    rooms.extend(state.waterballs.snapshot(now));
+    rooms.extend(state.mahjong.snapshot(now));
     rooms.extend(state.dinner.snapshot(now));
     rooms.extend(state.lobbies.snapshot(now));
     // 有人連著的在前面，再來是新開的
