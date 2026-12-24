@@ -1,0 +1,780 @@
+/* ---- 十秒大亂鬥 ----
+   顏色都借現有的變數：按鈕是 --surface 配 --accent，對錯是 --ok／--danger，顏色題用 UNO 的四色 */
+
+.ts,
+.ts-board,
+.ts-results {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.ts-side-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  color: var(--text-h);
+}
+.ts-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px 12px;
+}
+.ts-head strong {
+  font-size: 20px;
+  color: var(--text-h);
+}
+.ts-round {
+  font-size: 13px;
+}
+.ts-double {
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* 剩多少時間：條子一路縮短，快沒了變紅 */
+.ts-time,
+.ts-ready {
+  display: block;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--cell-alt);
+}
+.ts-time i,
+.ts-ready i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: 0 50%;
+  animation: ts-drain var(--ms) linear both;
+}
+.ts-time i {
+  animation:
+    ts-drain var(--ms) linear both,
+    ts-hurry var(--ms) steps(1) both;
+}
+@keyframes ts-drain {
+  from {
+    transform: scaleX(var(--from, 1));
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+@keyframes ts-hurry {
+  70%,
+  100% {
+    background: var(--danger);
+  }
+}
+
+/* ---- 遊戲區：高度跟著畫面縮，裡面用 cqw／cqh ---- */
+
+.ts-stage {
+  --grow-min: 268px;
+  --grow-max: 480px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text-h);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+.ts-stage button {
+  touch-action: manipulation;
+}
+@media (max-height: 500px) {
+  .ts-stage {
+    --grow-min: 220px;
+  }
+}
+.ts-stage.intro {
+  gap: 10px;
+  padding: 16px;
+  text-align: center;
+}
+.ts-stage.intro strong {
+  font-size: 30px;
+}
+.ts-stage.intro p {
+  margin: 0;
+  max-width: 24em;
+  font-size: 18px;
+}
+.ts-intro-icon {
+  font-size: 64px;
+  line-height: 1.1;
+  animation: ts-in 0.45s cubic-bezier(0.2, 1.5, 0.5, 1) both;
+}
+.ts-ready {
+  width: min(260px, 80%);
+}
+@keyframes ts-in {
+  from {
+    transform: scale(0.3) rotate(-25deg);
+    opacity: 0;
+  }
+}
+/* 做完或時間到：底下變淡，蓋一個章 */
+.ts-stage.over > :not(.ts-stamp) {
+  opacity: 0.3;
+  pointer-events: none;
+}
+.ts-stamp {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: 0;
+  max-width: 94%;
+  padding: 10px 24px;
+  border-radius: 14px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 24px;
+  font-weight: 800;
+  white-space: nowrap;
+  transform: translate(-50%, -50%) rotate(-3deg);
+  animation: ts-stamp 0.3s cubic-bezier(0.2, 1.5, 0.5, 1) both;
+}
+@keyframes ts-stamp {
+  from {
+    transform: translate(-50%, -50%) scale(2);
+    opacity: 0;
+  }
+}
+.ts-watch {
+  text-align: center;
+  padding: 16px;
+}
+.ts-watch span {
+  font-size: 56px;
+}
+
+/* ---- 整塊都是按鈕：變色、連打、碼錶、指針 ---- */
+
+.ts-pad {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-h);
+  font-size: 16px;
+}
+.ts-pad:disabled {
+  opacity: 1;
+}
+.ts-pad strong {
+  font-size: min(20cqw, 34cqh, 110px);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.ts-pad.wait {
+  background: color-mix(in srgb, var(--danger) 82%, var(--surface));
+  color: var(--bg);
+}
+.ts-pad.go {
+  background: var(--uno-green);
+  color: var(--lot-ink);
+}
+.ts-pad.early {
+  background: var(--cell);
+}
+.ts-pad.wait strong,
+.ts-pad.go strong,
+.ts-pad.early strong {
+  font-size: min(15cqw, 26cqh, 84px);
+}
+.ts-pad.mash {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+.ts-pad.mash.odd {
+  background: color-mix(in srgb, var(--accent) 24%, var(--surface));
+}
+.ts-pad.mash strong {
+  color: var(--accent);
+  animation: ts-bump 0.12s ease-out;
+}
+@keyframes ts-bump {
+  from {
+    transform: scale(1.18);
+  }
+}
+.ts-pad.clock > span {
+  font-size: 20px;
+}
+.ts-pad.clock strong.hidden {
+  color: var(--text);
+}
+.ts-track {
+  position: relative;
+  width: 86%;
+  height: 54px;
+  border-radius: 12px;
+  background: var(--cell-alt);
+  box-shadow: inset 0 0 0 2px var(--border);
+}
+.ts-track i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.ts-track .b3 {
+  width: 40%;
+  background: color-mix(in srgb, var(--ok) 25%, transparent);
+}
+.ts-track .b2 {
+  width: 16%;
+  background: color-mix(in srgb, var(--ok) 45%, transparent);
+}
+.ts-track .b1 {
+  width: 4px;
+  background: var(--ok);
+}
+.ts-mark {
+  position: absolute;
+  top: -8px;
+  bottom: -8px;
+  left: 0;
+  width: 6px;
+  border-radius: 3px;
+  background: var(--accent);
+  transform: translateX(-50%);
+}
+.ts-pad.needle strong {
+  font-size: 24px;
+}
+
+/* ---- 選擇題 ---- */
+
+.ts-quiz {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  box-sizing: border-box;
+}
+.ts-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+.ts-dots i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--cell);
+}
+.ts-dots i.now {
+  background: var(--accent);
+}
+.ts-dots i.on {
+  background: var(--ok);
+}
+.ts-prompt {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  animation: ts-next 0.18s ease-out;
+}
+.ts-prompt.bad {
+  animation: ts-no 0.25s linear;
+}
+@keyframes ts-next {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+@keyframes ts-no {
+  25% {
+    transform: translateX(-9px);
+  }
+  75% {
+    transform: translateX(9px);
+  }
+}
+.ts-big {
+  font-size: min(14cqw, 24cqh, 72px);
+  font-variant-numeric: tabular-nums;
+}
+.ts-ask {
+  font-size: 22px;
+}
+.ts-ask span {
+  font-size: 32px;
+}
+.ts-ink {
+  font-size: min(34cqw, 44cqh, 150px);
+  line-height: 1.1;
+}
+.ts-idiom {
+  display: flex;
+  gap: 6px;
+  font-size: min(15cqw, 22cqh, 68px);
+  line-height: 1.25;
+}
+.ts-idiom .blank {
+  min-width: 1.1em;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--accent);
+  text-align: center;
+}
+.ts-hand {
+  font-size: min(26cqw, 34cqh, 110px);
+  line-height: 1.1;
+}
+.ts-order {
+  font-size: 26px;
+}
+.ts-order.win {
+  color: var(--ok);
+}
+.ts-order.lose {
+  color: var(--danger);
+}
+.ts-options {
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  gap: 8px;
+}
+.ts-options button {
+  min-height: 60px;
+  padding: 6px;
+  border: 2px solid var(--border);
+  background: var(--bg);
+  color: var(--text-h);
+  font-size: 24px;
+  font-weight: 700;
+}
+.ts-options button.wrong {
+  border-color: var(--danger);
+  color: var(--danger);
+  text-decoration: line-through;
+}
+.ts-scatter {
+  --box: min(92cqw, calc((100cqh - 190px) * var(--a)));
+  position: relative;
+  flex: 0 0 auto;
+  display: block;
+  width: var(--box);
+  aspect-ratio: var(--a);
+  font-size: calc(var(--box) / var(--cols) * 0.62);
+  line-height: 1;
+}
+.ts-scatter i {
+  position: absolute;
+  font-style: normal;
+  transform: translate(-50%, -50%);
+}
+/* 哪邊多：兩邊的盒子就是選項 */
+.ts-quiz.sides .ts-prompt {
+  flex: 0 0 auto;
+}
+.ts-quiz.hands .ts-options button {
+  font-size: 32px;
+  line-height: 1.2;
+}
+.ts-quiz.sides .ts-options {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.ts-quiz.sides .ts-options button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+}
+.ts-quiz.sides .ts-scatter {
+  --box: min(43cqw, calc(100cqh - 100px));
+}
+
+/* 遊戲區很矮（小手機、手機橫放）：題目擠一點，圖案才不會縮到看不清楚 */
+@container (max-height: 330px) {
+  .ts-ink {
+    font-size: min(34cqw, 38cqh);
+  }
+  .ts-quiz.scatter {
+    gap: 8px;
+    padding: 10px;
+  }
+  .ts-quiz.scatter .ts-dots {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+  }
+  .ts-quiz.scatter .ts-prompt {
+    gap: 6px;
+  }
+  .ts-quiz.scatter .ts-ask {
+    line-height: 30px;
+  }
+  .ts-quiz.scatter .ts-ask span {
+    font-size: 24px;
+  }
+  .ts-quiz.scatter .ts-options button {
+    min-height: 50px;
+  }
+  .ts-quiz.scatter .ts-scatter {
+    --box: min(92cqw, calc((100cqh - 116px) * var(--a)));
+  }
+}
+/* 又矮又寬：圖案在左邊，問題和選項在右邊；猜拳的手和要求排一行 */
+@container (max-height: 260px) and (min-width: 520px) {
+  .ts-quiz.scatter {
+    --side: calc((100cqh - 20px) * 1.5);
+  }
+  .ts-quiz.scatter .ts-prompt {
+    flex-direction: row-reverse;
+    align-items: flex-start;
+    justify-content: flex-end;
+    gap: 24px;
+  }
+  .ts-quiz.scatter .ts-ask {
+    line-height: 44px;
+  }
+  .ts-quiz.scatter .ts-scatter {
+    --box: var(--side);
+  }
+  .ts-quiz.scatter .ts-options {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    left: calc(var(--side) + 34px);
+    grid-template-columns: 1fr 1fr;
+  }
+  .ts-quiz.scatter .ts-options button {
+    min-height: 60px;
+  }
+  .ts-quiz.hands .ts-prompt {
+    flex-direction: row;
+    gap: 20px;
+  }
+}
+
+/* ---- 找不一樣的、照順序按 ---- */
+
+.ts-odd {
+  --box: min(calc(100cqw - 16px), calc(100cqh - 16px));
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  gap: 4px;
+  width: var(--box);
+  height: var(--box);
+}
+.ts-odd button,
+.ts-order-grid button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-h);
+}
+.ts-odd button {
+  font-size: calc(var(--box) / var(--n) * 0.58);
+  font-weight: 700;
+}
+.ts-odd button.wrong,
+.ts-order-grid button.wrong,
+.ts-pads button.wrong {
+  background: color-mix(in srgb, var(--danger) 30%, var(--surface));
+  border-color: var(--danger);
+}
+.ts-order-grid {
+  display: grid;
+  grid-template: repeat(3, minmax(0, 1fr)) / repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  width: min(calc(100cqw - 16px), calc((100cqh - 16px) * 1.33));
+  height: calc(100cqh - 16px);
+  max-height: calc(100cqw * 0.85);
+}
+.ts-order-grid button {
+  border-width: 2px;
+  font-size: min(9cqw, 13cqh, 44px);
+  font-weight: 800;
+}
+.ts-order-grid button.hit {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--bg);
+  opacity: 0.45;
+}
+
+/* ---- 記憶順序 ---- */
+
+.ts-memory {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.ts-memory p {
+  margin: 0;
+  font-weight: 700;
+}
+.ts-pads {
+  --box: min(calc(100cqw - 24px), calc(100cqh - 60px));
+  display: grid;
+  grid-template: repeat(3, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: var(--box);
+  height: var(--box);
+}
+.ts-pads button {
+  min-height: 0;
+  padding: 0;
+  border: 2px solid var(--border);
+  border-radius: 14px;
+  background: var(--cell-alt);
+}
+.ts-pads button.lit {
+  animation: ts-lit 0.5s ease-out both;
+}
+.ts-pads button.hit {
+  background: color-mix(in srgb, var(--ok) 55%, var(--cell-alt));
+}
+@keyframes ts-lit {
+  0%,
+  60% {
+    background: var(--accent);
+    transform: scale(1.05);
+  }
+}
+
+/* ---- 方向感 ---- */
+
+.ts-arrows {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 36px;
+}
+.ts-arrow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 130px;
+  color: var(--ok);
+  font-weight: 700;
+  animation: ts-next 0.15s ease-out;
+}
+.ts-arrow b {
+  font-size: min(26cqw, 32cqh, 120px);
+  line-height: 1.1;
+}
+.ts-arrow.flip {
+  color: var(--danger);
+}
+.ts-dpad {
+  --k: min(20cqw, 17cqh, 78px);
+  display: grid;
+  grid-template: repeat(3, var(--k)) / repeat(3, var(--k));
+  gap: 6px;
+}
+.ts-dpad button {
+  padding: 0;
+  min-height: 0;
+  border: 2px solid var(--border);
+  background: var(--bg);
+  color: var(--text-h);
+  font-size: calc(var(--k) * 0.5);
+}
+.ts-dpad .d0 {
+  grid-area: 1 / 2;
+}
+.ts-dpad .d1 {
+  grid-area: 2 / 3;
+}
+.ts-dpad .d2 {
+  grid-area: 3 / 2;
+}
+.ts-dpad .d3 {
+  grid-area: 2 / 1;
+}
+.ts-dpad span {
+  grid-area: 2 / 2;
+  place-self: center;
+  font-size: 15px;
+}
+
+/* ---- 打氣球 ---- */
+
+.ts-stage.k-targets {
+  background: color-mix(in srgb, var(--td-water) 40%, var(--surface));
+}
+.ts-sky {
+  position: absolute;
+  inset: 0;
+}
+.ts-sky em {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  font-style: normal;
+  font-weight: 700;
+}
+.ts-balloon,
+.ts-pop {
+  position: absolute;
+  font-size: 54px;
+  line-height: 1;
+}
+.ts-balloon {
+  width: 76px;
+  height: 76px;
+  margin: -38px 0 0 -38px;
+  padding: 0;
+  border: 0;
+  background: none;
+  animation: ts-pop-in 0.14s ease-out both;
+}
+.ts-pop {
+  margin: -27px 0 0 -27px;
+  pointer-events: none;
+  animation: ts-burst 0.3s ease-out both;
+}
+@keyframes ts-pop-in {
+  from {
+    transform: scale(0.4);
+  }
+}
+@keyframes ts-burst {
+  to {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+
+/* ---- 大家的進度 ---- */
+
+.ts-racers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  gap: 4px 10px;
+}
+.ts-racers > li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
+}
+.ts-racers > li.me {
+  color: var(--accent);
+  font-weight: 700;
+}
+.ts-racers span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ts-racers i {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--cell-alt);
+}
+.ts-racers b {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.25s;
+}
+.ts-racers .done b {
+  background: var(--ok);
+}
+
+/* ---- 結算：自己每一關拿幾分 ---- */
+
+.ts-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 6px;
+}
+.ts-history > li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-h);
+  font-size: 14px;
+}
+.ts-history > li.top {
+  border-color: var(--ok);
+}
+.ts-history > li.zero b {
+  color: var(--danger);
+}
+
+@media (max-width: 480px) {
+  .ts-racers {
+    grid-template-columns: repeat(auto-fit, minmax(60px, 1fr));
+    gap: 4px 6px;
+  }
+  /* 6～8 個人排成整齊的兩排，不要多出一個掛在下面 */
+  .ts-racers:has(> :nth-child(6)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .ts-racers:has(> :nth-child(7)) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .ts-racers:has(> :nth-child(9)) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .ts-options button {
+    font-size: 21px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ts-intro-icon,
+  .ts-stamp,
+  .ts-prompt,
+  .ts-arrow,
+  .ts-balloon,
+  .ts-pop,
+  .ts-pad.mash strong {
+    animation: none;
+  }
+}

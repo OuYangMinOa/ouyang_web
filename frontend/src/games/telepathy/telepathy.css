@@ -1,0 +1,360 @@
+/* ---- 心電感應 ----
+   感應盤的扇形借抽籤的顏色：4 分 --lot-4、3 分 --lot-1、2 分 --lot-7，字是 --lot-ink；蓋子是 --accent 調深 */
+
+.tp,
+.tp-board {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.tp-side-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  color: var(--text-h);
+}
+.tp-plus {
+  color: var(--ok);
+}
+
+/* ---- 感應盤 ---- */
+
+.tp-stage {
+  --grow-min: 180px;
+  --grow-max: 440px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.tp-dial {
+  flex: 0 1 auto;
+  width: min(100cqw, calc((100cqh - 34px) * 1.87));
+  aspect-ratio: 400 / 214;
+  overflow: visible;
+}
+.tp-dial.live {
+  cursor: grab;
+  touch-action: none;
+}
+.tp-dial.live:active {
+  cursor: grabbing;
+}
+.tp-dial:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 12px;
+}
+.tp-face {
+  fill: var(--surface);
+}
+.tp-rim {
+  fill: none;
+  stroke: var(--text-h);
+  stroke-width: 6;
+}
+.tp-tick {
+  stroke: var(--text);
+  stroke-width: 1.5;
+  opacity: 0.7;
+}
+.tp-target .b2 {
+  fill: var(--lot-7);
+}
+.tp-target .b3 {
+  fill: var(--lot-1);
+}
+.tp-target .b4 {
+  fill: var(--lot-4);
+}
+.tp-target text {
+  fill: var(--lot-ink);
+  font-size: 17px;
+  font-weight: 800;
+  text-anchor: middle;
+}
+.tp-shutter {
+  fill: color-mix(in srgb, var(--accent) 22%, var(--cell-alt));
+}
+/* 公布：目標的扇形從圓心彈出來 */
+.tp-stage.open .tp-target {
+  transform-origin: 200px 196px;
+  animation: tp-open 0.55s cubic-bezier(0.2, 1.4, 0.5, 1) both;
+}
+@keyframes tp-open {
+  from {
+    transform: scale(0);
+  }
+}
+.tp-needle path {
+  fill: var(--accent);
+}
+.tp-needle {
+  filter: drop-shadow(0 2px 2px rgb(0 0 0 / 0.3));
+}
+.tp-hub {
+  fill: var(--accent);
+  stroke: var(--surface);
+  stroke-width: 4;
+}
+.tp-guess line {
+  stroke: currentcolor;
+  stroke-width: 3;
+}
+.tp-guess circle {
+  fill: currentcolor;
+  stroke: var(--lot-ink);
+  stroke-width: 2;
+}
+.tp-guess text {
+  fill: var(--lot-ink);
+  font-size: 14px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+.tp-ends {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: min(100cqw, calc((100cqh - 34px) * 1.87));
+  margin: 4px 0 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-h);
+}
+
+/* ---- 出題 ---- */
+
+.tp-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.tp-cards > button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 8px;
+  min-height: 48px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--text-h);
+  font-weight: 600;
+}
+.tp-cards > button.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.tp-cards i {
+  font-style: normal;
+  color: var(--accent);
+}
+.tp-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tp-form input {
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 17px;
+  box-sizing: border-box;
+}
+.tp-form button {
+  flex: 0 0 auto;
+  min-height: 44px;
+}
+
+/* ---- 猜 ---- */
+
+.tp-clue {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  text-align: center;
+}
+.tp-clue span {
+  font-size: 13px;
+}
+.tp-clue strong {
+  font-size: 24px;
+  line-height: 1.3;
+  color: var(--text-h);
+  overflow-wrap: anywhere;
+}
+.tp-lock {
+  min-height: 48px;
+  width: min(100%, 420px);
+  margin-inline: auto;
+  font-size: 17px;
+}
+
+.tp-crew {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.tp-crew > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-h);
+  font-size: 13px;
+}
+.tp-crew > li.me {
+  border-color: var(--accent);
+}
+.tp-crew > li.offline {
+  opacity: 0.55;
+}
+.tp-crew i {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.tp-crew em {
+  font-style: normal;
+  font-weight: 700;
+  color: var(--ok);
+}
+
+/* ---- 結算 ---- */
+
+.tp-harmony {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.tp-harmony-ring {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, var(--surface) 76%, transparent 78%),
+    conic-gradient(var(--accent) calc(var(--h) * 1%), var(--cell-alt) 0);
+  color: var(--text-h);
+  font-size: 18px;
+}
+.tp-harmony strong {
+  color: var(--text-h);
+}
+.tp-harmony p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+.tp-records {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 8px;
+}
+.tp-records > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.tp-records strong {
+  color: var(--text-h);
+}
+.tp-bar {
+  position: relative;
+  flex: 1 0 100%;
+  height: 12px;
+  margin: 6px 0 2px;
+  border-radius: 999px;
+  background: var(--cell-alt);
+}
+.tp-bar i {
+  position: absolute;
+  top: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+}
+.tp-bar i.t {
+  top: -4px;
+  width: 4px;
+  height: 20px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.tp-bar-ends {
+  flex: 1 0 100%;
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+@media (max-width: 480px) {
+  .tp-clue strong {
+    font-size: 20px;
+  }
+  .tp-form button {
+    flex: 1 1 auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tp-stage.open .tp-target {
+    animation: none;
+  }
+}
+
+/* 手機橫放：感應盤在左邊，題目、輸入框和按鈕在右邊，一個畫面放得下 */
+@media (pointer: coarse) and (max-height: 500px) {
+  .tp-board:has(> .tp-stage) {
+    display: grid;
+    grid-template: auto auto auto 1fr / minmax(0, 1.3fr) minmax(0, 1fr);
+    gap: 8px 16px;
+  }
+  .tp-board:has(> .tp-stage) > * {
+    grid-column: 2;
+  }
+  .tp-board:has(> .tp-stage) > .game-status {
+    grid-column: 1 / -1;
+  }
+  .tp-board > .tp-stage {
+    --grow-min: 190px;
+    grid-area: 2 / 1 / 5 / 2;
+  }
+  .tp-lock {
+    width: 100%;
+  }
+  .tp-crew {
+    align-content: start;
+  }
+}

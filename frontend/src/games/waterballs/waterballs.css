@@ -1,0 +1,195 @@
+/* ---- 水球大戰 ----
+   地圖和人畫在畫布上（draw.ts，顏色是 --wb-* 和座位的 --td-p*），這裡是外框、手機的搖桿和按鈕、身上的裝備 */
+
+.wb,
+.wb-board {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.wb-field {
+  --grow-min: clamp(240px, 80vw, 300px);
+  --grow-max: 760px;
+  grid-area: field;
+  background: var(--wb-water);
+}
+.wb-stage {
+  display: grid;
+  grid-template: 'field' auto / minmax(0, 1fr);
+  gap: 8px;
+}
+.wb-pad,
+.wb-drop {
+  display: none;
+}
+
+/* ---- 手機：下面左邊搖桿、右邊放水球 ---- */
+
+@media (pointer: coarse) {
+  .wb-stage.live {
+    grid-template: 'field field' auto 'pad drop' minmax(112px, auto) / minmax(0, 1fr) minmax(110px, 36%);
+  }
+  .wb-stage.live > .wb-pad,
+  .wb-stage.live > .wb-drop {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  .wb-field {
+    --grow-min: 236px;
+  }
+  .wb-stage.live {
+    grid-template: 'pad field drop' auto / minmax(110px, 1fr) minmax(0, 2.6fr) minmax(110px, 1fr);
+  }
+}
+.wb-pad {
+  grid-area: pad;
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* 十字箭頭 */
+.wb-pad > i {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border: 8px solid transparent;
+  opacity: 0.45;
+}
+.wb-pad > i.on {
+  opacity: 1;
+  color: var(--accent);
+}
+.wb-pad > i:nth-of-type(1) {
+  top: 4px;
+  border-bottom-color: currentColor;
+}
+.wb-pad > i:nth-of-type(2) {
+  right: 4px;
+  border-left-color: currentColor;
+}
+.wb-pad > i:nth-of-type(3) {
+  bottom: 4px;
+  border-top-color: currentColor;
+}
+.wb-pad > i:nth-of-type(4) {
+  left: 4px;
+  border-right-color: currentColor;
+}
+.wb-pad > span {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.85;
+  transform: translate(var(--x, 0), var(--y, 0));
+  pointer-events: none;
+}
+.wb-drop {
+  grid-area: drop;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0;
+  border-radius: 16px;
+  font-size: 16px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.wb-drop > span {
+  font-size: 34px;
+  line-height: 1.1;
+}
+.wb-drop:active {
+  transform: scale(0.96);
+}
+.wb-drop.trapped {
+  background: var(--danger);
+  color: var(--surface);
+  animation: wb-shake 0.3s linear infinite;
+}
+@keyframes wb-shake {
+  25% {
+    transform: translateX(-3px) rotate(-1deg);
+  }
+  75% {
+    transform: translateX(3px) rotate(1deg);
+  }
+}
+
+/* ---- 身上的裝備 ---- */
+
+.wb-gear {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 6px;
+  font-size: 14px;
+}
+.wb-gear > li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-h);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.wb-gear > li.none {
+  opacity: 0.4;
+}
+
+/* ---- 大家（其他的在 party.css 的 .party-chips） ---- */
+
+.wb-players > li.won {
+  background: color-mix(in srgb, var(--ok) 14%, var(--surface));
+}
+
+/* ---- 規則裡的道具表 ---- */
+
+.wb-items {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wb-items > li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.wb-items > li > i {
+  flex: 0 0 30px;
+  height: 30px;
+  box-sizing: border-box;
+  border: 2px solid var(--ok);
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 15px;
+  font-style: normal;
+  line-height: 26px;
+  text-align: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-drop.trapped {
+    animation: none;
+  }
+}
