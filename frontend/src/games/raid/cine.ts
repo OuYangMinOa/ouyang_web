@@ -1,4 +1,4 @@
-// 運鏡：開場巨像醒過來、打倒牠的那一刻，鏡頭擺在哪都寫在這裡；什麼時候演、能不能跳過由 game.ts 決定。
+// 運鏡：開場首領醒過來、打倒牠的那一刻，鏡頭擺在哪都寫在這裡；什麼時候演、能不能跳過由 game.ts 決定。
 // 換階段時玩家還在打，鏡頭不搶：只像放大招那樣拉遠一點（game.ts 的 `ultT`）。
 //
 // 位置都照巨像算：`a` 是繞著牠的角度（0 是牠面對的方向）、`r` 是離牠幾公尺、`y` 是鏡頭多高，看著中軸上 `to` 公尺高的地方，
@@ -24,6 +24,21 @@ export const WAKE: readonly Take[] = [
     { t: -1.2, a: 0, r: 25, y: 7, to: 11, fov: 58, roll: 0 },
   ],
 ]
+/** 參商的開場：貼著地板看兩尊閉著眼睛、手快要碰到 → 臉和手的特寫，睜開眼 → 被扯開，拉回自己背後 */
+export const WAKE_TWINS: readonly Take[] = [
+  [
+    { t: -6, a: 0.5, r: 27, y: 0.9, to: 10.4, fov: 50, roll: 0.03 },
+    { t: -4.6, a: 0.24, r: 21, y: 2.2, to: 13, fov: 46, roll: 0.01 },
+  ],
+  [
+    { t: -4.6, a: 0.03, r: 17.5, y: 15.6, to: 15.6, fov: 37, roll: -0.03 },
+    { t: -3.2, a: -0.03, r: 15, y: 16.6, to: 16, fov: 35, roll: 0.02 },
+  ],
+  [
+    { t: -3.2, a: 0.1, r: 18, y: 11, to: 11.5, fov: 60, roll: -0.03 },
+    { t: -1.2, a: 0, r: 27, y: 6, to: 10.5, fov: 58, roll: 0 },
+  ],
+]
 /** 開場：什麼時候開始往自己背後拉、什麼時候到（秒） */
 export const WAKE_HOME = -2.7
 export const WAKE_END = -1.35
@@ -38,6 +53,19 @@ export const FALL: readonly Take[] = [
     { t: 1.5, a: 0.42, r: 16, y: 10.4, to: 15.5, fov: 46, roll: 0.02 },
   ],
 ]
+/** 打倒參商的特寫：眼睛碎掉、額頭靠上額頭，慢慢拉開看著祂們散成光 */
+export const REST: readonly Take[] = [
+  [
+    { t: 0, a: 0.16, r: 20, y: 12.4, to: 15.6, fov: 44, roll: 0.05 },
+    { t: 2.3, a: -0.05, r: 14.6, y: 15.4, to: 15.8, fov: 40, roll: 0 },
+  ],
+]
+/** 參商：特寫演多久、倒下之後幾秒開始散成光（之後的時間都從這裡算） */
+export const REST_CLOSE = 2.3
+export const REST_AWAY = 2
+/** 最後一擊留在場上的煙和冰晶，這段時間裡走快幾倍：不要擋住額頭靠上額頭 */
+export const REST_CLEAR = 0.55
+export const REST_HURRY = 4
 /** 特寫演多久；炸開之後幾秒鏡頭開始升起來、幾秒出大字、幾秒換結算面板 */
 export const FALL_CLOSE = 1.5
 export const BLAST_CRANE = 1.5

@@ -1,4 +1,4 @@
-// 跟顯示卡打交道的兩件事：自動畫質一開始用哪一檔（`guessQuality`）、先把著色器準備好（`prime`）。
+// 跟顯示卡打交道的兩件事：自動畫質一開始用哪一檔（`guessQuality`）、先把著色器準備好（`compiled`、`prime`）。
 //
 // 畫質看顯示卡，不看處理器有幾核。
 // 很多筆電的處理器有十幾核、畫面卻是內顯在畫（內顯跑「高」一格要三、四十毫秒），反過來 iPhone 只報得出 4 核、顯示晶片卻很快。
@@ -71,6 +71,17 @@ export function guessQuality(gl: WebGLRenderingContext | WebGL2RenderingContext)
   const many = (navigator.hardwareConcurrency ?? 4) >= 8
   if (coarse) return many ? 'medium' : 'low'
   return many ? 'high' : 'medium'
+}
+
+/**
+ * 等驅動把送出去的著色器編好（`renderer.compile` 之後）：它在背景編，畫面這時候照樣能動。
+ * 不能在背景編的瀏覽器馬上就回來；`stop` 說不用等了、或等了 `limit` 毫秒也會回來
+ */
+export async function compiled(renderer: WebGLRenderer, stop: () => boolean, limit = 10_000) {
+  type Program = { isReady?: () => boolean }
+  const end = performance.now() + limit
+  const busy = () => (renderer.info.programs as Program[] | null)?.some((p) => p.isReady?.() === false) ?? false
+  while (!stop() && performance.now() < end && busy()) await new Promise((done) => setTimeout(done, 40))
 }
 
 /**

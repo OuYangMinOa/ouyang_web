@@ -1,5 +1,8 @@
-//! 星穹討伐：1～4 人合作打一隻巨大的 boss「渾天巨像」（派對房間的遊戲，房間本身見 `party.rs`；
+//! 星穹討伐：1～4 人合作打一隻巨大的 boss（派對房間的遊戲，房間本身見 `party.rs`；
 //! 畫面、動畫、特效在 `frontend/src/games/raid/`）。
+//!
+//! boss 有兩隻，開房時選（`Options::boss`）：「渾天巨像」的招式寫在這個檔案，「參商」的在 `raid/twins.rs`。
+//! 玩家的法術、危險區、韌性、救人、電腦隊友兩隻共用。
 //!
 //! 和機甲對戰一樣，每個人的角色在自己的瀏覽器裡跑（移動、跳、衝刺），每秒送 20 次狀態；
 //! 但 boss 是伺服器的：什麼時候出哪一招、打在哪裡、誰被打到、扣多少血，全部在這裡算，
@@ -7,7 +10,8 @@
 //!
 //! - 時間：對局裡的時間一律是「開打後幾毫秒」（`clock`，開打前是負的），送給用戶端的也是這個，
 //!   用戶端靠 `Action::Ping` 對時。
-//! - boss 的招式（`Kind`）拆成一塊一塊「預告區」（`Zone`）：圓、扇形、往外擴的環、掃過去的光束、轉動的光柱、全場新星。
+//! - boss 的招式（`Kind`）拆成一塊一塊「預告區」（`Zone`）：圓、扇形、往外擴的環、掃過去的光束、轉動的光柱、全場新星
+//!   （參商另外有長條、追著人跑的光點、會走的光柱、貼地的劍、燒著的地、一盞燈）。
 //!   每一塊有出現的時間 `t0`、打下去的時間 `t1`（持續型的到 `t2`），整份放在 view 裡，用戶端照時間畫預告和特效。
 //!   打下去的那一刻用每個人最後回報的位置判定（範圍縮一點點，網路慢的人不吃虧）；衝刺有短暫的無敵
 //!   （衝刺次數伺服器自己數，`DASHES` 次、慢慢補），環要跳過去，新星要躲進結界。
@@ -48,6 +52,9 @@ use crate::{
     AppState,
     party::{Ctx, Parties, PartyGame, Rng, To},
 };
+
+mod twins;
+use twins::{Parry, Twins};
 
 /// 選流派的時間
 const SELECT: Duration = Duration::from_secs(25);
@@ -128,6 +135,8 @@ const PART_HEAD: u8 = 1;
 const PART_CORE: u8 = 2;
 const PART_HAND_L: u8 = 3;
 const PART_HAND_R: u8 = 4;
+/// 參商才有的部位：參環上的三顆星（5、6、7）。`PART_CORE` 在參商是商的胸口（同輝時是兩張臉中間那隻眼）
+const PART_STAR: u8 = 5;
 
 /// 傷害數字的記號（用戶端照這個換顏色、加字）
 const MARK_NORMAL: u8 = 0;
@@ -238,9 +247,38 @@ impl Difficulty {
     }
 }
 
+/// 打哪一隻
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Foe {
+    /// 渾天巨像
+    #[default]
+    Colossus,
+    /// 參商
+    Twins,
+}
+
+impl Foe {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Colossus => "渾天巨像",
+            Self::Twins => "參商",
+        }
+    }
+
+    /// 血量（單人、普通）；多人照 `PARTY_HP` 放大
+    fn hp(self) -> f64 {
+        match self {
+            Self::Colossus => BOSS_HP,
+            Self::Twins => twins::HP,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Options {
+    pub boss: Foe,
     pub difficulty: Difficulty,
     /// 木樁模式：boss 不出招也打不死，拿來試招式（說明見檔頭）
     pub dummy: bool,
@@ -495,10 +533,14 @@ struct Bot {
     ult_since: Option<f64>,
     dash_until: f64,
     reviving: bool,
+    /// 決定過要不要迎上去的那一塊（參商的破勢）：(哪一塊, 敢不敢)
+    dare: Option<(u32, bool)>,
     /// 已經決定過要不要跳的環
     rings: Vec<u32>,
     /// 這次離地後還能不能二段跳
     air_jump: bool,
+    /// 這一下瞄的是哪個部位
+    aim: u8,
     /// 走位、瞄準有多準（0～1）
     skill: f64,
     next_cast: u32,
@@ -520,6 +562,11 @@ struct Hero {
     iframe_until: f64,
     dashes: f64,
     dash_flag: bool,
+    /// 上一次衝刺是什麼時候開始的、從哪裡、往哪個方向；最後一次在空中是什麼時候（參商的判定要看）
+    dash_at: f64,
+    dash_from: (f64, f64),
+    dash_dir: (f64, f64),
+    air_at: f64,
     state: [f64; STATE_LEN],
     fresh: bool,
     /// 四招各自上次是什麼時候放的（比賽時間；還沒放過是負無限大，所以一開始都可以放）
@@ -563,6 +610,10 @@ impl Hero {
             iframe_until: 0.0,
             dashes: DASHES,
             dash_flag: false,
+            dash_at: f64::NEG_INFINITY,
+            dash_from: at,
+            dash_dir: (0.0, 0.0),
+            air_at: f64::NEG_INFINITY,
             state,
             fresh: true,
             cast_at: [f64::NEG_INFINITY; 4],
@@ -643,6 +694,29 @@ pub enum Kind {
     Adds,
     /// 蝕：轉階段的全場新星，要躲進結界
     Nova,
+    // ── 參商（說明在 `raid/twins.rs`） ──
+    /// 流火：一排一排的火雨掃過去
+    Rain,
+    /// 曳光：一道光追著一個人拖，拖過的地方會燒
+    Drag,
+    /// 墜星：頭下腳上砸下來，再一圈往外推的火
+    Fall,
+    /// 此起彼落：商倒下、參起來
+    Swap,
+    /// 交掌：左右各一掌，再兩掌一起
+    Palms,
+    /// 星脈：地上裂開六道，長出水晶
+    Ridges,
+    /// 伐：劍貼著地橫掃，再直劈下來
+    Blade,
+    /// 三星在天：三道會走的光柱
+    Stars,
+    /// 日尋干戈：兩尊撲向同一個人
+    Clash,
+    /// 今夕何夕：四盞燈只有一盞亮的
+    Night,
+    /// 同輝：最後那一段，時間到之前打完
+    Dawn,
 }
 
 #[derive(Clone, Debug)]
@@ -691,6 +765,53 @@ enum Shape {
     Nova {
         safe: Vec<[f64; 3]>,
     },
+    /// 長條：從 (x, z) 往 `yaw` 伸 `len` 公尺、寬 `w`，`t1` 打一次。`wall` 是打完留下水晶當牆，到 `t2` 才碎
+    Strip {
+        x: f64,
+        z: f64,
+        yaw: f64,
+        len: f64,
+        w: f64,
+        wall: bool,
+    },
+    /// 貼著地的劍：`t1`～`t2` 從 `yaw0` 掃到 `yaw1`，離中心 `r0`～`r1` 的人每個最多被掃一次，跳起來就過得去
+    Blade {
+        yaw0: f64,
+        yaw1: f64,
+        r0: f64,
+        r1: f64,
+    },
+    /// 追著 `seat` 跑的光點：`t1`～`t2` 每秒最多走 `v` 公尺（位置每個 tick 送）
+    Spot {
+        x: f64,
+        z: f64,
+        r: f64,
+        v: f64,
+        seat: usize,
+    },
+    /// 燒著的地：`t1`～`t2` 站在裡面一直受傷
+    Pool {
+        x: f64,
+        z: f64,
+        r: f64,
+    },
+    /// 會走的光柱：`t1` 落下來，`go` 毫秒後照 (vx, vz) 走到 `t2`。`star` 是哪一顆星照下來的
+    Pillar {
+        x: f64,
+        z: f64,
+        r: f64,
+        vx: f64,
+        vz: f64,
+        go: f64,
+        star: u8,
+    },
+    /// 一盞燈：`t1` 時不在燈下的人都被打；燈下的人越齊，擋掉的越多。`dark` 是另外三盞沒亮的
+    Lamp {
+        x: f64,
+        z: f64,
+        r: f64,
+        dark: Vec<[f64; 2]>,
+    },
 }
 
 struct Zone {
@@ -708,14 +829,26 @@ struct Zone {
     hit: u32,
     /// 持續型的招式：每個座位下一次可以再被打的時間
     next: [f64; MAX_SEATS],
-    /// 環上一個 tick 的半徑
+    /// 環上一個 tick 的半徑、劍上一個 tick 掃到哪裡（0～1）
     last_r: f64,
+    /// 金環縮到底的那一刻迎上去衝刺有好處（破勢、讓祂們撞在一起）
+    parry: Option<Parry>,
+}
+
+/// 長條裡的位置：(離起點多遠, 離中線多遠；右邊是正的)
+fn along(px: f64, pz: f64, x: f64, z: f64, yaw: f64) -> (f64, f64) {
+    let (dx, dz) = (px - x, pz - z);
+    (dx * yaw.sin() + dz * yaw.cos(), dx * yaw.cos() - dz * yaw.sin())
 }
 
 impl Zone {
     fn json(&self) -> Value {
         let mut v = json!({ "id": self.id, "a": self.atk, "t0": self.t0.round(), "t1": self.t1.round(), "t2": self.t2.round() });
         let o = v.as_object_mut().unwrap();
+        if let Some(p) = self.parry {
+            // 1 是往掌心衝、2 是被鎖定的人閃開
+            o.insert("p".to_owned(), json!(if p == Parry::Palm { 1 } else { 2 }));
+        }
         let mut put = |k: &str, value: Value| {
             o.insert(k.to_owned(), value);
         };
@@ -766,6 +899,53 @@ impl Zone {
                 put("k", json!("nova"));
                 put("safe", json!(safe.iter().map(|s| [r2(s[0]), r2(s[1]), s[2]]).collect::<Vec<_>>()));
             }
+            Shape::Strip { x, z, yaw, len, w, wall } => {
+                put("k", json!("strip"));
+                put("x", json!(r2(*x)));
+                put("z", json!(r2(*z)));
+                put("yaw", json!(r3(*yaw)));
+                put("len", json!(*len));
+                put("w", json!(*w));
+                put("wall", json!(*wall));
+            }
+            Shape::Blade { yaw0, yaw1, r0, r1 } => {
+                put("k", json!("blade"));
+                put("yaw0", json!(r3(*yaw0)));
+                put("yaw1", json!(r3(*yaw1)));
+                put("r0", json!(*r0));
+                put("r1", json!(*r1));
+            }
+            Shape::Spot { x, z, r, v, seat } => {
+                put("k", json!("spot"));
+                put("x", json!(r2(*x)));
+                put("z", json!(r2(*z)));
+                put("r", json!(*r));
+                put("v", json!(*v));
+                put("seat", json!(*seat));
+            }
+            Shape::Pool { x, z, r } => {
+                put("k", json!("pool"));
+                put("x", json!(r2(*x)));
+                put("z", json!(r2(*z)));
+                put("r", json!(*r));
+            }
+            Shape::Pillar { x, z, r, vx, vz, go, star } => {
+                put("k", json!("pillar"));
+                put("x", json!(r2(*x)));
+                put("z", json!(r2(*z)));
+                put("r", json!(*r));
+                put("vx", json!(r3(*vx)));
+                put("vz", json!(r3(*vz)));
+                put("go", json!(*go));
+                put("star", json!(*star));
+            }
+            Shape::Lamp { x, z, r, dark } => {
+                put("k", json!("lamp"));
+                put("x", json!(r2(*x)));
+                put("z", json!(r2(*z)));
+                put("r", json!(*r));
+                put("dark", json!(dark.iter().map(|d| d.map(r2)).collect::<Vec<_>>()));
+            }
         }
         v
     }
@@ -780,7 +960,74 @@ impl Zone {
                 d >= r0 + GRACE && d <= r1 - GRACE && wrap(angle_to(*x, *z, px, pz) - yaw).abs() <= half - 0.03
             }
             Shape::Nova { safe } => !safe.iter().any(|s| (px - s[0]).hypot(pz - s[1]) <= s[2] + GRACE),
+            Shape::Strip { x, z, yaw, len, w, .. } => {
+                let (far, off) = along(px, pz, *x, *z, *yaw);
+                far >= 0.0 && far <= len - GRACE && off.abs() <= w / 2.0 - GRACE
+            }
+            Shape::Lamp { x, z, r, .. } => (px - x).hypot(pz - z) > r + GRACE,
             _ => false,
+        }
+    }
+
+    /// 會走的光柱在 `clock` 時在哪裡
+    fn pillar_at(&self, clock: f64) -> Option<(f64, f64)> {
+        let Shape::Pillar { x, z, vx, vz, go, .. } = &self.shape else { return None };
+        let s = (clock.min(self.t2) - self.t1 - go).max(0.0) / 1000.0;
+        Some((x + vx * s, z + vz * s))
+    }
+
+    /// 現在是一道牆嗎（星脈長出來的水晶）：(x, z, yaw, len)
+    fn wall(&self, clock: f64) -> Option<(f64, f64, f64, f64)> {
+        match &self.shape {
+            Shape::Strip { x, z, yaw, len, wall: true, .. } if clock >= self.t1 && clock < self.t2 => {
+                Some((*x, *z, *yaw, *len))
+            }
+            _ => None,
+        }
+    }
+
+    /// 電腦隊友看：站在 (x, z) 接下來會不會被這一塊打到（瞬間的招式看打下去的那一刻，
+    /// 光束、光柱看接下來一小段時間掃過的範圍；要跳過去的環和劍不算）
+    fn threatens(&self, x: f64, z: f64, clock: f64) -> bool {
+        match &self.shape {
+            Shape::Circle { x: cx, z: cz, r } => {
+                !self.done && self.t1 - clock < 1500.0 && (x - cx).hypot(z - cz) <= r + 0.9
+            }
+            Shape::Sector { x: cx, z: cz, yaw, half, r0, r1 } => {
+                let d = (x - cx).hypot(z - cz);
+                !self.done
+                    && self.t1 - clock < 1800.0
+                    && d >= r0 - 1.0
+                    && d <= r1 + 1.0
+                    && wrap(angle_to(*cx, *cz, x, z) - yaw).abs() <= half + 0.12
+            }
+            Shape::Nova { safe } => !self.done && !safe.iter().any(|s| (x - s[0]).hypot(z - s[1]) <= s[2] - 1.2),
+            Shape::Lamp { x: cx, z: cz, r, .. } => !self.done && (x - cx).hypot(z - cz) > r - 1.2,
+            Shape::Beam { x: cx, z: cz, len, w, .. } | Shape::Spokes { x: cx, z: cz, len, w, .. } => {
+                // 現在到 0.7 秒後掃過的地方
+                clock >= self.t1 - 700.0
+                    && clock <= self.t2
+                    && (0..=4).any(|k| {
+                        let t = (clock + 175.0 * f64::from(k)).max(self.t1);
+                        self.rays(t).iter().any(|&yaw| seg_dist(x, z, *cx, *cz, yaw, *len) <= w + 1.4)
+                    })
+            }
+            Shape::Strip { x: cx, z: cz, yaw, len, w, .. } => {
+                let (far, off) = along(x, z, *cx, *cz, *yaw);
+                !self.done && self.t1 - clock < 1500.0 && far >= -1.0 && far <= len + 1.0 && off.abs() <= w / 2.0 + 0.8
+            }
+            Shape::Spot { x: cx, z: cz, r, .. } => clock < self.t2 && (x - cx).hypot(z - cz) <= r + 1.6,
+            Shape::Pool { x: cx, z: cz, r } => clock < self.t2 && (x - cx).hypot(z - cz) <= r + 0.5,
+            Shape::Pillar { r, .. } => {
+                // 落下來之前看落點，之後看接下來一秒多走過的路
+                clock < self.t2
+                    && self.t1 - clock < 1500.0
+                    && (0..=4).any(|k| {
+                        self.pillar_at(clock + 300.0 * f64::from(k))
+                            .is_some_and(|(px, pz)| (x - px).hypot(z - pz) <= r + 1.0)
+                    })
+            }
+            Shape::Ring { .. } | Shape::Blade { .. } => false,
         }
     }
 
@@ -822,6 +1069,11 @@ struct Attack {
     step: u32,
     /// 核心露出來的時間
     expose: Option<(f64, f64)>,
+    /// 日尋干戈有沒有讓祂們撞在一起（還沒見分曉是 None）
+    ok: Option<bool>,
+    /// 參商用：流火從哪一側開始掃、總共幾排；日尋干戈撲幾次
+    from: f64,
+    n: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -949,6 +1201,8 @@ pub struct Raid {
     ended: Option<f64>,
     won: bool,
     boss: Boss,
+    /// 打參商才有：祂們自己的狀態
+    twins: Option<Twins>,
     zones: Vec<Zone>,
     adds: Vec<Add>,
     fields: Vec<Field>,
@@ -957,7 +1211,7 @@ pub struct Raid {
     bot_hits: Vec<BotHit>,
     /// 這個房間累計打倒幾次（pid → 次）、最快的一次（毫秒）
     clears: HashMap<u32, u32>,
-    best: Option<f64>,
+    best: HashMap<Foe, f64>,
     /// 這一局打癱 boss 幾次
     staggers: u32,
     last_tick: f64,
@@ -1014,6 +1268,11 @@ impl Raid {
         if dashing && !h.dash_flag && h.dashes >= 1.0 {
             h.dashes -= 1.0;
             h.iframe_until = h.iframe_until.max(clock + DASH_IFRAME);
+            let v = d[4].hypot(d[6]).max(0.001);
+            (h.dash_at, h.dash_from, h.dash_dir) = (clock, h.pos(), (d[4] / v, d[6] / v));
+        }
+        if d[Y] >= RING_CLEAR {
+            h.air_at = clock;
         }
         h.dash_flag = dashing;
         h.state = d;
@@ -1031,10 +1290,17 @@ impl Raid {
         self.pick_bot_classes(ctx.rng);
         ctx.system(
             To::All,
-            if self.options.dummy {
-                "木樁模式：渾天巨像不會出招也打不死，放心試招式。選單裡可以換流派、把冷卻歸零。"
-            } else {
-                "渾天巨像甦醒了！躲開地上的預告、打滿韌性讓它癱瘓，倒下的隊友靠近按住救人鍵拉起來。"
+            match (self.options.boss, self.options.dummy) {
+                (Foe::Colossus, true) => {
+                    "木樁模式：渾天巨像不會出招也打不死，放心試招式。選單裡可以換流派、把冷卻歸零。"
+                }
+                (Foe::Twins, true) => "木樁模式：參商不會出招也打不死，放心試招式。選單裡可以換流派、把冷卻歸零。",
+                (Foe::Colossus, false) => {
+                    "渾天巨像甦醒了！躲開地上的預告、打滿韌性讓它癱瘓，倒下的隊友靠近按住救人鍵拉起來。"
+                }
+                (Foe::Twins, false) => {
+                    "參商相見！一尊在天上出招、一尊倒在井邊，打哪一尊都算；參環上的三顆星、商的胸口是弱點。"
+                }
             },
         );
         ctx.changed();
@@ -1065,9 +1331,10 @@ impl Raid {
             for pid in &self.pids {
                 *self.clears.entry(*pid).or_default() += 1;
             }
-            let record = self.best.is_none_or(|b| clock < b);
+            let last = self.best.get(&self.options.boss).copied();
+            let record = last.is_none_or(|b| clock < b);
             if record {
-                self.best = Some(clock);
+                self.best.insert(self.options.boss, clock);
             }
             let secs = (clock / 1000.0).round() as u64;
             ctx.announce(
@@ -1076,13 +1343,14 @@ impl Raid {
                     "討伐成功！用了 {} 分 {:02} 秒{}",
                     secs / 60,
                     secs % 60,
-                    if record && self.game > 1 { "，刷新這個房間的紀錄！" } else { "" }
+                    if record && last.is_some() { "，刷新這個房間的紀錄！" } else { "" }
                 ),
                 "accent",
             );
         } else {
             let left = (self.boss.hp / self.boss.max_hp * 100.0).ceil();
-            ctx.announce(To::All, format!("討伐失敗…渾天巨像還剩 {left:.0}% 的血量"), "danger");
+            let name = self.options.boss.name();
+            ctx.announce(To::All, format!("討伐失敗…{name}還剩 {left:.0}% 的血量"), "danger");
         }
         ctx.changed();
     }
@@ -1100,7 +1368,25 @@ impl Raid {
         let mut mult = 1.0;
         let mut flat = 0.0;
         let mut mark = if dot { MARK_DOT } else { MARK_NORMAL };
-        if part == PART_CORE {
+        // 參商：打中的是第幾顆還亮著的星
+        let mut star = None;
+        if let Some(tw) = &self.twins {
+            let (chest, gem) = self.weak(clock);
+            let open = match part {
+                PART_CORE => chest,
+                PART_STAR.. if tw.stars[usize::from(part - PART_STAR).min(2)] > 0.0 => {
+                    star = (gem > 1.0).then(|| usize::from(part - PART_STAR).min(2));
+                    gem
+                }
+                _ => 1.0,
+            };
+            if open > 1.0 {
+                mult *= open;
+                mark = MARK_WEAK;
+            } else if part == PART_CORE || part >= PART_STAR {
+                part = PART_BODY;
+            }
+        } else if part == PART_CORE {
             if self.boss.exposed {
                 mult *= 2.0;
                 mark = MARK_WEAK;
@@ -1198,7 +1484,9 @@ impl Raid {
             mark = MARK_RESONATE;
         }
         let amount = (amount * mult + flat).round();
-        b.hp = (b.hp - amount).max(0.0);
+        let floor = self.floor();
+        let b = &mut self.boss;
+        b.hp = (b.hp - amount).max(floor);
         if let Some(m) = &mut b.mark {
             m.acc += amount;
         }
@@ -1221,12 +1509,19 @@ impl Raid {
             ctx.emit(To::All, json!({ "type": "refill" }));
             ctx.changed();
         }
+        if let Some(i) = star {
+            self.chip(i, amount, seat, clock, ctx);
+        }
         // 韌性
-        if self.boss.mode != Mode::Stagger && clock >= self.boss.stagger_lock {
+        if self.can_stagger(clock) {
             self.boss.stagger += stagger;
             if self.boss.stagger >= self.boss.stagger_max {
                 self.begin_stagger(clock, ctx);
             }
+        }
+        if self.twins.is_some() {
+            self.watch(clock);
+            return amount;
         }
         let ratio = self.boss.hp / self.boss.max_hp;
         if !self.options.dummy && ((self.boss.phase == 1 && ratio <= 0.66) || (self.boss.phase == 2 && ratio <= 0.33)) {
@@ -1235,7 +1530,17 @@ impl Raid {
         amount
     }
 
+    /// 現在打得動韌性嗎（癱瘓中、剛癱瘓完不行；參商換階段、同輝的時候也不行）
+    fn can_stagger(&self, clock: f64) -> bool {
+        self.boss.mode != Mode::Stagger
+            && clock >= self.boss.stagger_lock
+            && self.twins.as_ref().is_none_or(|t| !self.boss.shift && t.dawn.is_none())
+    }
+
     fn begin_stagger(&mut self, clock: f64, ctx: &mut Ctx) {
+        if self.twins.is_some() {
+            self.drop_moves(clock);
+        }
         let b = &mut self.boss;
         b.mode = Mode::Stagger;
         b.until = clock + STAGGER_TIME;
@@ -1257,7 +1562,7 @@ impl Raid {
             }
         }
         ctx.emit(To::All, json!({ "type": "stagger" }));
-        ctx.announce(To::All, "渾天巨像癱瘓了！核心露出來了，快打！", "ok");
+        ctx.announce(To::All, self.stagger_text(), "ok");
         ctx.changed();
     }
 
@@ -1313,7 +1618,8 @@ impl Raid {
             self.strike_add(seat, id, if crit { amount * CRIT } else { amount }, element, ctx);
             return;
         }
-        let part = if hit.part <= PART_HAND_R { hit.part } else { PART_BODY };
+        let most = if self.twins.is_some() { PART_STAR + 2 } else { PART_HAND_R };
+        let part = if hit.part <= most { hit.part } else { PART_BODY };
         let done = self.strike(Blow { seat, amount, stagger, element, part, dot: false, crit }, clock, ctx);
         // 光矢：打中就替血最少的人補血（一樣少的話先補自己；木樁模式大家血都是滿的，數字照樣跳在自己身上）
         if done > 0.0 && class == Class::Lumen && slot == 0 {
@@ -1532,10 +1838,14 @@ impl Raid {
             }
             _ => {}
         }
-        let event = json!({
+        let mut event = json!({
             "type": "cast", "seat": seat, "slot": slot, "id": id,
             "o": o.map(r2), "dir": dir.map(r3), "p": p.map(|p| p.map(r2)),
         });
+        // 參商會飛來飛去，伺服器只知道大概在哪裡：電腦瞄的是哪個部位告訴用戶端，方向由畫面自己對
+        if let Some(b) = self.heroes[seat].bot.as_ref().filter(|_| self.twins.is_some()) {
+            event["part"] = json!(b.aim);
+        }
         ctx.emit(if bot { To::All } else { To::Except(seat) }, event);
         true
     }
@@ -1585,6 +1895,7 @@ impl Raid {
             hit: 0,
             next: [0.0; MAX_SEATS],
             last_r: 0.0,
+            parry: None,
         });
     }
 
@@ -1641,6 +1952,9 @@ impl Raid {
             hand: self.boss.hand,
             step: 0,
             expose: None,
+            ok: None,
+            from: 0.0,
+            n: 0,
         };
         match kind {
             Kind::Slam => {
@@ -1784,6 +2098,8 @@ impl Raid {
                 (b.burn_until, b.chill_until, b.shock_until, b.mark) = (0.0, 0.0, 0.0, None);
                 ctx.announce(To::All, "渾天巨像開始詠唱「蝕」！快躲進發光的結界！", "danger");
             }
+            // 其他的是參商的招式（`twins.rs`）
+            _ => {}
         }
         self.boss.last = Some(kind);
         self.boss.target = target;
@@ -1870,6 +2186,9 @@ impl Raid {
     }
 
     fn advance_boss(&mut self, clock: f64, dt: f64, ctx: &mut Ctx) {
+        if self.twins.is_some() {
+            return self.advance_twins(clock, dt, ctx);
+        }
         match self.boss.mode {
             Mode::Intro => {
                 if clock >= 1500.0 {
@@ -1953,16 +2272,27 @@ impl Raid {
     fn resolve_zones(&mut self, clock: f64, ctx: &mut Ctx) {
         let n = self.heroes.len();
         let mut hits: Vec<(usize, f64)> = Vec::new();
+        // 大塊的砸下來會把水晶壓碎
+        let mut pressed: Vec<(f64, f64, f64)> = Vec::new();
+        if self.twins.is_some() {
+            self.settle_parry(clock, ctx);
+            self.lamp_closes(clock, ctx);
+        }
         for z in &mut self.zones {
-            if clock < z.t1 {
+            if clock < z.t1 || z.parry.is_some() {
                 continue;
             }
             match &z.shape {
-                Shape::Circle { .. } | Shape::Sector { .. } | Shape::Nova { .. } => {
+                Shape::Circle { .. } | Shape::Sector { .. } | Shape::Nova { .. } | Shape::Strip { .. } => {
                     if z.done {
                         continue;
                     }
                     z.done = true;
+                    if let Shape::Circle { x, z, r } = &z.shape
+                        && *r >= 5.0
+                    {
+                        pressed.push((*x, *z, *r));
+                    }
                     // 新星躲不掉（一定要進結界），其他的衝刺可以閃
                     let nova = matches!(z.shape, Shape::Nova { .. });
                     for (s, h) in self.heroes.iter().enumerate() {
@@ -2011,10 +2341,47 @@ impl Raid {
                         }
                     }
                 }
+                Shape::Blade { .. } => {
+                    if clock <= z.t2 + 200.0 {
+                        let dmg = z.dmg;
+                        hits.extend(twins::blade_hits(z, &self.heroes, clock).into_iter().map(|s| (s, dmg)));
+                    }
+                }
+                // 曳光的光點、燒著的地：站在裡面每隔一下挨一次
+                Shape::Spot { x, z: cz, r, .. } | Shape::Pool { x, z: cz, r } => {
+                    let every = if matches!(z.shape, Shape::Spot { .. }) { 250.0 } else { 500.0 };
+                    for (s, h) in self.heroes.iter().enumerate() {
+                        let (px, pz) = h.pos();
+                        let inside = (px - x).hypot(pz - cz) <= r - 0.2;
+                        if inside && !h.down && clock < z.t2 && clock >= z.next[s] && clock >= h.iframe_until {
+                            z.next[s] = clock + every;
+                            hits.push((s, z.dmg));
+                        }
+                    }
+                }
+                // 光柱：落下來打一下重的，之後站在裡面每隔一下挨一次
+                Shape::Pillar { r, .. } => {
+                    let Some((x, cz)) = z.pillar_at(clock).filter(|_| clock < z.t2) else { continue };
+                    let first = !z.done;
+                    z.done = true;
+                    for (s, h) in self.heroes.iter().enumerate() {
+                        let (px, pz) = h.pos();
+                        let inside = (px - x).hypot(pz - cz) <= r - 0.3;
+                        if inside && !h.down && clock >= z.next[s] && clock >= h.iframe_until {
+                            z.next[s] = clock + if first { 600.0 } else { 250.0 };
+                            hits.push((s, if first { z.dmg } else { twins::PILLAR_TICK }));
+                        }
+                    }
+                }
+                // 今夕何夕的燈在 `lamp_closes` 算
+                Shape::Lamp { .. } => {}
             }
         }
         for (seat, dmg) in hits {
             self.hurt(seat, dmg, clock, ctx);
+        }
+        for (x, z, r) in pressed {
+            self.crush(x, z, r, clock, ctx);
         }
         // 結束一陣子之後才拿掉（用戶端自己照時間畫，不用另外通知）
         self.zones.retain(|z| clock < z.t2 + 600.0);
@@ -2028,7 +2395,7 @@ impl Raid {
                 let f = &self.fields[i];
                 (f.kind, f.seat, f.x, f.z, f.r)
             };
-            let on_boss = x.hypot(z) <= r + BOSS_R;
+            let on_boss = x.hypot(z) <= r + if self.twins.is_some() { twins::REACH } else { BOSS_R };
             if kind == FieldKind::Meteor {
                 if clock >= self.fields[i].t1 {
                     // 砸下來，換成火海
@@ -2291,32 +2658,9 @@ impl Raid {
 
     // ───────────────────────── 電腦隊友 ─────────────────────────
 
-    /// (x, z) 接下來會不會被打（瞬間的招式看打下去的那一刻，光束、光柱看接下來一小段時間掃過的範圍）
+    /// (x, z) 接下來會不會被打
     fn danger(&self, x: f64, z: f64, clock: f64) -> bool {
-        self.zones.iter().any(|zone| match &zone.shape {
-            Shape::Circle { x: cx, z: cz, r } => {
-                !zone.done && zone.t1 - clock < 1500.0 && (x - cx).hypot(z - cz) <= r + 0.9
-            }
-            Shape::Sector { x: cx, z: cz, yaw, half, r0, r1 } => {
-                let d = (x - cx).hypot(z - cz);
-                !zone.done
-                    && zone.t1 - clock < 1800.0
-                    && d >= r0 - 1.0
-                    && d <= r1 + 1.0
-                    && wrap(angle_to(*cx, *cz, x, z) - yaw).abs() <= half + 0.12
-            }
-            Shape::Nova { safe } => !zone.done && !safe.iter().any(|s| (x - s[0]).hypot(z - s[1]) <= s[2] - 1.2),
-            Shape::Beam { x: cx, z: cz, len, w, .. } | Shape::Spokes { x: cx, z: cz, len, w, .. } => {
-                // 現在到 0.7 秒後掃過的地方
-                clock >= zone.t1 - 700.0
-                    && clock <= zone.t2
-                    && (0..=4).any(|k| {
-                        let t = (clock + 175.0 * f64::from(k)).max(zone.t1);
-                        zone.rays(t).iter().any(|&yaw| seg_dist(x, z, *cx, *cz, yaw, *len) <= w + 1.4)
-                    })
-            }
-            Shape::Ring { .. } => false,
-        })
+        self.zones.iter().any(|zone| zone.threatens(x, z, clock))
     }
 
     /// 電腦跳過震波。和玩家一樣的重力和起跳速度：落地後才能再跳，空中可以再跳一次。
@@ -2339,6 +2683,7 @@ impl Raid {
             bot.vy = 0.0;
             bot.air_jump = true;
         }
+        self.leap(bot, hurt, clock, rng);
         // 還沒處理的波：(id, 前緣還有幾秒掃到腳下, 後緣還有幾秒（多留一點）, 是不是從身邊擴出來的：
         // 圓心離自己不到 16.5 公尺，掌擊的震波最遠擴到 16 公尺)
         let mut waves: Vec<(u32, f64, f64, bool)> = Vec::new();
@@ -2424,7 +2769,16 @@ impl Raid {
         let mut hurry = false;
         bot.reviving = false;
         let in_danger = self.danger(bot.x, bot.z, clock);
-        if in_danger {
+        let dance = self.dance(seat, bot, clock, rng);
+        if let Some((to, dash)) = dance {
+            // 參商才有的：被光追著跑、站到兩尊中間、迎著掌心衝
+            goal = Some(to);
+            hurry = true;
+            bot.noticed = None;
+            if dash && me.dashes >= 1.0 {
+                bot.dash_until = clock + 260.0;
+            }
+        } else if in_danger {
             let noticed = *bot.noticed.get_or_insert(clock);
             // 反應要一點時間
             if clock - noticed >= 420.0 - 260.0 * bot.skill {
@@ -2432,7 +2786,10 @@ impl Raid {
                 let mut best: Option<(f64, f64, f64)> = None;
                 let consider = |px: f64, pz: f64, best: &mut Option<(f64, f64, f64)>| {
                     let d = px.hypot(pz);
-                    if !(9.0..=ARENA - 2.0).contains(&d) || self.danger(px, pz, clock) {
+                    if !(9.0..=ARENA - 2.0).contains(&d)
+                        || self.danger(px, pz, clock)
+                        || self.walled(bot.x, bot.z, px, pz, clock)
+                    {
                         return;
                     }
                     let cost = (px - bot.x).hypot(pz - bot.z);
@@ -2441,10 +2798,18 @@ impl Raid {
                     }
                 };
                 for zone in &self.zones {
-                    if let Shape::Nova { safe } = &zone.shape {
-                        for s in safe {
-                            consider(s[0], s[1], &mut best);
+                    match &zone.shape {
+                        Shape::Nova { safe } => {
+                            for s in safe {
+                                consider(s[0], s[1], &mut best);
+                            }
                         }
+                        // 燈在哪裡就往哪裡去（場上還燒著別的東西也一樣，沒躲進去更痛）
+                        Shape::Lamp { x, z, .. } if !zone.done => {
+                            best = Some((*x, *z, (x - bot.x).hypot(z - bot.z)));
+                            break;
+                        }
+                        _ => {}
                     }
                 }
                 for k in 0..16 {
@@ -2500,7 +2865,7 @@ impl Raid {
             }
             let a = bot.x.atan2(bot.z) + bot.orbit * 0.18;
             let (gx, gz) = (orbit_r * a.sin(), orbit_r * a.cos());
-            if !self.danger(gx, gz, clock) {
+            if !self.danger(gx, gz, clock) && !self.walled(bot.x, bot.z, gx, gz, clock) {
                 goal = Some((gx, gz));
             } else {
                 bot.orbit = -bot.orbit;
@@ -2526,7 +2891,14 @@ impl Raid {
             bot.yaw = (-bot.x).atan2(-bot.z);
         }
         // 來不及走出去就衝刺
-        if hurry && in_danger && !dashing && far > 3.5 && me.dashes >= 1.0 && rng.chance(0.25 + 0.5 * bot.skill) {
+        if hurry
+            && in_danger
+            && dance.is_none()
+            && !dashing
+            && far > 3.5
+            && me.dashes >= 1.0
+            && rng.chance(0.25 + 0.5 * bot.skill)
+        {
             let soon = self.zones.iter().any(|z| !z.done && z.t1 - clock < 700.0 && z.t1 > clock)
                 || self
                     .zones
@@ -2539,6 +2911,9 @@ impl Raid {
         bot.x += bot.vx * secs;
         bot.z += bot.vz * secs;
         // 不要走進 boss 身體裡、不要走出場地
+        if self.twins.is_some() {
+            (bot.x, bot.z) = self.shove(bot.x, bot.z, clock);
+        }
         let d = bot.x.hypot(bot.z).max(0.001);
         let k = d.clamp(8.5, ARENA - 1.0) / d;
         (bot.x, bot.z) = (bot.x * k, bot.z * k);
@@ -2558,8 +2933,10 @@ impl Raid {
             let hurt = self.heroes.iter().filter(|h| !h.down && h.hp < h.max_hp * 0.65).count();
             let fallen =
                 self.heroes.iter().filter(|h| h.down && h.rise_at.is_none_or(|at| at - clock > 2000.0)).count();
-            let threatened =
-                self.zones.iter().any(|z| !z.done && matches!(z.shape, Shape::Nova { .. } | Shape::Sector { .. }));
+            let threatened = self
+                .zones
+                .iter()
+                .any(|z| !z.done && matches!(z.shape, Shape::Nova { .. } | Shape::Sector { .. } | Shape::Lamp { .. }));
             let pick = match me.class {
                 // 隕火、炎龍捲好了就丟在 boss 身上
                 Class::Pyro => [1, 2].into_iter().find(|&s| ready(s)),
@@ -2628,7 +3005,9 @@ impl Raid {
                 let id = next_cast;
                 // 瞄 boss：露出核心時瞄核心，不然大多打身體，偶爾打頭、打手
                 let roll = ctx.rng.range(0.0, 1.0);
-                let part = if self.boss.exposed && roll < 0.35 + 0.4 * skill {
+                let part = if self.twins.is_some() {
+                    self.bot_aim(skill, clock, ctx.rng)
+                } else if self.boss.exposed && roll < 0.35 + 0.4 * skill {
                     PART_CORE
                 } else if roll < 0.15 {
                     PART_HEAD
@@ -2653,6 +3032,9 @@ impl Raid {
                 let len = (tx - x).hypot(tz - z).hypot(ty - 1.7).max(0.001);
                 let dir = [(tx - x) / len, (ty - 1.7) / len, (tz - z) / len];
                 let p = Some([tx, 0.0, tz]);
+                if let Some(bot) = &mut self.heroes[seat].bot {
+                    bot.aim = part;
+                }
                 if !self.cast(seat, slot, id, o, dir, p, clock, ctx) {
                     continue;
                 }
@@ -2723,8 +3105,10 @@ impl PartyGame for Raid {
                         ult_since: None,
                         dash_until: 0.0,
                         reviving: false,
+                        dare: None,
                         rings: Vec::new(),
                         air_jump: true,
+                        aim: PART_BODY,
                         skill: ctx.rng.range(0.55, 0.9),
                         next_cast: 0,
                     });
@@ -2732,7 +3116,7 @@ impl PartyGame for Raid {
                 hero
             })
             .collect();
-        let max_hp = (BOSS_HP * PARTY_HP[n - 1] * options.difficulty.hp()).round();
+        let max_hp = (options.boss.hp() * PARTY_HP[n - 1] * options.difficulty.hp()).round();
         ctx.system(
             To::All,
             format!(
@@ -2781,6 +3165,7 @@ impl PartyGame for Raid {
                 resonate_at: 0.0,
                 mark: None,
             },
+            twins: (options.boss == Foe::Twins).then(|| Twins::new(max_hp)),
             zones: Vec::new(),
             adds: Vec::new(),
             fields: Vec::new(),
@@ -2788,7 +3173,7 @@ impl PartyGame for Raid {
             next_dew: 15_000.0,
             bot_hits: Vec::new(),
             clears: previous.map(|p| p.clears.clone()).unwrap_or_default(),
-            best: previous.and_then(|p| p.best),
+            best: previous.map(|p| p.best.clone()).unwrap_or_default(),
             staggers: 0,
             last_tick: 0.0,
             hp_sent: Vec::new(),
@@ -2979,6 +3364,19 @@ impl PartyGame for Raid {
         if !reviving.is_empty() {
             event["rv"] = json!(reviving);
         }
+        // 追著人跑的光點現在在哪裡：[危險區的 id, x, z]
+        let spots: Vec<Value> = self
+            .zones
+            .iter()
+            .filter(|z| clock < z.t2)
+            .filter_map(|zone| match zone.shape {
+                Shape::Spot { x, z, .. } => Some(json!([zone.id, r2(x), r2(z)])),
+                _ => None,
+            })
+            .collect();
+        if !spots.is_empty() {
+            event["s"] = json!(spots);
+        }
         ctx.emit(To::All, event);
     }
 
@@ -3026,8 +3424,16 @@ impl PartyGame for Raid {
         let b = &self.boss;
         // 倒數時的比賽時間是負的，「從來沒有」（0）不能算成還剩幾秒
         let left = |until: f64| if until > clock.max(0.0) { json!((until - clock).round()) } else { Value::Null };
+        let attack = |a: &Attack| {
+            json!({
+                "id": a.id, "kind": a.kind, "t0": a.t0.round(), "t1": a.t1.round(), "w": r3(a.w),
+                "target": a.target, "yaw": r3(a.yaw), "x": r2(a.x), "z": r2(a.z), "hand": a.hand, "ok": a.ok,
+            })
+        };
         json!({
             "game": self.game,
+            // 打的是哪一隻
+            "foe": self.options.boss,
             "difficulty": self.options.difficulty,
             "dummy": self.options.dummy,
             "startsIn": self.go.saturating_duration_since(now).as_millis() as u64,
@@ -3036,7 +3442,8 @@ impl PartyGame for Raid {
             "limit": LIMIT,
             "ended": self.ended.is_some(),
             "won": self.won,
-            "best": self.best.map(f64::round),
+            // 這個房間打這一隻最快的一次
+            "best": self.best.get(&self.options.boss).map(|b| b.round()),
             "staggers": self.staggers,
             "you": seat,
             // 自己最後送出的狀態：重新整理頁面後從這裡接著打
@@ -3057,10 +3464,13 @@ impl PartyGame for Raid {
                 "exposed": b.exposed,
                 "immune": clock < b.immune_until || clock < 0.0,
                 "target": b.target,
-                "atk": b.atk.as_ref().map(|a| json!({
-                    "id": a.id, "kind": a.kind, "t0": a.t0.round(), "t1": a.t1.round(), "w": r3(a.w),
-                    "target": a.target, "yaw": r3(a.yaw), "x": r2(a.x), "z": r2(a.z), "hand": a.hand,
-                })),
+                "atk": b.atk.as_ref().map(attack),
+                // 參商才有：另一尊同時在出的那一招、祂們自己的狀態
+                "side": self.twins.as_ref().and_then(|t| t.side.as_ref()).map(attack),
+                "twins": self.twins.as_ref().map(|t| {
+                    let (chest, star) = self.weak(clock);
+                    t.json(chest, star)
+                }),
                 // 身上的元素印記、狀態還剩幾毫秒
                 "burn": left(b.burn_until),
                 "chill": left(b.chill_until),
@@ -3096,7 +3506,7 @@ mod tests {
     use crate::party::{Outbox, SeatInfo, test_ctx};
 
     /// 前面 `humans` 個真人，後面 `bots` 個電腦
-    fn mixed(humans: usize, bots: usize) -> Vec<SeatInfo> {
+    pub(super) fn mixed(humans: usize, bots: usize) -> Vec<SeatInfo> {
         (0..humans + bots)
             .map(|i| SeatInfo { pid: i as u32 + 1, name: format!("P{i}"), bot: i >= humans, online: true })
             .collect()
@@ -3104,12 +3514,16 @@ mod tests {
 
     /// 開一局、跳過選流派，現在就是開打的時間；boss 先發呆不出招（要它出招的測試自己把 `until` 調回來）
     fn game(seats: Vec<SeatInfo>, difficulty: Difficulty) -> (Raid, Vec<SeatInfo>, Rng) {
+        begin(seats, &Options { difficulty, ..Options::default() })
+    }
+
+    pub(super) fn begin(seats: Vec<SeatInfo>, options: &Options) -> (Raid, Vec<SeatInfo>, Rng) {
         let mut rng = Rng::new();
         let mut out = Outbox::default();
         let now = Instant::now();
         let mut g = {
             let mut ctx = test_ctx(now, &mut rng, &seats, &mut out);
-            Raid::start(&Options { difficulty, dummy: false }, None, &mut ctx)
+            Raid::start(options, None, &mut ctx)
         };
         g.select_until = None;
         g.go = now;
@@ -3119,18 +3533,18 @@ mod tests {
         (g, seats, rng)
     }
 
-    fn at(g: &Raid, ms: f64) -> Instant {
+    pub(super) fn at(g: &Raid, ms: f64) -> Instant {
         g.go + Duration::from_secs_f64(ms / 1000.0)
     }
 
-    fn act(g: &mut Raid, seats: &[SeatInfo], rng: &mut Rng, seat: usize, ms: f64, action: Action) -> Outbox {
+    pub(super) fn act(g: &mut Raid, seats: &[SeatInfo], rng: &mut Rng, seat: usize, ms: f64, action: Action) -> Outbox {
         let mut out = Outbox::default();
         let mut ctx = test_ctx(at(g, ms), rng, seats, &mut out);
         let _ = g.act(seat, action, &mut ctx);
         out
     }
 
-    fn tick(g: &mut Raid, seats: &[SeatInfo], rng: &mut Rng, ms: f64) -> Outbox {
+    pub(super) fn tick(g: &mut Raid, seats: &[SeatInfo], rng: &mut Rng, ms: f64) -> Outbox {
         let mut out = Outbox::default();
         let mut ctx = test_ctx(at(g, ms), rng, seats, &mut out);
         g.tick(&mut ctx);
@@ -3138,7 +3552,7 @@ mod tests {
     }
 
     /// 站在 (x, z)，旗標 `flags`、離地 `y`
-    fn state(x: f64, z: f64, y: f64, flags: u32) -> Action {
+    pub(super) fn state(x: f64, z: f64, y: f64, flags: u32) -> Action {
         let mut d = [0.0; STATE_LEN];
         d[X] = x;
         d[Y] = y;
@@ -3147,11 +3561,11 @@ mod tests {
         Action::State { d: Some(d) }
     }
 
-    fn cast(slot: usize, id: u32) -> Action {
+    pub(super) fn cast(slot: usize, id: u32) -> Action {
         Action::Cast { slot, id, o: [0.0, 1.7, 27.0], dir: [0.0, 0.3, -1.0], p: Some([0.0, 0.0, 0.0]) }
     }
 
-    fn hit(id: u32, part: u8) -> Action {
+    pub(super) fn hit(id: u32, part: u8) -> Action {
         Action::Hit { hits: vec![HitReport { id, part, add: None }] }
     }
 
@@ -3160,7 +3574,7 @@ mod tests {
     }
 
     /// 這個流派的普通攻擊打在身體上、沒有任何加成時的傷害
-    fn primary(class: Class) -> f64 {
+    pub(super) fn primary(class: Class) -> f64 {
         class.spell(0).dmg
     }
 
@@ -3170,7 +3584,7 @@ mod tests {
     }
 
     /// 這個 tick 的事件
-    fn tick_event(out: &Outbox) -> &Value {
+    pub(super) fn tick_event(out: &Outbox) -> &Value {
         &out.events().iter().rfind(|(_, e)| e["type"] == "tick").unwrap().1
     }
 
@@ -4045,7 +4459,7 @@ mod tests {
         act(&mut g, &seats, &mut rng, 0, 60_000.0, cast(0, 1));
         act(&mut g, &seats, &mut rng, 0, 61_000.0, hit(1, PART_BODY));
         assert!(g.finished() && g.won);
-        assert_eq!(g.best, Some(61_000.0));
+        assert_eq!(g.best.get(&Foe::Colossus), Some(&61_000.0));
         assert_eq!(g.clears[&1], 1);
         let view = g.view(Some(0), at(&g, 99_000.0));
         assert_eq!(view["won"], true);
@@ -4082,15 +4496,27 @@ mod tests {
         assert_eq!(next.game, 2);
     }
 
-    /// 全部都是電腦，從頭打到結束；回傳（贏了沒、打了幾秒、倒下幾次、轉到第幾階段）
-    fn simulate(classes: &[Class], difficulty: Difficulty) -> (bool, f64, u32, u8, Vec<f64>, u32) {
+    /// 一場全部是電腦的戰鬥打完的結果
+    pub(super) struct Run {
+        pub won: bool,
+        pub secs: f64,
+        pub downs: u32,
+        pub phase: u8,
+        pub damage: Vec<f64>,
+        pub staggers: u32,
+        /// 參商：每一次「同輝」打了幾秒、有沒有打碎
+        pub dawns: Vec<(f64, bool)>,
+    }
+
+    /// 全部都是電腦，從頭打到結束
+    pub(super) fn simulate(boss: Foe, classes: &[Class], difficulty: Difficulty) -> Run {
         let seats = mixed(0, classes.len());
         let mut rng = Rng::new();
         let mut out = Outbox::default();
         let now = Instant::now();
         let mut g = {
             let mut ctx = test_ctx(now, &mut rng, &seats, &mut out);
-            Raid::start(&Options { difficulty, dummy: false }, None, &mut ctx)
+            Raid::start(&Options { boss, difficulty, dummy: false }, None, &mut ctx)
         };
         g.select_until = None;
         g.go = now;
@@ -4098,35 +4524,46 @@ mod tests {
             h.set_class(*class);
         }
         let mut t = 0.0;
+        let mut dawns = Vec::new();
         while !g.finished() && t < LIMIT + 1000.0 {
+            let from = g.twins.as_ref().and_then(|tw| tw.dawn).map(|d| d.0);
             tick(&mut g, &seats, &mut rng, t);
+            if let Some(from) = from
+                && (g.finished() || g.twins.as_ref().is_some_and(|tw| tw.dawn.is_none()))
+            {
+                dawns.push(((t - from) / 1000.0, g.won));
+            }
             t += 50.0;
         }
-        let downs = g.heroes.iter().map(|h| h.downs).sum();
-        (
-            g.won,
-            g.ended.unwrap_or(t) / 1000.0,
-            downs,
-            g.boss.phase,
-            g.heroes.iter().map(|h| h.damage).collect(),
-            g.staggers,
-        )
+        Run {
+            won: g.won,
+            secs: g.ended.unwrap_or(t) / 1000.0,
+            downs: g.heroes.iter().map(|h| h.downs).sum(),
+            phase: g.boss.phase,
+            damage: g.heroes.iter().map(|h| h.damage).collect(),
+            staggers: g.staggers,
+            dawns,
+        }
     }
 
     #[test]
     fn bots_can_fight_a_whole_battle() {
-        let (_, secs, _, phase, damage, _) = simulate(&Class::ALL, Difficulty::Easy);
+        let Run { secs, phase, damage, .. } = simulate(Foe::Colossus, &Class::ALL, Difficulty::Easy);
         assert!(secs > 30.0, "{secs}");
         assert!(phase >= 2, "只打到第 {phase} 階段");
         assert!(damage.iter().all(|&d| d > 0.0), "{damage:?}");
     }
 
     /// 調數值用：`cargo test --release raid::tests::balance -- --ignored --nocapture`
-    /// （每種組合預設打 8 場；要準一點就設環境變數 `RAID_RUNS=200`）
+    /// （每種組合預設打 8 場；要準一點就設環境變數 `RAID_RUNS=200`，`RAID_FOE=twins` 是參商，
+    /// `RAID_LEVEL=easy`／`normal`／`hard` 只跑一種難度，可以同時開好幾個一起跑）
     #[test]
     #[ignore]
     fn balance() {
-        let count: usize = std::env::var("RAID_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
+        let env = |name: &str| std::env::var(name).ok();
+        let count: usize = env("RAID_RUNS").and_then(|v| v.parse().ok()).unwrap_or(8);
+        let foe = if env("RAID_FOE").as_deref() == Some("twins") { Foe::Twins } else { Foe::Colossus };
+        let level = env("RAID_LEVEL").unwrap_or_default();
         let parties: [&[Class]; 6] = [
             &[Class::Pyro],
             &[Class::Cryo],
@@ -4136,18 +4573,32 @@ mod tests {
             &Class::ALL,
         ];
         for difficulty in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
+            if !level.is_empty() && format!("{difficulty:?}").to_lowercase() != level {
+                continue;
+            }
             for party in parties {
-                let runs: Vec<_> = (0..count).map(|_| simulate(party, difficulty)).collect();
-                let wins = runs.iter().filter(|r| r.0).count();
-                let secs = runs.iter().map(|r| r.1).sum::<f64>() / runs.len() as f64;
-                let downs = runs.iter().map(|r| f64::from(r.2)).sum::<f64>() / runs.len() as f64;
-                let phase = runs.iter().map(|r| f64::from(r.3)).sum::<f64>() / runs.len() as f64;
-                let staggers = runs.iter().map(|r| f64::from(r.5)).sum::<f64>() / runs.len() as f64;
-                let dps: Vec<String> = (0..party.len())
-                    .map(|s| format!("{:.0}", runs.iter().map(|r| r.4[s] / r.1).sum::<f64>() / runs.len() as f64))
-                    .collect();
+                let runs: Vec<_> = (0..count).map(|_| simulate(foe, party, difficulty)).collect();
+                let mean = |of: &dyn Fn(&Run) -> f64| runs.iter().map(of).sum::<f64>() / runs.len() as f64;
+                let wins = runs.iter().filter(|r| r.won).count();
+                let secs = mean(&|r| r.secs);
+                let downs = mean(&|r| f64::from(r.downs));
+                let phase = mean(&|r| f64::from(r.phase));
+                let staggers = mean(&|r| f64::from(r.staggers));
+                let dps: Vec<String> =
+                    (0..party.len()).map(|s| format!("{:.0}", mean(&|r| r.damage[s] / r.secs))).collect();
+                // 參商：同輝幾秒打碎（平均、最慢的一成）、幾次沒打碎
+                let dawns = |ok: bool| runs.iter().flat_map(|r| &r.dawns).filter(move |d| d.1 == ok).map(|d| d.0);
+                let mut broke: Vec<f64> = dawns(true).collect();
+                broke.sort_by(f64::total_cmp);
+                let dawn = if broke.is_empty() {
+                    String::new()
+                } else {
+                    let missed = dawns(false).count();
+                    let avg = broke.iter().sum::<f64>() / broke.len() as f64;
+                    format!("，同輝 {avg:.1} 秒打碎（慢的 {:.1}）、沒打碎 {missed} 次", broke[broke.len() * 9 / 10])
+                };
                 println!(
-                    "{difficulty:?} {party:?}: 贏 {wins}/{}，平均 {secs:.0} 秒，倒下 {downs:.1} 次，階段 {phase:.1}，癱瘓 {staggers:.1} 次，每秒傷害 {dps:?}",
+                    "{difficulty:?} {party:?}: 贏 {wins}/{}，平均 {secs:.0} 秒，倒下 {downs:.1} 次，階段 {phase:.1}，癱瘓 {staggers:.1} 次，每秒傷害 {dps:?}{dawn}",
                     runs.len()
                 );
             }

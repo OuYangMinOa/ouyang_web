@@ -3,6 +3,8 @@
 .raid-root {
   --r-pad: 12px;
   --r-top: max(var(--r-pad), env(safe-area-inset-top));
+  /* 首領那一塊（血條、韌性、招式提示）到哪裡為止：提示和大字從這裡往下排，不蓋住招式怎麼躲 */
+  --r-under: calc(var(--r-top) + 136px);
   --r-bottom: max(var(--r-pad), env(safe-area-inset-bottom));
   --r-left: max(var(--r-pad), env(safe-area-inset-left));
   --r-right: max(var(--r-pad), env(safe-area-inset-right));
@@ -183,9 +185,11 @@ button.raid-icon.on {
   font-variant-numeric: tabular-nums;
 }
 
-/* 巨像：名字、血、韌性、身上的元素、正在出的招 */
+/* 首領：名字、血、韌性、身上的元素、正在出的招。
+   疊在場景標記（`.raid-mark`）上面：弱點飄到畫面上緣時不要蓋住提示的字 */
 .raid-boss {
   position: absolute;
+  z-index: 1;
   top: var(--r-top);
   left: 50%;
   width: min(580px, calc(100% - 420px));
@@ -214,6 +218,28 @@ button.raid-icon.on {
 .raid-boss-num {
   margin-left: auto;
   font-weight: 700;
+}
+/* 參環上的三顆星：菱形，裡面填著還剩多少 */
+.raid-stars {
+  display: inline-flex;
+  gap: 7px;
+  align-self: center;
+  padding-inline: 4px;
+}
+.raid-stars > i {
+  display: grid;
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--r-on-frost);
+  transform: rotate(45deg);
+  opacity: 0.6;
+}
+.raid-stars b {
+  background: var(--r-on-frost);
+}
+.raid-stars.open > i {
+  opacity: 1;
+  box-shadow: 0 0 6px var(--r-on-frost);
 }
 .raid-time {
   min-width: 3.2em;
@@ -281,7 +307,7 @@ button.raid-icon.on {
   opacity: 0.8;
 }
 .raid-stagger {
-  height: 13px;
+  height: 14px;
   border-radius: 7px;
 }
 .raid-stagger > i {
@@ -533,6 +559,7 @@ button.raid-icon.on {
   display: grid;
   place-items: center;
   font-size: 12px;
+  line-height: 1;
   font-weight: 700;
   color: var(--text-h);
 }
@@ -708,6 +735,11 @@ button.raid-icon.on {
 .raid-alert.jump {
   background: color-mix(in srgb, var(--warn) 88%, transparent);
 }
+/* 不是躲開，是要衝過去、打過去的 */
+.raid-alert.palm,
+.raid-alert.eye {
+  background: color-mix(in srgb, var(--ok) 86%, transparent);
+}
 
 .raid-revive,
 .raid-fallen {
@@ -806,8 +838,45 @@ button.raid-icon.on {
   background: var(--danger);
 }
 .raid-mark.dew .raid-mark-bar,
+.raid-mark.weak .raid-mark-bar,
+.raid-mark.eye .raid-mark-bar,
 .raid-mark.ally.off {
   display: none;
+}
+.raid-mark.lamp .raid-mark-name {
+  color: var(--r-on-warn);
+  font-size: 14px;
+}
+.raid-mark.lamp .raid-mark-icon {
+  font-size: 26px;
+}
+.raid-mark.lamp .raid-mark-bar > i {
+  background: var(--danger);
+}
+/* 打得痛的地方：一個空心的菱形框住它 */
+.raid-mark.weak::before {
+  content: '';
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--r-on-warn);
+  box-shadow: 0 0 5px var(--r-ink-shadow);
+  transform: rotate(45deg);
+  opacity: 0.75;
+}
+/* 同輝的眼睛：同一個菱形放大、一直在跳 */
+.raid-mark.eye::before {
+  content: '';
+  width: 30px;
+  height: 30px;
+  margin: 6px;
+  border: 3px solid var(--r-on-warn);
+  box-shadow: 0 0 8px var(--r-ink-shadow);
+  transform: rotate(45deg);
+  animation: raid-pulse 0.5s ease-in-out infinite alternate;
+}
+.raid-mark.eye .raid-mark-name {
+  color: var(--r-on-warn);
+  font-size: 14px;
 }
 .raid-mark.add:not(.off) .raid-mark-icon,
 .raid-mark.add:not(.off) .raid-mark-name {
@@ -1040,8 +1109,13 @@ button.raid-icon.on {
   pointer-events: none;
 }
 .raid-banner {
-  top: 21%;
+  top: max(15%, var(--r-under));
+  transform: translateX(-50%);
   animation: raid-banner 2.8s ease-out both;
+}
+/* 大字還在的時候，小提示排在它下面（大字和小字加起來的高度，再空一點） */
+.raid-banner ~ .raid-toast {
+  top: calc(max(15%, var(--r-under)) + clamp(72px, 15.4vmin + 10px, 146px));
 }
 .raid-banner.good strong {
   color: var(--r-on-warn);
@@ -1123,7 +1197,7 @@ button.raid-icon.on {
 .raid-toast {
   position: absolute;
   left: 50%;
-  top: calc(var(--r-top) + 118px);
+  top: var(--r-under);
   transform: translateX(-50%);
   z-index: 5;
   padding: 8px 16px;
@@ -1170,6 +1244,16 @@ button.raid-icon.on {
   z-index: 7;
   padding: 6px 14px;
   color: var(--danger);
+}
+.raid-offline:has(button) {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+}
+.raid-loading button,
+.raid-offline button {
+  min-height: 44px;
 }
 
 /* 點一下鎖定滑鼠 */
@@ -1453,6 +1537,63 @@ button.raid-start {
   padding: 4px 12px;
   font-weight: 700;
 }
+/* 挑首領：一隻一張卡片 */
+.raid-foes-field {
+  display: grid;
+  gap: 6px;
+  text-align: left;
+}
+.raid-foes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+button.raid-foe {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 2px;
+  min-height: 84px;
+  padding: 0 0 10px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text-h);
+  border: 2px solid var(--border);
+  text-align: left;
+  white-space: normal;
+}
+button.raid-foe.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+button.raid-foe:disabled {
+  opacity: 0.75;
+}
+.raid-foe img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: 6px;
+  filter: saturate(0.55) brightness(0.9);
+  transition: filter 0.2s;
+}
+.raid-foe.active img,
+.raid-foe:hover:not(:disabled) img {
+  filter: none;
+}
+.raid-foe strong {
+  margin: 0 12px;
+  font-size: 15px;
+}
+.raid-foe small {
+  margin: 0 12px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.55;
+  color: var(--text);
+}
+
 .raid-classes {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1855,11 +1996,11 @@ button.raid-btn.on {
 @keyframes raid-banner {
   0% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(1.25);
+    transform: translateX(-50%) scale(1.25);
   }
   10% {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
+    transform: translateX(-50%) scale(1);
   }
   80% {
     opacity: 1;
@@ -1939,6 +2080,7 @@ button.raid-btn.on {
   .raid-party > li.down,
   .raid-me.low .raid-me-hp,
   .raid-mark.down .raid-mark-icon,
+  .raid-mark.eye::before,
   .raid-boss.exposed .raid-stagger,
   .raid-boss.staggered .raid-stagger,
   .raid-atk.nova {
@@ -1948,6 +2090,9 @@ button.raid-btn.on {
 
 /* 上排放不下巨像的血條：移到按鈕下面，隊伍再往下 */
 @media (max-width: 1040px) {
+  .raid-root {
+    --r-under: calc(var(--r-top) + 188px);
+  }
   .raid-boss {
     top: calc(var(--r-top) + 52px);
     width: min(580px, calc(100% - var(--r-left) - var(--r-right)));
@@ -1960,15 +2105,15 @@ button.raid-btn.on {
     top: calc(var(--r-top) + 188px);
     width: 150px;
   }
-  .raid-toast {
-    top: calc(var(--r-top) + 188px);
-  }
   .raid-offline {
     top: calc(var(--r-top) + 228px);
   }
 }
 
 @media (max-width: 640px), (max-height: 480px) {
+  .raid-root {
+    --r-under: calc(var(--r-top) + 158px);
+  }
   button.raid-icon {
     width: 40px;
     height: 40px;
@@ -1996,7 +2141,7 @@ button.raid-btn.on {
     height: 12px;
   }
   .raid-stagger {
-    height: 11px;
+    height: 13px;
   }
   .raid-atk {
     font-size: 12px;
@@ -2027,9 +2172,6 @@ button.raid-btn.on {
   .raid-tally dd {
     font-size: 13px;
   }
-  .raid-toast {
-    top: calc(var(--r-top) + 158px);
-  }
   .raid-party > li {
     padding: 3px 6px;
   }
@@ -2043,6 +2185,27 @@ button.raid-btn.on {
 
 /* 窄螢幕（直的手機） */
 @media (max-width: 520px) {
+  /* 隊伍列表在左上：大字和小提示縮小、讓到它右邊 */
+  .raid-banner,
+  .raid-toast {
+    left: calc(50% + var(--r-left) / 2 + 48px);
+    box-sizing: border-box;
+    width: max-content;
+    max-width: calc(100% - var(--r-left) - var(--r-right) - 104px);
+  }
+  .raid-banner {
+    white-space: normal;
+  }
+  .raid-banner strong {
+    font-size: 22px;
+    letter-spacing: 0.06em;
+    margin-right: 0;
+  }
+  .raid-banner span {
+    font-size: 13px;
+    letter-spacing: 0.06em;
+    margin-right: 0;
+  }
   .raid-classes {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2069,6 +2232,9 @@ button.raid-btn.on {
 
 /* 橫放的手機：畫面很矮 */
 @media (max-height: 480px) {
+  .raid-root {
+    --r-under: calc(var(--r-top) + 116px);
+  }
   .raid-layer {
     padding-top: calc(var(--r-top) + 50px);
   }
@@ -2120,8 +2286,19 @@ button.raid-btn.on {
   .raid-tally dl > div {
     gap: 4px;
   }
-  .raid-toast {
-    top: calc(var(--r-top) + 116px);
+  /* 中間只剩一條：該怎麼躲比較要緊，排在招式提示下面；它在的時候階段的大字先收起來 */
+  .raid-alert {
+    top: max(calc(38% - var(--r-lift, 0px)), var(--r-under));
+  }
+  .raid-root:has(.raid-alert:not([hidden])) .raid-banner {
+    visibility: hidden;
+  }
+  /* 眼睛的標記就在同一個地方，留標記就好 */
+  .raid-alert.eye {
+    visibility: hidden;
+  }
+  .raid-banner strong {
+    font-size: 24px;
   }
   .raid-touch-buttons {
     bottom: calc(var(--r-bottom) + 72px);

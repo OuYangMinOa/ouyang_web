@@ -10,7 +10,7 @@ import { loadMagic } from './magic'
 import { Hud } from './Hud'
 import { seatName, type RaidParty } from './online'
 import { ClassSelect, DummyTools, OnlineMenu, PauseMenu, Results, Scoreboard } from './Panels'
-import { BOSS_NAME, CLASS_IDS, CLASSES, classOf, type ClassId } from './spec'
+import { CLASS_IDS, CLASSES, classOf, FOE_IDS, FOES, type ClassId, type Foe } from './spec'
 import { TouchControls } from './Touch'
 import './raid.css'
 
@@ -62,8 +62,15 @@ export default function Raid() {
   const [quality, setQuality] = useState<QualitySetting>(() => load<QualitySetting>('raid:quality', 'auto'))
   const [fullscreen, setFullscreen] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  /** 自己按了「單人挑戰」「帶電腦隊友」「木樁練習」：開房間、改成木樁模式、加電腦、開始（不影響畫面，用 ref 記） */
-  const practice = useRef<{ bots: number; dummy: boolean } | null>(null)
+  /**
+   * 自己開了房間：把選項改成先挑好的首領。按的是「單人挑戰」「帶電腦隊友」「木樁練習」的話再加電腦、直接開始
+   * （不影響畫面，用 ref 記）
+   */
+  const practice = useRef<{ foe: Foe; bots: number; dummy: boolean; go: boolean } | null>(null)
+  /** 還沒進房間時挑的首領 */
+  const [foe, setFoe] = useState<Foe>(() => FOE_IDS.find((id) => id === load<string>('raid:foe', 'colossus')) ?? 'colossus')
+  /** 參商的模型：有人選了才下載 */
+  const [twins, setTwins] = useState<'none' | 'loading' | 'ready' | 'failed'>('none')
   /** 手把的選單鍵要做的事（遊戲那邊每一格讀手把，按下去時叫這個；內容每次畫完換成最新的） */
   const padMenu = useRef(() => {})
   /** 沒有座位時自己選了要看的那一局 */
@@ -89,6 +96,11 @@ export default function Raid() {
   const battle = playing && view !== null && view.select === null && (seated || wantsWatch || watchGame === view.game)
   const screen: 'menu' | 'select' | 'battle' = selecting ? 'select' : battle ? 'battle' : 'menu'
   const ended = battle && view?.ended === true
+  /** 畫面上的是哪一隻；模型還沒到的話先放巨像（對戰就等它） */
+  const foeNow: Foe = view && screen !== 'menu' ? view.foe : room ? room.options.boss : foe
+  const foeReady = foeNow !== 'twins' || twins === 'ready'
+  const foeShown: Foe = foeReady ? foeNow : 'colossus'
+  const needTwins = foeNow === 'twins' || room?.options.boss === 'twins'
   /** 木樁練習，而且自己在場上：可以換流派、把冷卻歸零 */
   const dummyPlay = battle && !ended && view?.dummy === true && view.you !== null
   // 斷線的人角色還站在場上（會被打倒、可以救），名字後面註明一下
@@ -199,14 +211,28 @@ export default function Raid() {
     }
   }, [])
 
-  // 畫面切換：選單的背景是四個流派圍著巨像、選流派時是自己的角色
+  // 參商的模型：挑了祂們、或房間選了祂們就先下載，開打時才不用等
+  useEffect(() => {
+    const game = ready ? gameRef.current : null
+    if (!game || !needTwins || twins !== 'none') return
+    setTwins('loading')
+    game.prepare().then(
+      () => setTwins('ready'),
+      (e: unknown) => {
+        console.error(e)
+        setTwins('failed')
+      },
+    )
+  }, [ready, needTwins, twins])
+
+  // 畫面切換：選單的背景是四個流派圍著首領、選流派時是自己的角色
   const myClass: ClassId = classOf(view && view.you !== null ? view.players[view.you]?.cls : null)
   useEffect(() => {
     const game = ready ? gameRef.current : null
     if (!game) return
-    if (screen === 'menu') game.preview()
-    else if (screen === 'select') game.showroom(myClass)
-  }, [ready, screen, myClass])
+    if (screen === 'menu') game.preview(foeShown)
+    else if (screen === 'select') game.showroom(myClass, foeShown)
+  }, [ready, screen, myClass, foeShown])
 
   // 選單、選流派：場景畫在面板右邊空出來的那一塊（窄螢幕面板蓋滿整個畫面，就不移）
   useEffect(() => {
@@ -231,7 +257,7 @@ export default function Raid() {
   const startedGame = useRef<number | null>(null)
   useEffect(() => {
     const game = ready ? gameRef.current : null
-    if (!game || !view || screen !== 'battle') {
+    if (!game || !view || screen !== 'battle' || !foeReady) {
       if (screen !== 'battle') startedGame.current = null
       return
     }
@@ -258,16 +284,16 @@ export default function Raid() {
       },
     )
     if (view.you !== null && !view.ended && !isCoarse()) game.lockPointer()
-  }, [ready, screen, view, party, namesKey])
+  }, [ready, screen, view, party, namesKey, foeReady])
 
-  // view 變了：血量、誰倒下、巨像的招式和地上的預告；結算了就停下來
+  // view 變了：血量、誰倒下、首領的招式和地上的預告；結算了就停下來
   useEffect(() => {
     const game = ready ? gameRef.current : null
     if (!game || !view || screen !== 'battle' || startedGame.current !== view.game) return
     game.sync(view, party.viewAt, namesKey.split('\n'))
   }, [ready, screen, view, party.viewAt, namesKey])
 
-  // 單人挑戰、帶電腦隊友、木樁練習：開房間後自己改選項、加電腦、按開始（每一步等伺服器回了再做下一步）
+  // 自己開的房間：先改成挑好的首領；單人挑戰、帶電腦隊友、木樁練習再接著加電腦、按開始（每一步等伺服器回了再做下一步）
   const asked = useRef<'options' | 'bots' | null>(null)
   useEffect(() => {
     const want = practice.current
@@ -276,11 +302,16 @@ export default function Raid() {
       practice.current = null
       return
     }
-    if (!!room.options.dummy !== want.dummy) {
+    if (!!room.options.dummy !== want.dummy || room.options.boss !== want.foe) {
       if (asked.current !== 'options') {
         asked.current = 'options'
-        party.setOptions({ ...room.options, dummy: want.dummy })
+        party.setOptions({ ...room.options, boss: want.foe, dummy: want.dummy })
       }
+      return
+    }
+    if (!want.go) {
+      asked.current = null
+      practice.current = null
       return
     }
     const bots = room.players.filter((p) => p.bot).length
@@ -462,11 +493,17 @@ export default function Raid() {
     navigate(lobby.code ? lobbyPath(lobby.code) : '/games')
   }
 
-  function startPractice(bots: number, dummy = false) {
+  /** 開房間；`go` 是開好了馬上開打 */
+  function openRoom(bots: number, dummy: boolean, go: boolean) {
     gameRef.current?.unlockAudio()
     asked.current = null
-    practice.current = { bots, dummy }
-    void party.create()
+    practice.current = { foe, bots, dummy, go }
+    return party.create()
+  }
+
+  function pickFoe(next: Foe) {
+    setFoe(next)
+    save('raid:foe', next)
   }
 
   /** 木樁練習：開打後換流派（伺服器換好了會送新的 view 過來） */
@@ -499,7 +536,7 @@ export default function Raid() {
         }}
       />
 
-      {inBattle && <Hud register={register} names={names} touch={touch} watching={me === null} dummy={view.dummy === true} />}
+      {inBattle && <Hud register={register} names={names} foe={view.foe} touch={touch} watching={me === null} dummy={view.dummy === true} />}
 
       <div className="raid-top">
         <div className="raid-top-start">
@@ -587,8 +624,8 @@ export default function Raid() {
       )}
       {inBattle && !ended && phase === 'countdown' && countdown === null && (
         <div className={`raid-intro${cine ? '' : ' high'}`} key={cine ? 'low' : 'high'} role="status">
-          <strong>{BOSS_NAME}</strong>
-          <span>{view.dummy ? '木樁練習：不會出招、打不死' : '即將甦醒'}</span>
+          <strong>{FOES[view.foe].name}</strong>
+          <span>{view.dummy ? '木樁練習：不會出招、打不死' : FOES[view.foe].intro}</span>
         </div>
       )}
       {inBattle && !ended && banner && (
@@ -645,7 +682,10 @@ export default function Raid() {
               <OnlineMenu
                 party={party}
                 touch={touch}
-                onPractice={startPractice}
+                foe={foe}
+                onFoe={pickFoe}
+                onCreate={() => openRoom(0, false, false)}
+                onPractice={(bots, dummy = false) => void openRoom(bots, dummy, true)}
                 onWatch={() => {
                   gameRef.current?.unlockAudio()
                   if (view) setWatchGame(view.game)
@@ -696,11 +736,24 @@ export default function Raid() {
         </div>
       )}
 
+      {ready && !foeReady && (screen === 'battle' || twins === 'failed') && (
+        <div className={screen === 'battle' ? 'raid-loading' : 'raid-chip raid-offline'} role="status">
+          <strong>{twins === 'failed' ? `${FOES.twins.name}的模型下載不下來` : `${FOES.twins.name}正在現身…`}</strong>
+          {twins === 'failed' ? (
+            <button type="button" onClick={() => setTwins('none')}>
+              再試一次
+            </button>
+          ) : (
+            <div className="raid-loading-bar" aria-hidden="true" />
+          )}
+        </div>
+      )}
+
       {!ready && !error && (
         <div className="raid-loading" role="status">
           <strong>星穹祭壇成形中…</strong>
           {got === null ? (
-            <span>正在鋪石板、種草、喚醒巨像，第一次進來要幾秒</span>
+            <span>正在鋪石板、種草、喚醒首領，第一次進來要幾秒</span>
           ) : (
             <span>
               正在下載角色和特效<b aria-hidden="true"> {got}%</b>
