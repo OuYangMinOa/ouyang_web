@@ -296,6 +296,8 @@ const TURN: Partial<Record<AttackKind, { to: number; sky: number; name: number; 
 const INFERNO_HOLD = INFERNO_DELAY / 1000 - 1.1
 /** 跟著場景的標記離畫面邊緣至少這麼遠（像素） */
 const MARK_PAD = 44
+/** 首領的血條那一排佔到這裡（離畫面上緣幾像素）：傷害數字不要疊上去，躲在它後面的標記不算看得到 */
+const HUD_TOP = 74
 const SHOULDER = 0.95
 const EYE = 1.72
 
@@ -3411,16 +3413,18 @@ export class RaidGame {
       }
       const pop = k < 0.12 ? 0.6 + (k / 0.12) * 0.7 : 1.3 - Math.min(1, (k - 0.12) / 0.2) * 0.3
       const x = this.screen.x + n.dx * (0.5 + 0.5 * k)
-      const y = this.screen.y - n.dy - 46 * k * (2 - k)
+      // 飄到血條下面就停住（一個一個停在不同的高度）；打中的地方在畫面上緣外面的不顯示
+      const y = Math.max(this.screen.y - n.dy - 46 * k * (2 - k), HUD_TOP + 14 + n.dy * 0.8)
+      const seen = clamp(1 + this.screen.y / 60, 0, 1)
       n.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%) scale(${(pop * n.scale).toFixed(3)})`
-      n.el.style.opacity = k > 0.7 ? ((1 - k) / 0.3).toFixed(2) : '1'
+      n.el.style.opacity = (seen * (k > 0.7 ? (1 - k) / 0.3 : 1)).toFixed(2)
     }
   }
 
   /** 剛投影完的那一點（`project`）看不看得到：貼著邊緣的、藏在上面那排儀表後面的不算 */
   private inView(front: boolean): boolean {
     const { x, y } = this.screen
-    return front && x >= MARK_PAD && x <= this.width - MARK_PAD && y >= MARK_PAD + 30 && y <= this.height - MARK_PAD
+    return front && x >= MARK_PAD && x <= this.width - MARK_PAD && y >= HUD_TOP && y <= this.height - MARK_PAD
   }
 
   private mark(i: number, kind: MarkKind, seat: number, pos: Vector3, k: number, edge: boolean): number {
