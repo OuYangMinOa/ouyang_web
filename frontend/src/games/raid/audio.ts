@@ -4,13 +4,34 @@
 // 瀏覽器要等使用者點過畫面才肯出聲，所以第一次按按鈕時才建立 AudioContext。
 import { Mixer, type At, type Spot } from './mixer'
 import { Bank, type Kind } from './sfx'
-import type { AttackKind, ClassId } from './spec'
+import type { AttackKind, ClassId, Foe } from './spec'
 
-/** 每個階段的配樂：速度（每分鐘幾拍）、和弦（半音，相對 A）、琶音的型 */
-const SCORES = [
+/**
+ * 每個階段的配樂：速度（每分鐘幾拍）、和弦（半音，相對 A）、琶音的型、鼓有多重。
+ * `tune` 是主旋律：一格半拍、`.` 是休息，`high`（撥弦，商的）和 `low`（鐘，參的）兩個聲部
+ */
+type Score = { bpm: number; chords: number[][]; arp: number[]; drive: number; high?: (number | null)[]; low?: (number | null)[] }
+const tune = (text: string) => text.trim().split(/\s+/).map((x) => (x === '.' ? null : Number(x)))
+const COLOSSUS: Score[] = [
   { bpm: 88, chords: [[0, 3, 7], [-4, 0, 3], [-9, -5, 0], [-2, 2, 5]], arp: [0, 1, 2, 1], drive: 0 },
   { bpm: 112, chords: [[0, 3, 7], [-2, 2, 5], [-4, 0, 3], [-5, -1, 2]], arp: [0, 2, 1, 2, 0, 2, 1, 2], drive: 0.6 },
   { bpm: 138, chords: [[0, 3, 7], [1, 5, 8], [-4, 0, 3], [-5, -1, 2]], arp: [0, 1, 2, 1, 2, 1, 0, 2], drive: 1 },
+]
+/** 參商：五聲音階。商在天是撥弦、參在天是低沉的鐘，第三段兩邊一問一答，同輝的時候疊在一起 */
+const DUSK = [[0, 7, 12], [-4, 3, 8], [-2, 5, 10], [-5, 2, 7]]
+const TWINS: Score[] = [
+  { bpm: 92, chords: DUSK, arp: [0, 1, 2, 1], drive: 0.35, high: tune('12 . . 10 12 . 15 . 12 . 10 . 7 . . .  7 . 10 . 12 . . . 15 . 17 . 15 . 12 .  17 . . 15 17 . 19 . 17 . 15 . 12 . . .  10 . 12 . 7 . . . . . 5 . 7 . . .') },
+  { bpm: 108, chords: [[0, 7, 12], [-2, 5, 10], [-4, 3, 8], [-5, 2, 7]], arp: [0, 0, 1, 0, 2, 0, 1, 0], drive: 0.7, low: tune('0 . . . 3 . 5 . 7 . . . 5 . 3 .  0 . . . -2 . 0 . 3 . . . . . . .  7 . . . 10 . 7 . 5 . . . 3 . 5 .  3 . 0 . -2 . -5 . 0 . . . . . . .') },
+  {
+    bpm: 134, chords: DUSK, arp: [0, 1, 2, 1, 2, 1, 0, 1], drive: 1,
+    high: tune('12 . 15 . 17 . 15 . . . . . . . . .  15 . 12 . 10 . 12 . . . . . . . . .  17 . 19 . 22 . 19 . . . . . . . . .  17 . 15 . 12 . 10 . . . . . . . . .'),
+    low: tune('. . . . . . . . 0 . 3 . 5 . 3 .  . . . . . . . . 3 . 0 . -2 . 0 .  . . . . . . . . 5 . 7 . 10 . 7 .  . . . . . . . . 5 . 3 . 0 . -2 .'),
+  },
+  {
+    bpm: 152, chords: [[0, 7, 12], [3, 10, 15], [-2, 5, 10], [5, 12, 17]], arp: [0, 2, 1, 2, 0, 2, 1, 2], drive: 1,
+    high: tune('12 . 12 15 17 . 15 17 19 . 17 15 17 . . .  15 . 15 17 19 . 17 19 22 . 19 17 19 . . .  17 . 17 19 22 . 19 22 24 . 22 19 22 . . .  24 . 22 . 19 . 22 . 24 . . . . . . .'),
+    low: tune('0 . . . 7 . . . 5 . . . 7 . . .  3 . . . 10 . . . 7 . . . 10 . . .  -2 . . . 5 . . . 7 . . . 5 . . .  5 . . . 12 . . . 10 . . . 7 . . .'),
+  },
 ]
 
 /** 隊友的法術當作再遠幾公尺：四個人一起打的時候，聽得出哪些是自己的 */
@@ -40,6 +61,7 @@ export class RaidAudio {
   private readonly last = new Map<string, number>()
   // 配樂
   private phase = 0
+  private scores = COLOSSUS
   private playing = false
   private nextStep = 0
   private step = 0
@@ -543,6 +565,28 @@ export class RaidAudio {
     this.duck(s, 0.75, delay + 1.6)
   }
 
+  /** 參商的吼聲：不是野獸，是鐘和風；`low` 是參（低一點） */
+  howl(delay = 0, low = false) {
+    const s = this.bare()
+    if (!s) return
+    const k = low ? 0.72 : 1
+    s.play('roar', 0.7, { rate: 1.5 * k, delay })
+    s.play('gong', 0.8, { rate: 0.62 * k, delay })
+    s.play('wind', 0.6, { rate: 1.3 * k, delay, hold: 1.6 })
+    for (const n of [0, 7, 10]) s.tone('triangle', 196 * k * 2 ** (n / 12), 147 * k * 2 ** (n / 12), 1.7, 0.12, delay, 0.12)
+    s.tone('sine', 62 * k, 34, 1.8, 0.45, delay, 0.08)
+    this.duck(s, 0.7, delay + 1.5)
+  }
+
+  /** 開場：兩尊睜開眼睛，手快要碰到了 */
+  stir() {
+    const s = this.bare()
+    if (!s) return
+    s.play('shine', 0.5, { rate: 0.7 })
+    for (const [n, d] of [[0, 0], [7, 0.14], [12, 0.28], [19, 0.42]] as const) s.tone('sine', 220 * 2 ** (n / 12), 220 * 2 ** (n / 12), 1.6, 0.09, d, 0.2)
+    s.tone('sine', 40, 58, 1.2, 0.3, 0, 0.5)
+  }
+
   /** 最後炸開之前：別的聲音全部安靜下來，只剩往上收成一點的這一聲 */
   implode() {
     const m = this.live
@@ -552,6 +596,99 @@ export class RaidAudio {
     s.rise('swell', 0.6, 0.5)
     s.tone('sine', 80, 1500, 0.5, 0.18, 0, 0.42)
     s.tone('sawtooth', 40, 420, 0.5, 0.07, 0, 0.44)
+  }
+
+  // ───────────────────────── 參商 ─────────────────────────
+
+  /** 水晶從地裡竄出來：六道一起，只出一次聲 */
+  vein(at: At) {
+    if (!this.gate('vein', 200)) return
+    const s = this.loud(at)
+    if (!s) return
+    s.play('slam', 1.2, { rate: 1.1 })
+    s.play('shatter', 1.1, { rate: 0.9 })
+    s.play('frost', 0.8, { rate: 0.8 })
+    s.play('rubble', 0.6, { delay: 0.08 })
+    s.tone('sine', 84, 28, 0.7, 0.7)
+    this.duck(s, 0.7, 0.45)
+  }
+
+  /** 破掌：迎著掌心衝進去，敲鐘一樣的一聲 */
+  parry(at: At) {
+    const s = this.loud(at)
+    if (!s) return
+    s.play('gong', 0.9, { rate: 1.5 })
+    s.play('clang', 0.9, { rate: 1.25 })
+    s.play('shatter', 0.8, { delay: 0.03 })
+    s.play('bells', 0.5, { rate: 1.2, delay: 0.05 })
+    s.tone('sine', 90, 30, 0.6, 0.7)
+    s.tone('triangle', 1175, 1760, 0.5, 0.14, 0.02)
+    this.duck(s, 0.8, 0.5)
+  }
+
+  /** 日尋干戈打到了彼此 */
+  clash(at: At) {
+    const s = this.loud(at)
+    if (!s) return
+    this.mixer?.open()
+    s.play('nova', 1, { wide: true })
+    s.play('blast', 1.3, { rate: 0.75 })
+    s.play('shatter', 1.2, { rate: 0.85 })
+    s.play('flame', 1, { rate: 0.7 })
+    s.play('gong', 0.7, { rate: 0.8, delay: 0.04 })
+    s.tone('sine', 66, 22, 1.4, 0.9)
+    this.duck(s, 0.95, 1.1)
+  }
+
+  /** 被兩尊鎖定：兩聲短的，後面一路往上 */
+  lock() {
+    const s = this.loud(null)
+    if (!s) return
+    for (const d of [0, 0.16]) s.tone('triangle', 659, 659, 0.12, 0.2, d)
+    s.rise('swell', 0.5, 2.4)
+  }
+
+  /** 三顆星亮起來、飛上天 */
+  shine(at: At) {
+    const s = this.loud(at)
+    if (!s) return
+    s.play('shine', 0.8)
+    s.play('bells', 0.45, { rate: 1.3, delay: 0.05 })
+    for (let i = 0; i < 3; i++) s.tone('sine', 880 * 2 ** ((i * 5) / 12), 880 * 2 ** ((i * 5) / 12), 0.6, 0.08, i * 0.09)
+  }
+
+  /** 同輝的心跳：`k` 是時間過了幾成，越來越重 */
+  pulse(k: number) {
+    const s = this.loud(null)
+    if (!s) return
+    s.tone('sine', 72, 34, 0.26, 0.35 + 0.4 * k)
+    s.tone('sine', 64, 30, 0.3, 0.25 + 0.3 * k, 0.16)
+    if (k > 0.7) s.tone('triangle', 880, 880, 0.1, 0.1 + 0.12 * k)
+  }
+
+  /** 那隻眼睛碎了 */
+  shatterEye() {
+    const s = this.loud(null)
+    if (!s) return
+    this.mixer?.open()
+    s.play('shatter', 1.5, { rate: 0.8 })
+    s.play('nova', 0.9, { wide: true })
+    s.play('bells', 0.9)
+    s.tone('sine', 1568, 392, 1.6, 0.12)
+    s.tone('sine', 70, 24, 1.6, 0.8)
+    this.duck(s, 0.95, 1.6)
+  }
+
+  /** 額頭靠上額頭：很輕的一串，兩個聲部終於在同一個音上 */
+  reunion() {
+    const s = this.loud(null)
+    if (!s) return
+    s.rise('swell', 0.4, 1.6)
+    const up = [0, 7, 12, 15, 19]
+    const down = [24, 22, 19, 17, 19]
+    up.forEach((n, i) => s.tone('sine', 220 * 2 ** (n / 12), 220 * 2 ** (n / 12), 2.4, 0.12, i * 0.26, 0.05))
+    down.forEach((n, i) => s.tone('triangle', 220 * 2 ** (n / 12), 220 * 2 ** (n / 12), 1.8, 0.08, i * 0.26 + 0.06, 0.02))
+    s.play('bells', 0.5, { delay: 1.1 })
   }
 
   // ───────────────────────── 一場的開始和結束 ─────────────────────────
@@ -607,9 +744,10 @@ export class RaidAudio {
     this.compose(m)
   }
 
-  /** 開始、停止配樂；`phase` 是第幾階段（1～3） */
-  setMusic(on: boolean, phase = 1) {
-    this.phase = Math.min(3, Math.max(1, phase)) - 1
+  /** 開始、停止配樂；`phase` 是第幾階段（1～3，參商的 4 是同輝） */
+  setMusic(on: boolean, phase = 1, foe: Foe = 'colossus') {
+    this.scores = foe === 'twins' ? TWINS : COLOSSUS
+    this.phase = Math.min(this.scores.length, Math.max(1, phase)) - 1
     if (on && !this.playing && this.mixer) {
       this.nextStep = this.mixer.ctx.currentTime + 0.1
       this.step = 0
@@ -620,7 +758,7 @@ export class RaidAudio {
   /** 把接下來一小段時間的音符排進去 */
   private compose({ ctx, band }: Mixer) {
     if (!this.playing) return
-    const score = SCORES[this.phase]
+    const score = this.scores[this.phase]
     const stepTime = 60 / score.bpm / 2
     if (this.nextStep < ctx.currentTime - 0.5) this.nextStep = ctx.currentTime + 0.05
     while (this.nextStep < ctx.currentTime + 0.25) {
@@ -642,6 +780,18 @@ export class RaidAudio {
       // 鼓：後兩個階段才有
       if (score.drive > 0 && beat % 4 === 0) band.tone('sine', 120, 38, 0.16, 0.3 * score.drive, delay, 0.002)
       if (score.drive >= 1 && beat % 4 === 2) band.burst(6000, 1, 'highpass', 0.08, 0.05, delay)
+      // 主旋律：撥弦（一開始音高一點點、馬上落下來）、鐘（上面疊一個不成整數倍的泛音）
+      const high = score.high?.[this.step % score.high.length]
+      if (high != null) {
+        band.tone('triangle', hz(high) * 1.012, hz(high), 0.55, 0.085, delay, 0.004)
+        band.tone('sine', hz(high, 1), hz(high, 1), 0.3, 0.03, delay, 0.004)
+      }
+      const low = score.low?.[this.step % score.low.length]
+      if (low != null) {
+        band.tone('sine', hz(low), hz(low), 1.5, 0.1, delay, 0.006)
+        band.tone('sine', hz(low) * 2.76, hz(low) * 2.74, 0.6, 0.028, delay, 0.004)
+        band.tone('triangle', hz(low, -1), hz(low, -1), 0.7, 0.07, delay, 0.01)
+      }
       this.step++
       this.nextStep += stepTime
     }

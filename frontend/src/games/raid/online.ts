@@ -4,10 +4,10 @@
 // 每個人的角色在自己的瀏覽器跑，每秒送 20 次狀態，伺服器每 50 毫秒合併轉送（`tick` 事件，順便帶血量和傷害）。
 // 自己放的法術打中 boss 由自己的瀏覽器判定再回報，伺服器照冷卻和次數驗證。電腦隊友整個在伺服器上跑。
 import type { Party } from '../shared/useParty'
-import { MOVE, type AttackKind, type ClassId, type Difficulty } from './spec'
+import { MOVE, type AttackKind, type ClassId, type Difficulty, type Foe } from './spec'
 
-/** `dummy` 是木樁模式：巨像不出招也打不死，拿來試招式 */
-export type RaidOptions = { difficulty: Difficulty; dummy: boolean }
+/** `dummy` 是木樁模式：首領不出招也打不死，拿來試招式 */
+export type RaidOptions = { boss: Foe; difficulty: Difficulty; dummy: boolean }
 
 export type RaidPlayer = {
   cls: ClassId
@@ -43,7 +43,8 @@ type ZoneBase = {
   t1: number
   t2: number
 }
-export type CircleZone = ZoneBase & { k: 'circle'; x: number; z: number; r: number }
+/** `p` 是可以迎上去的：1 往掌心衝、2 被鎖定的人最後一刻閃開（參商） */
+export type CircleZone = ZoneBase & { k: 'circle'; x: number; z: number; r: number; p?: 1 | 2 }
 export type SectorZone = ZoneBase & { k: 'sector'; x: number; z: number; yaw: number; half: number; r0: number; r1: number }
 /** `t1` 起從中心往外擴的環，每秒 `v` 公尺、寬 `w`，到 `max` 為止：要跳過去 */
 export type RingZone = ZoneBase & { k: 'ring'; x: number; z: number; v: number; w: number; max: number }
@@ -53,9 +54,24 @@ export type BeamZone = ZoneBase & { k: 'beam'; x: number; z: number; yaw0: numbe
 export type SpokesZone = ZoneBase & { k: 'spokes'; x: number; z: number; n: number; yaw0: number; av: number; len: number; w: number }
 /** `t1` 時不在任何一個結界 [x, z, r] 裡的人都被打 */
 export type NovaZone = ZoneBase & { k: 'nova'; safe: number[][] }
-export type Zone = CircleZone | SectorZone | RingZone | BeamZone | SpokesZone | NovaZone
 
-/** `verdict` 是聖裁那根還在天上的光槍：`t1` 貫穿巨像 */
+// 參商才有的（`raid/twins.rs`）
+/** 從 (x, z) 往 `yaw` 方向 `len` 公尺、寬 `w` 的一條；`wall` 的話 `t1`～`t2` 長出水晶，走不過去 */
+export type StripZone = ZoneBase & { k: 'strip'; x: number; z: number; yaw: number; len: number; w: number; wall: boolean }
+/** `t1`～`t2` 貼著地從 `yaw0` 掃到 `yaw1` 的劍，離中心 `r0`～`r1`：要跳過去 */
+export type BladeZone = ZoneBase & { k: 'blade'; yaw0: number; yaw1: number; r0: number; r1: number }
+/** 追著 `seat` 跑的光（每秒 `v` 公尺）：位置在 `tick` 的 `s` */
+export type SpotZone = ZoneBase & { k: 'spot'; x: number; z: number; r: number; v: number; seat: number }
+/** 還在燒的地 */
+export type PoolZone = ZoneBase & { k: 'pool'; x: number; z: number; r: number }
+/** `t1` 落下、再 `go` 毫秒後開始走的光柱；`star` 是哪一顆星的 */
+export type PillarZone = ZoneBase & { k: 'pillar'; x: number; z: number; r: number; vx: number; vz: number; go: number; star: number }
+/** `t1` 時不在這盞燈下的人都被打；`dark` 是另外三盞沒亮的 */
+export type LampZone = ZoneBase & { k: 'lamp'; x: number; z: number; r: number; dark: number[][] }
+export type TwinZone = StripZone | BladeZone | SpotZone | PoolZone | PillarZone | LampZone
+export type Zone = CircleZone | SectorZone | RingZone | BeamZone | SpokesZone | NovaZone | TwinZone
+
+/** `verdict` 是聖裁那根還在天上的光槍：`t1` 貫穿首領 */
 export type FieldKind = 'meteor' | 'fire' | 'tornado' | 'inferno' | 'dome' | 'blizzard' | 'tempest' | 'heal' | 'verdict' | 'dew'
 export type Field = { id: number; k: FieldKind; seat: number; x: number; z: number; r: number; t0: number; t1: number }
 
@@ -75,6 +91,21 @@ export type BossAttack = {
   z: number
   /** 先用哪隻手（0 左、1 右） */
   hand: number
+  /** 日尋干戈：有沒有讓祂們打到彼此（還不知道是 null） */
+  ok?: boolean | null
+}
+
+/** 參商兩尊的狀態 */
+export type TwinsView = {
+  /** 倒在井邊那一尊朝哪裡 */
+  lay: number
+  /** 參環上三顆星各剩幾成（0 是碎了） */
+  stars: number[]
+  /** 現在打胸口、打星星各是幾倍（1 是沒開） */
+  chest: number
+  star: number
+  /** 同輝：幾時開始打得到、幾時到（比賽時間） */
+  dawn: [number, number] | null
 }
 
 export type BossView = {
@@ -89,6 +120,9 @@ export type BossView = {
   immune: boolean
   target: number | null
   atk: BossAttack | null
+  /** 最終階段的參商：另一尊同時在出的那一招 */
+  side?: BossAttack | null
+  twins?: TwinsView | null
   /** 身上的元素印記、狀態還剩幾毫秒（沒有是 null） */
   burn: number | null
   chill: number | null
@@ -100,6 +134,7 @@ export type BossView = {
 
 export type RaidView = {
   game: number
+  foe: Foe
   difficulty: Difficulty
   /** 木樁模式：開打後還可以換流派（`class`）、把冷卻歸零（`reset`） */
   dummy: boolean
@@ -155,6 +190,8 @@ export type TickEvent = {
   heal?: number[][]
   /** 正在被救的人：[誰, 進度 0～1] */
   rv?: number[][]
+  /** 追著人跑的光現在在哪：[預告區的 id, x, z] */
+  s?: number[][]
 }
 
 export type CastEvent = {
@@ -165,6 +202,8 @@ export type CastEvent = {
   o: number[]
   dir: number[]
   p: number[] | null
+  /** 電腦隊友瞄準的部位（參商才有：祂們會動，飛過去的時候才看那個部位在哪） */
+  part?: number
 }
 
 export type RaidEvent =
@@ -181,8 +220,16 @@ export type RaidEvent =
   | { type: 'boom'; ids: number[] }
   /** `seat` 撿到星露 */
   | { type: 'dew'; seat: number; id: number }
-  /** 木樁模式：巨像的血打完了，補滿 */
+  /** 木樁模式：首領的血打完了，補滿 */
   | { type: 'refill' }
+  /** 參環上第 `i` 顆星被 `seat` 打碎了 */
+  | { type: 'star'; i: number; seat: number }
+  /** `seat` 迎著掌心衝，破勢；`seat` 閃開，兩尊打到彼此 */
+  | { type: 'parry' | 'clash'; seat: number; x: number; z: number }
+  /** 今夕何夕收攏：幾個人在燈下、活著的有幾個 */
+  | { type: 'lamp'; in: number; of: number }
+  /** 同輝沒有被打斷 */
+  | { type: 'dawn' }
 
 export type RaidParty = { view: RaidView; action: RaidAction; options: RaidOptions; event: RaidEvent }
 
