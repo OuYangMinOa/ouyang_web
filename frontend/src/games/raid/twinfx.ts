@@ -7,6 +7,7 @@ import {
   Color,
   CustomBlending,
   DoubleSide,
+  GreaterDepth,
   Group,
   Matrix4,
   Mesh,
@@ -333,6 +334,8 @@ const eyeFragment = /* glsl */ `
 
 export class Eye {
   readonly mesh: Mesh<BufferGeometry, ShaderMaterial>
+  /** 被東西擋住的部分：淡淡透出來（那一刻場上都是隊友的冰晶，看不到眼睛就不知道要打哪裡） */
+  private readonly ghost: Mesh<BufferGeometry, ShaderMaterial>
   /** 睜開了多少（0 是沒有） */
   on = 0
 
@@ -353,6 +356,12 @@ export class Eye {
     )
     this.mesh.visible = false
     this.mesh.renderOrder = 5
+    const behind = this.mesh.material.clone()
+    behind.depthFunc = GreaterDepth
+    behind.uniforms = { ...this.mesh.material.uniforms, uOn: { value: 0 } }
+    this.ghost = new Mesh(this.mesh.geometry, behind)
+    this.ghost.renderOrder = 60
+    this.mesh.add(this.ghost)
   }
 
   set(at: Vector3, r: number, open: number, on: number, hot: number, time: number) {
@@ -365,6 +374,7 @@ export class Eye {
     u.uOpen.value = open
     u.uOn.value = on
     u.uHot.value = hot
+    this.ghost.material.uniforms.uOn.value = on * 0.55
   }
 
   hide() {
@@ -383,6 +393,7 @@ export class Eye {
   dispose() {
     this.mesh.geometry.dispose()
     this.mesh.material.dispose()
+    this.ghost.material.dispose()
   }
 }
 

@@ -4496,12 +4496,20 @@ mod tests {
         assert_eq!(next.game, 2);
     }
 
-    /// 全部都是電腦，從頭打到結束；回傳（贏了沒、打了幾秒、倒下幾次、轉到第幾階段）
-    pub(super) fn simulate(
-        boss: Foe,
-        classes: &[Class],
-        difficulty: Difficulty,
-    ) -> (bool, f64, u32, u8, Vec<f64>, u32) {
+    /// 一場全部是電腦的戰鬥打完的結果
+    pub(super) struct Run {
+        pub won: bool,
+        pub secs: f64,
+        pub downs: u32,
+        pub phase: u8,
+        pub damage: Vec<f64>,
+        pub staggers: u32,
+        /// 參商：每一次「同輝」打了幾秒、有沒有打碎
+        pub dawns: Vec<(f64, bool)>,
+    }
+
+    /// 全部都是電腦，從頭打到結束
+    pub(super) fn simulate(boss: Foe, classes: &[Class], difficulty: Difficulty) -> Run {
         let seats = mixed(0, classes.len());
         let mut rng = Rng::new();
         let mut out = Outbox::default();
@@ -4516,24 +4524,31 @@ mod tests {
             h.set_class(*class);
         }
         let mut t = 0.0;
+        let mut dawns = Vec::new();
         while !g.finished() && t < LIMIT + 1000.0 {
+            let from = g.twins.as_ref().and_then(|tw| tw.dawn).map(|d| d.0);
             tick(&mut g, &seats, &mut rng, t);
+            if let Some(from) = from
+                && (g.finished() || g.twins.as_ref().is_some_and(|tw| tw.dawn.is_none()))
+            {
+                dawns.push(((t - from) / 1000.0, g.won));
+            }
             t += 50.0;
         }
-        let downs = g.heroes.iter().map(|h| h.downs).sum();
-        (
-            g.won,
-            g.ended.unwrap_or(t) / 1000.0,
-            downs,
-            g.boss.phase,
-            g.heroes.iter().map(|h| h.damage).collect(),
-            g.staggers,
-        )
+        Run {
+            won: g.won,
+            secs: g.ended.unwrap_or(t) / 1000.0,
+            downs: g.heroes.iter().map(|h| h.downs).sum(),
+            phase: g.boss.phase,
+            damage: g.heroes.iter().map(|h| h.damage).collect(),
+            staggers: g.staggers,
+            dawns,
+        }
     }
 
     #[test]
     fn bots_can_fight_a_whole_battle() {
-        let (_, secs, _, phase, damage, _) = simulate(Foe::Colossus, &Class::ALL, Difficulty::Easy);
+        let Run { secs, phase, damage, .. } = simulate(Foe::Colossus, &Class::ALL, Difficulty::Easy);
         assert!(secs > 30.0, "{secs}");
         assert!(phase >= 2, "只打到第 {phase} 階段");
         assert!(damage.iter().all(|&d| d > 0.0), "{damage:?}");
@@ -4563,16 +4578,27 @@ mod tests {
             }
             for party in parties {
                 let runs: Vec<_> = (0..count).map(|_| simulate(foe, party, difficulty)).collect();
-                let wins = runs.iter().filter(|r| r.0).count();
-                let secs = runs.iter().map(|r| r.1).sum::<f64>() / runs.len() as f64;
-                let downs = runs.iter().map(|r| f64::from(r.2)).sum::<f64>() / runs.len() as f64;
-                let phase = runs.iter().map(|r| f64::from(r.3)).sum::<f64>() / runs.len() as f64;
-                let staggers = runs.iter().map(|r| f64::from(r.5)).sum::<f64>() / runs.len() as f64;
-                let dps: Vec<String> = (0..party.len())
-                    .map(|s| format!("{:.0}", runs.iter().map(|r| r.4[s] / r.1).sum::<f64>() / runs.len() as f64))
-                    .collect();
+                let mean = |of: &dyn Fn(&Run) -> f64| runs.iter().map(of).sum::<f64>() / runs.len() as f64;
+                let wins = runs.iter().filter(|r| r.won).count();
+                let secs = mean(&|r| r.secs);
+                let downs = mean(&|r| f64::from(r.downs));
+                let phase = mean(&|r| f64::from(r.phase));
+                let staggers = mean(&|r| f64::from(r.staggers));
+                let dps: Vec<String> =
+                    (0..party.len()).map(|s| format!("{:.0}", mean(&|r| r.damage[s] / r.secs))).collect();
+                // 參商：同輝幾秒打碎（平均、最慢的一成）、幾次沒打碎
+                let dawns = |ok: bool| runs.iter().flat_map(|r| &r.dawns).filter(move |d| d.1 == ok).map(|d| d.0);
+                let mut broke: Vec<f64> = dawns(true).collect();
+                broke.sort_by(f64::total_cmp);
+                let dawn = if broke.is_empty() {
+                    String::new()
+                } else {
+                    let missed = dawns(false).count();
+                    let avg = broke.iter().sum::<f64>() / broke.len() as f64;
+                    format!("，同輝 {avg:.1} 秒打碎（慢的 {:.1}）、沒打碎 {missed} 次", broke[broke.len() * 9 / 10])
+                };
                 println!(
-                    "{difficulty:?} {party:?}: 贏 {wins}/{}，平均 {secs:.0} 秒，倒下 {downs:.1} 次，階段 {phase:.1}，癱瘓 {staggers:.1} 次，每秒傷害 {dps:?}",
+                    "{difficulty:?} {party:?}: 贏 {wins}/{}，平均 {secs:.0} 秒，倒下 {downs:.1} 次，階段 {phase:.1}，癱瘓 {staggers:.1} 次，每秒傷害 {dps:?}{dawn}",
                     runs.len()
                 );
             }

@@ -134,7 +134,7 @@ export type Net = {
   reset: () => void
 }
 
-export type MarkKind = 'ally' | 'down' | 'safe' | 'lamp' | 'add' | 'dew' | 'weak'
+export type MarkKind = 'ally' | 'down' | 'safe' | 'lamp' | 'add' | 'dew' | 'weak' | 'eye'
 /** 畫面上跟著場景裡某個東西的標記（隊友的名字、倒下的人、安全結界…）；在畫面外就貼在邊緣指方向 */
 export type HudMark = { on: boolean; kind: MarkKind; seat: number; x: number; y: number; off: boolean; angle: number; k: number }
 
@@ -282,8 +282,18 @@ const ULT_CALM = 0.35
  * 永冬最大的那一段在最後（冰劍），到時候再拉一次（`Fields.climax`）
  */
 const ULT_VIEW: Record<ClassId, number> = { pyro: INFERNO_DELAY / 1000 + 1.8 + ULT_BACK, cryo: 3.2, storm: 4.9, lumen: 4.6 }
+/**
+ * 參商換階段是一整招的演出，伺服器要整招演完才算進下一階段；看得到的跟著演出走（毫秒）：
+ * 什麼時候換天色和配樂（商摔到地上／兩尊一起升起來）、什麼時候報名字（參仰天一吼），鏡頭拉遠幾秒
+ */
+const TURN: Partial<Record<AttackKind, { to: number; sky: number; name: number; look: number }>> = {
+  swap: { to: 2, sky: 2350, name: 3750, look: 4.4 },
+  night: { to: 3, sky: 450, name: 1000, look: 1.4 },
+}
 /** 焚天：法陣疊上去的這段時間施法的人一直浮著（浮起來的動作本身 1.1 秒） */
 const INFERNO_HOLD = INFERNO_DELAY / 1000 - 1.1
+/** 跟著場景的標記離畫面邊緣至少這麼遠（像素） */
+const MARK_PAD = 44
 const SHOULDER = 0.95
 const EYE = 1.72
 
@@ -445,6 +455,9 @@ export class RaidGame {
   private deathDone = false
   /** 吼叫的動作還剩幾秒（開打、換階段） */
   private roarT = 0
+  /** 參商換階段的演出播到哪一階段了、在播的是哪一招（`TURN`） */
+  private turned = 1
+  private turning = -1
   // 運鏡（cine.ts）：現在在演哪一段；鏡頭有幾成是運鏡的（開場演到最後慢慢變 0）；開場演到幾秒；按了跳過沒
   private cine: 'wake' | 'end' | null = null
   private cineK = 0
@@ -890,6 +903,8 @@ export class RaidGame {
     this.deathNext = 0
     this.deathHush = this.deathDone = false
     this.roarT = 0
+    this.turned = 1
+    this.turning = -1
     this.wakeStep = 2
     this.endT = -1
     this.roll(null)
@@ -1018,6 +1033,7 @@ export class RaidGame {
     this.bossYaw = view.boss.atk?.yaw ?? 0
     this.boss.face(this.bossYaw)
     this.world.setPhase(this.moodOf(view), true)
+    this.turned = view.boss.phase
     this.input.reset()
     this.input.capture = me !== null
     // 觀戰的人也可以用滾輪調鏡頭
@@ -1094,7 +1110,7 @@ export class RaidGame {
       this.atkInfo.set(atk.id, { kind: atk.kind, hand: atk.hand, t0: atk.t0, w: atk.w, yaw: atk.yaw })
       if (!first) {
         this.audio.warn(this.boss.headPos, atk.kind)
-        if (atk.kind === 'dawn') this.emit({ type: 'banner', title: '同輝', sub: '時間到之前，打碎祂們中間那隻眼睛！', tone: 'danger' })
+        if (atk.kind === 'dawn') this.emit({ type: 'banner', title: '同輝', sub: '兩顆星合在一起，睜開了同一隻眼', tone: 'danger' })
       }
       if (this.atkInfo.size > 60) {
         const oldest = this.atkInfo.keys().next().value
@@ -1256,24 +1272,23 @@ export class RaidGame {
         this.emit({ type: 'banner', title: FOES[this.foe].stagger[0], sub: FOES[this.foe].stagger[1], tone: 'good' })
         break
       }
-      case 'phase': {
-        const def = FOES[this.foe]
-        this.world.setPhase(e.phase)
-        this.world.surge()
-        this.audio.phaseShift()
-        this.audio.setMusic(true, e.phase, this.foe)
-        this.pulse = 1
-        if (this.foe === 'colossus') {
-          // 先往胸口一收，再甩開手吼出來；玩家還在打，鏡頭只拉遠一點、不搶
-          this.roarT = ROAR_TIME
-          this.audio.roar(ROAR_PULL)
-          this.vfx.later(ROAR_PULL, () => this.roarFx(e.phase))
+      case 'phase':
+        if (this.foe === 'twins') {
+          // 演出（`stepTurn`）已經換過了；剛好在那一招的中間連上來的人在這裡補
+          if (this.turned < e.phase) {
+            this.turnSky(e.phase)
+            this.namePhase(e.phase)
+          }
+          break
         }
-        // 參商換位、今夕何夕自己就是一段演出（`TwinHazards.stage`），鏡頭拉遠看完
-        if (this.me !== null) this.ultT = Math.max(this.ultT, ULT_BACK + (this.foe === 'twins' && e.phase === 2 ? 4 : 1.1))
-        this.emit({ type: 'banner', title: `第${['一', '二', '三'][e.phase - 1] ?? e.phase}階段・${def.phases[e.phase - 1] ?? ''}`, sub: def.shift[Math.min(1, Math.max(0, e.phase - 2))], tone: 'danger' })
+        this.turnSky(e.phase)
+        // 先往胸口一收，再甩開手吼出來；玩家還在打，鏡頭只拉遠一點、不搶
+        this.roarT = ROAR_TIME
+        this.audio.roar(ROAR_PULL)
+        this.vfx.later(ROAR_PULL, () => this.roarFx(e.phase))
+        if (this.me !== null) this.ultT = Math.max(this.ultT, ULT_BACK + 1.1)
+        this.namePhase(e.phase)
         break
-      }
       case 'add':
         this.adds.destroy(e.id)
         break
@@ -1325,6 +1340,38 @@ export class RaidGame {
         this.emit({ type: 'banner', title: '同輝落下', sub: '沒有打碎那隻眼睛，祂們又恢復了一些生命', tone: 'danger' })
         break
     }
+  }
+
+  /** 換階段：天色、配樂一起換，地上的刻紋亮一下 */
+  private turnSky(phase: number) {
+    this.turned = phase
+    this.world.setPhase(phase)
+    this.world.surge()
+    this.audio.phaseShift()
+    this.audio.setMusic(true, phase, this.foe)
+    this.pulse = 1
+  }
+
+  private namePhase(phase: number) {
+    const def = FOES[this.foe]
+    this.emit({ type: 'banner', title: `第${['一', '二', '三'][phase - 1] ?? phase}階段・${def.phases[phase - 1] ?? ''}`, sub: def.shift[Math.min(1, Math.max(0, phase - 2))], tone: 'danger' })
+  }
+
+  /** 參商換階段的那一招（`TURN`）：鏡頭拉遠看完，天色和名字跟著演出換 */
+  private stepTurn(clock: number, view: RaidView) {
+    const atk = view.boss.atk
+    const turn = atk ? TURN[atk.kind] : undefined
+    if (!atk || !turn || view.boss.phase >= turn.to) return
+    const t = clock - atk.t0
+    if (this.turning !== atk.id && t >= 0) {
+      this.turning = atk.id
+      if (this.me !== null) this.ultT = Math.max(this.ultT, ULT_BACK + turn.look)
+    }
+    if (this.turned >= turn.to || t < turn.sky) return
+    this.turnSky(turn.to)
+    this.vfx.later((turn.name - turn.sky) / 1000, () => {
+      if (this.phase === 'battle') this.namePhase(turn.to)
+    })
   }
 
   /** 木樁模式開打後有人換了流派：身上炸一圈新流派的光；自己的話冷卻、統計都重來 */
@@ -2481,6 +2528,7 @@ export class RaidGame {
     input.awake = clamp(1 + (clock + 1000) / 3600, 0.15, 1)
     input.chilled = clock < this.statusUntil[4]
     if (live && clock >= 0) this.statusFx(dt, clock)
+    if (live && this.foe === 'twins') this.stepTurn(clock, view)
     this.stepDrums(dt, clock)
 
     if (this.me !== null) this.stepLocal(dt, clock, view)
@@ -2920,7 +2968,9 @@ export class RaidGame {
       consider(core.x, core.y, core.z)
       const head = this.boss.headPos
       consider(head.x, head.y, head.z)
-      this.weakSpots((p) => consider(p.x, p.y, p.z, 0.65))
+      // 同輝的眼睛很高，站得近的時候在畫面外面：離得比較遠也往上帶
+      const reach = this.bossInput.twins?.dawn ? 0.4 : 0.65
+      this.weakSpots((p) => consider(p.x, p.y, p.z, reach))
     }
     for (const a of this.view?.adds ?? []) consider(a.x, 1.9, a.z)
     if (!found) return
@@ -3223,7 +3273,8 @@ export class RaidGame {
         if (wave) return 'jump'
       }
     }
-    if (alert === null && tw?.dawn && clock > tw.dawn[0] && (clock < tw.dawn[0] + 2600 || clock > tw.dawn[1] - 5000)) return 'eye'
+    // 那隻眼睛不在畫面裡才講：看得到的時候這行大字會擋在它前面
+    if (alert === null && tw?.dawn && clock > tw.dawn[0] && !this.inView(this.project(this.boss.partPos(PART.core, this.v3)))) return 'eye'
     return alert
   }
 
@@ -3313,6 +3364,12 @@ export class RaidGame {
     }
   }
 
+  /** 剛投影完的那一點（`project`）看不看得到：貼著邊緣的、藏在上面那排儀表後面的不算 */
+  private inView(front: boolean): boolean {
+    const { x, y } = this.screen
+    return front && x >= MARK_PAD && x <= this.width - MARK_PAD && y >= MARK_PAD + 30 && y <= this.height - MARK_PAD
+  }
+
   private mark(i: number, kind: MarkKind, seat: number, pos: Vector3, k: number, edge: boolean): number {
     const marks = this.frameData.marks
     if (i >= marks.length) return i
@@ -3320,8 +3377,8 @@ export class RaidGame {
     let { x, y } = this.screen
     const w = this.width
     const h = this.height
-    const pad = 44
-    const inside = front && x >= pad && x <= w - pad && y >= pad + 30 && y <= h - pad
+    const pad = MARK_PAD
+    const inside = this.inView(front)
     if (!inside && !edge) return i
     const m = marks[i]
     m.on = true
@@ -3449,10 +3506,14 @@ export class RaidGame {
       if (clock >= z.t1) continue
       const left = clamp((z.t1 - clock) / Math.max(1, z.t1 - z.t0), 0, 1)
       if (z.k === 'nova') for (const s of z.safe) i = this.mark(i, 'safe', 0, this.v1.set(s[0], 3, s[1]), left, true)
-      else if (z.k === 'lamp') i = this.mark(i, 'lamp', 0, this.v1.set(z.x, 5.6, z.z), left, true)
+      else if (z.k === 'lamp') {
+        // 已經站在燈下就不用再指：標記會疊到上面的提示
+        const me = this.me === null ? null : this.seats[this.me].body
+        if (!me || Math.hypot(me.x - z.x, me.z - z.z) > z.r) i = this.mark(i, 'lamp', 0, this.v1.set(z.x, 5.6, z.z), left, true)
+      }
     }
     // 參商打得痛的地方；同輝的那隻眼睛在畫面外也要指
-    if (this.me !== null) this.weakSpots((p) => (i = this.mark(i, 'weak', 0, this.v1.copy(p), 1, tw?.dawn != null)))
+    if (this.me !== null) this.weakSpots((p) => (i = tw?.dawn ? this.mark(i, 'eye', 0, this.v1.copy(p), 1, true) : this.mark(i, 'weak', 0, this.v1.copy(p), 1, false)))
     for (const a of view.adds) {
       if (!this.adds.position(a.id, this.v1)) continue
       i = this.mark(i, 'add', 0, this.v1.setY(5.4), clamp((a.boom - clock) / Math.max(1, a.boom - a.t0), 0, 1), true)

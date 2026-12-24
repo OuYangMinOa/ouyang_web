@@ -27,8 +27,8 @@ const ALERTS = {
   run: '一直跑，別停！',
   eye: '打碎那隻眼睛！',
 } as const
-const MARK_ICON = { ally: '', down: '🕯️', safe: '🛡️', lamp: '🏮', add: '💠', dew: '💧', weak: '' } as const
-const MARK_LABEL = { ally: '', down: '', safe: '結界', lamp: '燈下', add: '星屑', dew: '', weak: '' } as const
+const MARK_ICON = { ally: '', down: '🕯️', safe: '🛡️', lamp: '🏮', add: '💠', dew: '💧', weak: '', eye: '' } as const
+const MARK_LABEL = { ally: '', down: '', safe: '結界', lamp: '燈下', add: '星屑', dew: '', weak: '', eye: '眼睛' } as const
 const KEYS = ['左鍵', 'Q', 'E', 'R']
 const MARKS = 12
 const whole = (n: number) => Math.round(n).toLocaleString('en-US')
@@ -117,6 +117,8 @@ export function Hud({
 
     let lag = 1
     let lagAt = 0
+    /** 招式提示的下緣（從畫面最上面算） */
+    let under = 0
 
     const draw = (f: HudFrame) => {
       const fighting = f.phase === 'battle' || f.phase === 'countdown'
@@ -154,6 +156,7 @@ export function Hud({
         text(atkHint, 'atkHint', b.left >= 0 ? `${ATTACKS[b.atk].hint} ${b.left.toFixed(1)} 秒` : ATTACKS[b.atk].hint)
         scale(atkFill, 'atkFill', b.atkK)
         cls(atk, 'atkCls', `raid-atk${b.atk === 'nova' || b.atk === 'night' || b.atk === 'dawn' ? ' nova' : ''}`)
+        put('under', `${atk?.className} ${b.status.some((s) => s > 0)} ${innerWidth} ${innerHeight}`, () => (under = (atk?.getBoundingClientRect().bottom ?? 0) - el.getBoundingClientRect().top))
       }
       text(clock, 'clock', f.clock < 0 ? '準備' : formatTime(f.clock))
 
@@ -237,7 +240,9 @@ export function Hud({
         const node = marks[i]
         show(node, `m${i}`, m !== undefined && m.on)
         if (!m || !m.on) continue
-        node.style.transform = `translate(${m.x.toFixed(1)}px, ${m.y.toFixed(1)}px) translate(-50%, -50%)`
+        // 要去的地方在畫面上面外頭：標記排在招式提示下面，不要躲在血條後面
+        const y = m.off ? Math.max(m.y, under + 44) : m.y
+        node.style.transform = `translate(${m.x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`
         const seat = f.seats[m.seat]
         const tone: ClassId | '' = (m.kind === 'ally' || m.kind === 'down') && seat ? seat.cls : ''
         cls(node, `mc${i}`, `raid-mark ${m.kind}${m.off ? ' off' : ''} ${tone}`)

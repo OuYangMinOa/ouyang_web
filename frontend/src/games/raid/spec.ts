@@ -253,7 +253,7 @@ export const ATTACKS: Record<AttackKind, { name: string; hint: string }> = {
   stars: { name: '三星在天', hint: '光柱走過來了，從中間鑽過去' },
   clash: { name: '日尋干戈', hint: '被鎖定的人站到祂們中間，最後一刻衝出圈' },
   night: { name: '今夕何夕', hint: '全隊擠進亮著的那盞燈下！' },
-  dawn: { name: '同輝', hint: '時間到之前打碎祂們中間那隻眼睛！' },
+  dawn: { name: '同輝', hint: '時間內打碎中間那隻眼睛！' },
 }
 
 /** 打哪一隻首領 */

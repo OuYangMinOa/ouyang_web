@@ -28,9 +28,9 @@ const SWAP_AT: f64 = 0.60;
 const NIGHT_AT: f64 = 0.25;
 pub const DAWN_AT: f64 = 0.05;
 const DAWN_BACK: f64 = 0.10;
-/// 同輝有多久（照人數）：電腦隊伍打碎它的時間量過（`dawn_time`），普通難度九成五以上來得及、困難九成；
-/// 兩張臉靠在一起要多久，這段時間打不到
-const DAWN_TIME: [f64; MAX_SEATS] = [22_000.0, 20_000.0, 19_000.0, 18_000.0];
+/// 同輝有多久（照人數；普通難度，其他的乘上 `Difficulty::pace`）：電腦隊伍平均 9～16 秒打碎（`balance` 會印），
+/// 真人的輸出大約是電腦的六成，留到剛好來得及；兩張臉靠在一起要多久，這段時間打不到
+const DAWN_TIME: [f64; MAX_SEATS] = [27_000.0, 26_000.0, 25_000.0, 24_000.0];
 const DAWN_LEAD: f64 = 1200.0;
 /// 此起彼落演多久（毫秒，不照難度變）
 const SWAP_TIME: f64 = 5600.0;
@@ -77,8 +77,7 @@ const BLADE_BACK: f64 = 1150.0;
 /// 橫掃的判定晚多久：跳起來的狀態要一點時間才送到；多久以前還在空中就算跳過了
 const BLADE_LATE: f64 = 80.0;
 const BLADE_AIR: f64 = 170.0;
-/// 三星在天：光柱多大、走多快、隔多遠
-/// 光柱走過的時候每一下多痛
+/// 三星在天：光柱走過的時候每一下多痛、多大、走多快、隔多遠
 pub const PILLAR_TICK: f64 = 13.0;
 const PILLAR_R: f64 = 3.4;
 const PILLAR_SPEED: f64 = 5.6;
@@ -128,7 +127,8 @@ impl Twins {
             stars: [star_hp; 3],
             star_hp,
             relight: 0.0,
-            open_until: 0.0,
+            // 倒數的時候時間是負的：0 的話開打之前弱點就是開的
+            open_until: f64::NEG_INFINITY,
             side: None,
             next: None,
             night_at: 0.0,
@@ -529,7 +529,7 @@ impl Raid {
                 ctx.announce(To::All, "今夕何夕：四盞燈只有一盞亮著，全隊擠進同一圈燈光裡！", "danger");
             }
             Kind::Dawn => {
-                let limit = DAWN_TIME[self.heroes.len() - 1];
+                let limit = DAWN_TIME[self.heroes.len() - 1] * self.difficulty().pace();
                 let from = clock + DAWN_LEAD;
                 if let Some(tw) = &mut self.twins {
                     tw.dawn = Some((from, from + limit));
@@ -1240,7 +1240,7 @@ pub fn blade_hits(zone: &mut Zone, heroes: &[Hero], clock: f64) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{act, at, begin, cast, hit, mixed, primary, simulate, state, tick, tick_event};
+    use super::super::tests::{Run, act, at, begin, cast, hit, mixed, primary, simulate, state, tick, tick_event};
     use super::*;
     use crate::party::{Outbox, SeatInfo, test_ctx};
 
@@ -1290,6 +1290,13 @@ mod tests {
 
     fn named<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
         events.iter().filter(|e| e["type"] == kind).collect()
+    }
+
+    #[test]
+    fn weak_points_are_shut_during_the_countdown() {
+        let (g, ..) = twins(1, 0);
+        assert_eq!(g.weak(-3000.0), (1.0, 1.5));
+        assert_eq!(g.weak(0.0), (1.0, 1.5));
     }
 
     /// 放一發普通攻擊打在 `part`，回傳扣了多少血
@@ -1678,63 +1685,6 @@ mod tests {
         }
     }
 
-    /// 調數值用：打碎同輝那隻眼要幾秒（不設時間上限）、中間掉多少血
-    /// （`cargo test --release raid::twins::tests::dawn_time -- --ignored --nocapture`）
-    #[test]
-    #[ignore]
-    fn dawn_time() {
-        let parties: [&[Class]; 7] = [
-            &[Class::Pyro],
-            &[Class::Cryo],
-            &[Class::Storm],
-            &[Class::Lumen],
-            &[Class::Pyro, Class::Lumen],
-            &[Class::Pyro, Class::Cryo, Class::Lumen],
-            &Class::ALL,
-        ];
-        for difficulty in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
-            for party in parties {
-                let mut secs: Vec<f64> = (0..200)
-                    .map(|_| {
-                        let options = Options { boss: Foe::Twins, difficulty, dummy: false };
-                        let (mut g, seats, mut rng) = begin(mixed(0, party.len()), &options);
-                        for (h, class) in g.heroes.iter_mut().zip(party) {
-                            h.set_class(*class);
-                        }
-                        g.boss.phase = 3;
-                        g.twins.as_mut().unwrap().night_at = f64::MAX;
-                        g.boss.until = 0.0;
-                        // 先打一陣子：四招的冷卻隨機錯開，再進同輝
-                        let from = rng.range(20_000.0, 40_000.0);
-                        run(&mut g, &seats, &mut rng, 0.0, from, |g, _, _| g.boss.hp = g.boss.max_hp * 0.2);
-                        g.boss.hp = g.boss.max_hp * DAWN_AT;
-                        g.watch(from);
-                        let mut t = from + 50.0;
-                        let mut start = None;
-                        while !g.finished() && t < from + 120_000.0 {
-                            tick(&mut g, &seats, &mut rng, t);
-                            if let Some(d) = &mut g.twins.as_mut().unwrap().dawn {
-                                start.get_or_insert(d.0);
-                                d.1 = f64::MAX;
-                            }
-                            if let Some(a) = &mut g.boss.atk {
-                                a.t1 = if a.kind == Kind::Dawn { f64::MAX } else { a.t1 };
-                                if a.kind == Kind::Dawn {
-                                    a.expose = Some((a.t0, f64::MAX));
-                                }
-                            }
-                            t += 50.0;
-                        }
-                        (t - start.unwrap_or(t)) / 1000.0
-                    })
-                    .collect();
-                secs.sort_by(f64::total_cmp);
-                let p = |k: usize| secs[secs.len() * k / 100];
-                println!("{difficulty:?} {party:?}: 中位 {:.1} 秒，八成 {:.1}，九成五 {:.1}", p(50), p(80), p(95));
-            }
-        }
-    }
-
     /// 調數值用：每一招平均打掉電腦多少血、一分鐘總共多少（`RAID_FOE` 沒設是巨像）
     /// （`cargo test --release raid::twins::tests::pain -- --ignored --nocapture`）
     #[test]
@@ -1787,7 +1737,7 @@ mod tests {
 
     #[test]
     fn bots_can_fight_the_twins() {
-        let (_, secs, _, phase, damage, _) = simulate(Foe::Twins, &Class::ALL, Difficulty::Easy);
+        let Run { secs, phase, damage, .. } = simulate(Foe::Twins, &Class::ALL, Difficulty::Easy);
         assert!(secs > 30.0, "{secs}");
         assert!(phase >= 2, "只打到第 {phase} 階段");
         assert!(damage.iter().all(|&d| d > 0.0), "{damage:?}");
