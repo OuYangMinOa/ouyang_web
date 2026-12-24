@@ -1,0 +1,59 @@
+/* ---- 光跡大亂鬥 ----
+   場地畫在畫布上（draw.ts，顏色是 --tr-* 和座位的 --td-p*），這裡是外框、大家的分數和道具說明 */
+
+.tr,
+.tr-board {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.tr-field {
+  --grow-min: 260px;
+  --grow-max: 760px;
+  background: var(--tr-bg);
+}
+
+/* ---- 大家的分數（其他的在 party.css 的 .party-chips） ---- */
+
+.tr-players > li {
+  transition: opacity 0.2s;
+}
+.tr-players small {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+/* ---- 規則裡的道具表 ---- */
+
+.tr-items {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tr-items > li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.tr-items > li > i {
+  flex: 0 0 30px;
+  height: 30px;
+  box-sizing: border-box;
+  border: 2.5px solid var(--accent);
+  border-radius: 50%;
+  background: var(--surface);
+  font-size: 15px;
+  font-style: normal;
+  line-height: 25px;
+  text-align: center;
+}
+.tr-items > li.me > i {
+  border-color: var(--ok);
+}
+.tr-items > li.others > i {
+  border-color: var(--danger);
+}

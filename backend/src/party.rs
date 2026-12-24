@@ -46,7 +46,7 @@
 //!    `.route("/games/<ID>/party/{code}/ws", get(party::connect::<X>))`
 //! 4. 前端用 `useParty`（`frontend/src/games/shared/useParty.ts`）和 `Party.tsx` 的大廳、聊天元件，
 //!    遊戲只要畫自己的 view、送自己的 action。
-//! 5. 規則寫單元測試；房間本身的行為這個檔案的測試和 `tests/party.rs` 測過了。
+//! 5. 規則寫單元測試，再到 `party_fuzz.rs` 加一個亂來的玩家；房間本身的行為這個檔案的測試和 `tests/party.rs` 測過了。
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},

@@ -11,11 +11,13 @@ pub mod antique;
 pub mod arena;
 pub mod auth;
 pub mod bigtwo;
+pub mod buffet;
 pub mod calendar;
 pub mod chat;
 pub mod chat_rooms;
 pub mod chinesecheckers;
 pub mod contact;
+pub mod cowcannon;
 pub mod crawlers;
 pub mod dinner;
 pub mod draw;
@@ -25,22 +27,28 @@ pub mod funcsay;
 pub mod game_monitor;
 pub mod game_settings;
 pub mod games;
+pub mod haunted;
 pub mod honeypot;
 pub mod invoice;
 pub mod justone;
 pub mod liarsdice;
 pub mod lobby;
 pub mod lunar;
+pub mod mahjong;
 pub mod mcp;
 pub mod mcp_server;
 pub mod mecha;
 pub mod michelin;
 pub mod michelin_availability;
 pub mod minesrace;
+pub mod minigolf;
 pub mod monitor;
 pub mod music;
 pub mod nav_pins;
 pub mod party;
+#[cfg(test)]
+mod party_fuzz;
+pub mod penguins;
 pub mod poker;
 pub mod prerender;
 pub mod puyo;
@@ -50,7 +58,9 @@ pub mod raid;
 pub mod registration;
 pub mod short_links;
 pub mod site_catalog;
+pub mod telepathy;
 pub mod telephone;
+pub mod tenseconds;
 pub mod tetris;
 pub mod tetris_scores;
 pub mod threads;
@@ -58,9 +68,11 @@ pub mod towerdefense;
 pub mod towerdefense_bot;
 pub mod towerdefense_field;
 pub mod towerdefense_spec;
+pub mod trails;
 pub mod undercover;
 pub mod uno;
 pub mod visits;
+pub mod waterballs;
 pub mod weather;
 pub mod webpush;
 pub mod werewolf;
@@ -126,6 +138,16 @@ pub struct AppState {
     pub werewolf: Arc<party::Parties<werewolf::Werewolf>>,
     pub chinesecheckers: Arc<party::Parties<chinesecheckers::ChineseCheckers>>,
     pub towerdefense: Arc<party::Parties<towerdefense::TowerDefense>>,
+    pub buffet: Arc<party::Parties<buffet::Buffet>>,
+    pub haunted: Arc<party::Parties<haunted::Haunted>>,
+    pub telepathy: Arc<party::Parties<telepathy::Telepathy>>,
+    pub tenseconds: Arc<party::Parties<tenseconds::TenSeconds>>,
+    pub penguins: Arc<party::Parties<penguins::Penguins>>,
+    pub cowcannon: Arc<party::Parties<cowcannon::CowCannon>>,
+    pub minigolf: Arc<party::Parties<minigolf::MiniGolf>>,
+    pub trails: Arc<party::Parties<trails::Trails>>,
+    pub waterballs: Arc<party::Parties<waterballs::WaterBalls>>,
+    pub mahjong: Arc<party::Parties<mahjong::Mahjong>>,
     /// 吃哪家：一群人投票決定吃哪一家米其林（見 dinner.rs）
     pub dinner: Arc<party::Parties<dinner::Dinner>>,
     /// 遊戲室：同一群人換著玩不同遊戲（只在記憶體裡，見 lobby.rs）
@@ -204,6 +226,16 @@ impl AppState {
             werewolf: Arc::default(),
             chinesecheckers: Arc::default(),
             towerdefense: Arc::default(),
+            buffet: Arc::default(),
+            haunted: Arc::default(),
+            telepathy: Arc::default(),
+            tenseconds: Arc::default(),
+            penguins: Arc::default(),
+            cowcannon: Arc::default(),
+            minigolf: Arc::default(),
+            trails: Arc::default(),
+            waterballs: Arc::default(),
+            mahjong: Arc::default(),
             dinner: Arc::default(),
             lobbies: Arc::default(),
             tetris_runs: Arc::default(),
@@ -360,6 +392,26 @@ pub fn router(state: AppState, static_dir: &Path) -> Router {
         .route("/games/towerdefense/spec", get(towerdefense_spec::spec))
         .route("/games/towerdefense/party", post(party::create::<towerdefense::TowerDefense>))
         .route("/games/towerdefense/party/{code}/ws", get(party::connect::<towerdefense::TowerDefense>))
+        .route("/games/buffet/party", post(party::create::<buffet::Buffet>))
+        .route("/games/buffet/party/{code}/ws", get(party::connect::<buffet::Buffet>))
+        .route("/games/haunted/party", post(party::create::<haunted::Haunted>))
+        .route("/games/haunted/party/{code}/ws", get(party::connect::<haunted::Haunted>))
+        .route("/games/telepathy/party", post(party::create::<telepathy::Telepathy>))
+        .route("/games/telepathy/party/{code}/ws", get(party::connect::<telepathy::Telepathy>))
+        .route("/games/tenseconds/party", post(party::create::<tenseconds::TenSeconds>))
+        .route("/games/tenseconds/party/{code}/ws", get(party::connect::<tenseconds::TenSeconds>))
+        .route("/games/penguins/party", post(party::create::<penguins::Penguins>))
+        .route("/games/penguins/party/{code}/ws", get(party::connect::<penguins::Penguins>))
+        .route("/games/cowcannon/party", post(party::create::<cowcannon::CowCannon>))
+        .route("/games/cowcannon/party/{code}/ws", get(party::connect::<cowcannon::CowCannon>))
+        .route("/games/minigolf/party", post(party::create::<minigolf::MiniGolf>))
+        .route("/games/minigolf/party/{code}/ws", get(party::connect::<minigolf::MiniGolf>))
+        .route("/games/trails/party", post(party::create::<trails::Trails>))
+        .route("/games/trails/party/{code}/ws", get(party::connect::<trails::Trails>))
+        .route("/games/waterballs/party", post(party::create::<waterballs::WaterBalls>))
+        .route("/games/waterballs/party/{code}/ws", get(party::connect::<waterballs::WaterBalls>))
+        .route("/games/mahjong/party", post(party::create::<mahjong::Mahjong>))
+        .route("/games/mahjong/party/{code}/ws", get(party::connect::<mahjong::Mahjong>))
         .route("/games/dinner/party", post(party::create::<dinner::Dinner>))
         .route("/games/dinner/party/{code}/ws", get(party::connect::<dinner::Dinner>))
         .route("/games/lobby", post(lobby::create))

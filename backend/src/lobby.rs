@@ -60,7 +60,7 @@ struct Game {
 }
 
 /// 遊戲室能開的遊戲；新增派對遊戲或大逃殺時記得加在這裡和 `room_table`
-const GAMES: [Game; 27] = [
+const GAMES: [Game; 37] = [
     Game { id: "undercover", name: "誰是臥底", kind: Kind::Party },
     Game { id: "bigtwo", name: "大老二", kind: Kind::Party },
     Game { id: "draw", name: "你畫我猜", kind: Kind::Party },
@@ -73,6 +73,16 @@ const GAMES: [Game; 27] = [
     Game { id: "chinesecheckers", name: "跳棋", kind: Kind::Party },
     Game { id: "contact", name: "暗號接頭", kind: Kind::Party },
     Game { id: "liarsdice", name: "吹牛骰子", kind: Kind::Party },
+    Game { id: "buffet", name: "吃不下了", kind: Kind::Party },
+    Game { id: "haunted", name: "鬼屋試膽", kind: Kind::Party },
+    Game { id: "telepathy", name: "心電感應", kind: Kind::Party },
+    Game { id: "tenseconds", name: "十秒大亂鬥", kind: Kind::Party },
+    Game { id: "penguins", name: "企鵝相撲", kind: Kind::Party },
+    Game { id: "cowcannon", name: "隔山打牛", kind: Kind::Party },
+    Game { id: "minigolf", name: "迷你高爾夫", kind: Kind::Party },
+    Game { id: "trails", name: "光跡大亂鬥", kind: Kind::Party },
+    Game { id: "waterballs", name: "水球大戰", kind: Kind::Party },
+    Game { id: "mahjong", name: "台灣麻將", kind: Kind::Party },
     Game { id: "dinner", name: "吃哪家", kind: Kind::Party },
     Game { id: "minesweeper", name: "踩地雷競速", kind: Kind::Party },
     Game { id: "racing", name: "3D 賽車", kind: Kind::Party },
@@ -628,6 +638,16 @@ fn room_table<'a>(state: &'a AppState, game: &Game) -> Option<&'a dyn RoomTable>
         "chinesecheckers" => &state.chinesecheckers,
         "contact" => &state.contact,
         "liarsdice" => &state.liarsdice,
+        "buffet" => &state.buffet,
+        "haunted" => &state.haunted,
+        "telepathy" => &state.telepathy,
+        "tenseconds" => &state.tenseconds,
+        "penguins" => &state.penguins,
+        "cowcannon" => &state.cowcannon,
+        "minigolf" => &state.minigolf,
+        "trails" => &state.trails,
+        "waterballs" => &state.waterballs,
+        "mahjong" => &state.mahjong,
         "dinner" => &state.dinner,
         "minesweeper" => &state.minesrace,
         "racing" => &state.racing,
