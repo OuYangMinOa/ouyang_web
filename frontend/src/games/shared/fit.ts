@@ -11,6 +11,7 @@
  */
 export function fitBox(box: HTMLElement | null) {
   if (!box) return
+  box.dataset.fit = ''
   const update = () => {
     const grow = box.querySelector<HTMLElement>('.fit-grow, .board-box')
     const below = box.querySelector<HTMLElement>(':scope > .fit-below')
@@ -37,4 +38,27 @@ export function fitBox(box: HTMLElement | null) {
     sizes.disconnect()
     children.disconnect()
   }
+}
+
+/**
+ * 開局時把主畫面捲進來：平常回到最上面就看得到全部；小手機、橫放時放不下，往下捲到主畫面的底
+ * （最多捲到主畫面的頂貼著網站標題列）。回傳取消的函式，可以直接當 effect 的清理。
+ */
+export function showBoard() {
+  window.scrollTo({ top: 0 })
+  const show = () => {
+    const box = document.querySelector<HTMLElement>('[data-fit]')
+    if (!box) return
+    const { top, bottom } = box.getBoundingClientRect()
+    const over = bottom + 8 - window.innerHeight
+    // 很矮的視窗（手機橫放）標題列會跟著捲走，不用留位置
+    const site = document.querySelector('.site-top')
+    const header = site && getComputedStyle(site).position === 'sticky' ? site.clientHeight : 0
+    if (over > 0) window.scrollTo({ top: Math.min(over, top - header - 4) })
+  }
+  // 開局時房間列多了按鈕會換行：標題列的高度（--game-head-h）下一格才量好，主畫面跟著變矮，再下一格才能算
+  let frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(show)
+  })
+  return () => cancelAnimationFrame(frame)
 }

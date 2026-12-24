@@ -10,6 +10,7 @@ export class Synth {
   private ctx: AudioContext | null = null
   private master: GainNode | null = null
   private volume: number
+  private hiss: AudioBuffer | null = null
 
   constructor(volume: number) {
     this.volume = volume
@@ -51,10 +52,37 @@ export class Synth {
     osc.stop(t + length + 0.02)
   }
 
+  /** 一陣雜訊（水花、爆炸、風）：`from` 到 `to` 是帶通濾波的中心，`q` 越大越像吹口哨；要先 `start` */
+  noise(from: number, to: number, at: number, length: number, volume: number, q = 0.8) {
+    const ctx = this.ctx!
+    if (!this.hiss) {
+      this.hiss = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
+      const data = this.hiss.getChannelData(0)
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+    }
+    const t = ctx.currentTime + 0.005 + at
+    const source = ctx.createBufferSource()
+    source.buffer = this.hiss
+    source.loop = true
+    const band = ctx.createBiquadFilter()
+    band.type = 'bandpass'
+    band.Q.value = q
+    band.frequency.setValueAtTime(from, t)
+    band.frequency.exponentialRampToValueAtTime(to, t + length)
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0, t)
+    gain.gain.linearRampToValueAtTime(volume, t + 0.006)
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + length)
+    source.connect(band).connect(gain).connect(this.master!)
+    source.start(t, Math.random() * 0.5)
+    source.stop(t + length + 0.02)
+  }
+
   dispose() {
     void this.ctx?.close().catch(() => {})
     this.ctx = null
     this.master = null
+    this.hiss = null
   }
 }
 
