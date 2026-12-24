@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react'
 import type { HudFrame, HudMark } from './game'
-import { ATTACKS, BOSS_NAME, CLASSES, formatTime, PHASE_NAMES, type ClassId } from './spec'
+import { ATTACKS, CLASSES, FOES, formatTime, type ClassId, type Foe } from './spec'
 
 /**
- * 對戰中的儀表：巨像的血和韌性、正在出的招、隊伍的血量、自己的血、衝刺次數、四招的冷卻、準星、
+ * 對戰中的儀表：首領的血和韌性、正在出的招、隊伍的血量、自己的血、衝刺次數、四招的冷卻、準星、
  * 「跳！」「躲進結界！」這類警告、救人的提示，還有跟著場景的標記（隊友的名字、倒下的人、安全結界）。
  * 每一格直接改 DOM，不經過 React。
  */
@@ -16,8 +16,19 @@ const STATUS = [
   { icon: '🐌', label: '遲緩' },
   { icon: '🎯', label: '雷印' },
 ]
-const ALERTS = { jump: '跳！', move: '離開紅圈！', shelter: '快躲進結界！' } as const
-const MARK_ICON = { ally: '', down: '🕯️', safe: '🛡️', add: '💠', dew: '💧' } as const
+const ALERTS = {
+  jump: '跳！',
+  move: '離開紅圈！',
+  shelter: '快躲進結界！',
+  lamp: '擠到燈下！',
+  palm: '往掌心衝！',
+  mid: '站到祂們中間！',
+  out: '衝出去！',
+  run: '一直跑，別停！',
+  eye: '打碎那隻眼睛！',
+} as const
+const MARK_ICON = { ally: '', down: '🕯️', safe: '🛡️', lamp: '🏮', add: '💠', dew: '💧', weak: '' } as const
+const MARK_LABEL = { ally: '', down: '', safe: '結界', lamp: '燈下', add: '星屑', dew: '', weak: '' } as const
 const KEYS = ['左鍵', 'Q', 'E', 'R']
 const MARKS = 12
 const whole = (n: number) => Math.round(n).toLocaleString('en-US')
@@ -25,6 +36,7 @@ const whole = (n: number) => Math.round(n).toLocaleString('en-US')
 export function Hud({
   register,
   names,
+  foe,
   touch,
   watching,
   dummy,
@@ -32,13 +44,16 @@ export function Hud({
   /** 登記每一格要呼叫的函式 */
   register: (draw: ((f: HudFrame) => void) | null) => void
   names: string[]
+  /** 打的是哪一隻 */
+  foe: Foe
   touch: boolean
   /** 觀戰中（沒有自己的角色） */
   watching: boolean
-  /** 木樁練習：右上多一塊自己打了多少的統計，巨像的階段那一格改寫「木樁」 */
+  /** 木樁練習：右上多一塊自己打了多少的統計，首領的階段那一格改寫「木樁」 */
   dummy: boolean
 }) {
   const root = useRef<HTMLDivElement>(null)
+  const def = FOES[foe]
   const namesRef = useRef(names)
   useEffect(() => {
     namesRef.current = names
@@ -58,6 +73,8 @@ export function Hud({
     const staggerFill = q('.raid-stagger > i')
     const staggerText = q('.raid-stagger > span')
     const statuses = all('.raid-status > span')
+    const stars = q('.raid-stars')
+    const starFills = all('.raid-stars b')
     const atk = q('.raid-atk')
     const atkName = q('.raid-atk strong')
     const atkHint = q('.raid-atk span')
@@ -115,11 +132,17 @@ export function Hud({
       scale(bossHp, 'bossHp', hp)
       scale(bossLag, 'bossLag', lag)
       text(bossText, 'bossText', `${Math.ceil(hp * 100)}%`)
-      text(bossPhase, 'bossPhase', dummy ? '木樁' : (PHASE_NAMES[b.phase - 1] ?? ''))
+      text(bossPhase, 'bossPhase', dummy ? '木樁' : (def.phases[b.phase - 1] ?? ''))
       cls(boss, 'boss', `raid-boss p${b.phase}${b.immune ? ' immune' : ''}${b.exposed ? ' exposed' : ''}${b.staggerLeft > 0 ? ' staggered' : ''}`)
       scale(staggerFill, 'stagger', b.staggerLeft > 0 ? b.staggerLeft / 6.5 : b.stagger / Math.max(1, b.staggerMax))
-      text(staggerText, 'staggerText', b.staggerLeft > 0 ? `癱瘓中 ${b.staggerLeft.toFixed(1)}` : b.exposed ? '核心露出來了！' : b.immune ? '無法傷害' : '韌性')
+      text(staggerText, 'staggerText', b.staggerLeft > 0 ? `${def.stagger[2]} ${b.staggerLeft.toFixed(1)}` : b.open !== '' ? b.open : b.immune ? '無法傷害' : '韌性')
       cls(stagger, 'staggerCls', `raid-stagger${b.staggerLeft > 0 ? ' broken' : ''}`)
+      // 參環上的三顆星：碎了的是空的；打得痛的時候亮起來
+      show(stars, 'stars', b.stars !== null)
+      if (b.stars) {
+        cls(stars, 'starsCls', `raid-stars${b.starsOpen ? ' open' : ''}`)
+        for (let i = 0; i < starFills.length; i++) put(`star${i}`, Math.max(0, Math.min(1, b.stars[i] ?? 0)).toFixed(2), (v) => (starFills[i].style.transform = `scale(${v})`))
+      }
       for (let i = 0; i < statuses.length; i++) {
         const left = b.status[i]
         show(statuses[i], `st${i}`, left > 0)
@@ -128,9 +151,9 @@ export function Hud({
       show(atk, 'atk', b.atk !== null)
       if (b.atk) {
         text(atkName, 'atkName', ATTACKS[b.atk].name)
-        text(atkHint, 'atkHint', ATTACKS[b.atk].hint)
+        text(atkHint, 'atkHint', b.left >= 0 ? `${ATTACKS[b.atk].hint} ${b.left.toFixed(1)} 秒` : ATTACKS[b.atk].hint)
         scale(atkFill, 'atkFill', b.atkK)
-        cls(atk, 'atkCls', `raid-atk${b.atk === 'nova' ? ' nova' : ''}`)
+        cls(atk, 'atkCls', `raid-atk${b.atk === 'nova' || b.atk === 'night' || b.atk === 'dawn' ? ' nova' : ''}`)
       }
       text(clock, 'clock', f.clock < 0 ? '準備' : formatTime(f.clock))
 
@@ -218,7 +241,7 @@ export function Hud({
         const seat = f.seats[m.seat]
         const tone: ClassId | '' = (m.kind === 'ally' || m.kind === 'down') && seat ? seat.cls : ''
         cls(node, `mc${i}`, `raid-mark ${m.kind}${m.off ? ' off' : ''} ${tone}`)
-        const label = m.kind === 'ally' || m.kind === 'down' ? (namesRef.current[m.seat] ?? '') : m.kind === 'safe' ? '結界' : m.kind === 'add' ? '星屑' : ''
+        const label = m.kind === 'ally' || m.kind === 'down' ? (namesRef.current[m.seat] ?? '') : MARK_LABEL[m.kind]
         text(node.querySelector('.raid-mark-icon'), `mi${i}`, MARK_ICON[m.kind])
         text(node.querySelector('.raid-mark-name'), `mn${i}`, m.off && m.kind === 'ally' ? '' : label)
         scale(node.querySelector('.raid-mark-bar > i'), `mk${i}`, m.k)
@@ -228,22 +251,30 @@ export function Hud({
     }
     register(draw)
     return () => register(null)
-  }, [register, touch, dummy])
+  }, [register, touch, dummy, def])
 
   return (
     <div className={`raid-hud${watching ? ' watching' : ''}`} ref={root} hidden aria-hidden="true">
       <div className="raid-boss p1">
         <div className="raid-boss-head">
-          <strong>{BOSS_NAME}</strong>
+          <strong>{def.name}</strong>
           <span className="raid-boss-phase" />
+          <span className="raid-stars" hidden>
+            {[0, 1, 2].map((i) => (
+              <i key={i}>
+                <b />
+              </i>
+            ))}
+          </span>
           <span className="raid-boss-num" />
           <span className="raid-time" />
         </div>
         <div className="raid-boss-hp">
           <b />
           <i />
-          <em style={{ left: '33%' }} />
-          <em style={{ left: '66%' }} />
+          {def.ticks.map((k) => (
+            <em key={k} style={{ left: `${k * 100}%` }} />
+          ))}
         </div>
         <div className="raid-stagger">
           <i />

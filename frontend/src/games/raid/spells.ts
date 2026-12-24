@@ -8,7 +8,7 @@
 // 飛的時候後面有拖尾（fx.ts 的光帶），打中時的爆炸在 vfx.ts。
 import { AdditiveBlending, Color, Group, Mesh, Sprite, SpriteMaterial, Vector3, type BufferGeometry, type Material, type Scene, type ShaderMaterial } from 'three'
 import { MATE, type RaidAudio } from './audio'
-import type { Boss } from './boss'
+import type { Body } from './body'
 import { rand, type Fx, type Trail } from './fx'
 import { theMagic } from './magic'
 import type { Post } from './post'
@@ -50,7 +50,7 @@ type Shot = {
 
 /** 找目標用的：boss、星屑 */
 export type Targets = {
-  boss: () => Boss | null
+  boss: () => Body | null
   adds: Adds
 }
 

@@ -22,8 +22,9 @@ import {
   type Object3D,
   type Scene,
 } from 'three'
+import type { Body, BossInput } from './body'
 import { FINGERS, PETALS, RINGS, ROBES, unpack, type Colossus } from './colossus'
-import { clamp, wrapAngle, type BossAttack, type Zone } from './online'
+import { clamp, wrapAngle, type BossAttack } from './online'
 import { CORE_Y, HEAD_Y, PART } from './spec'
 
 /** 每個階段能量的顏色（金、藍白、緋紅）、鏡頭這一側的補光、裂開多少 */
@@ -163,26 +164,6 @@ type Hand = {
 type Sway = { node: Object3D; pos: Vector3; rest: Quaternion; a: number }
 type Piece = { object: Object3D; v: Vector3; w: Vector3; floor: number }
 
-export type BossInput = {
-  /** 比賽時間（毫秒） */
-  clock: number
-  /** 伺服器說的面向 */
-  yaw: number
-  phase: number
-  exposed: boolean
-  staggered: boolean
-  immune: boolean
-  atk: BossAttack | null
-  zones: Zone[]
-  /** 甦醒了多少（0 還在沉睡、1 完全醒了） */
-  awake: number
-  /** 被打倒後過了幾秒（還活著是 -1） */
-  dead: number
-  /** 吼叫（開打、換階段）：負的是雙手往胸口收、正的是兩手甩開、仰頭（-1～1）；正在出招的話招式優先 */
-  roar: number
-  chilled: boolean
-}
-
 const ease = (t: number) => {
   t = clamp(t, 0, 1)
   return t * t * (3 - 2 * t)
@@ -205,7 +186,8 @@ const GRIP = [1.32, 1.5, 1.05]
 /** 三圈環平常各歪多少（不會掃到頭和下襬） */
 const TILT = [0.34, -0.5, 0.6, 0.26]
 
-export class Boss {
+export class Boss implements Body {
+  readonly bulk = 3.7
   readonly group = new Group()
   /** 現在的面向（畫面上的，慢慢轉向伺服器說的） */
   yaw = Math.PI

@@ -276,6 +276,7 @@ const skyFragment = /* glsl */ `
   uniform float uEclipse;
   uniform float uDim;
   uniform float uTime;
+  uniform float uHalf;
   uniform sampler2D tFront;
   uniform sampler2D tBack;
   uniform sampler2D tVeil;
@@ -385,6 +386,11 @@ const skyFragment = /* glsl */ `
       col = mix( col, mix( far.rgb, uHorizon, mist * 0.95 ), far.a * 0.92 );
       vec4 close = bank( tFront, at + vec2( drift * 0.02, 0.0 ), light, to * 0.022, near, 0.0 );
       col = mix( col, mix( close.rgb, uHorizon, mist * 0.95 ), close.a );
+    }
+    // 參商一起在天上：左半邊被火映紅、右半邊是冰的藍，中間一道彎彎曲曲的交界
+    if ( uHalf > 0.001 ) {
+      float side = smoothstep( -0.3, 0.3, d.x + 0.1 * sin( h * 5.0 ) + 0.05 * sin( h * 13.0 + d.z * 3.0 ) );
+      col *= mix( vec3( 1.0 ), mix( vec3( 1.62, 0.66, 0.42 ), vec3( 0.42, 0.86, 1.6 ), side ), uHalf );
     }
     // 透明度告訴後製「這裡不要暈開」：日蝕的圓盤才會是黑的，不會被旁邊的日冕糊成橘色
     gl_FragColor = vec4( col * uDim, 1.0 - disc * uEclipse );
@@ -545,6 +551,7 @@ export class Sky {
         uEclipse: { value: 0 },
         uDim: { value: 1 },
         uTime: { value: 0 },
+        uHalf: { value: 0 },
         tFront: bake(false, banks),
         tBack: bake(true, banks / 2),
         tVeil: keep(drawTexture(renderer, veilFragment, 768, 768)),
@@ -561,9 +568,10 @@ export class Sky {
     this.mesh.renderOrder = 1
   }
 
-  /** `dim` 是整片天空的亮度（「蝕」詠唱時變暗） */
-  update(time: number, stars: number, aurora: number, eclipse: number, dim: number) {
+  /** `half` 是左紅右藍分得多開；`dim` 是整片天空的亮度（「蝕」詠唱時變暗） */
+  update(time: number, stars: number, aurora: number, eclipse: number, half: number, dim: number) {
     const u = this.material.uniforms
+    u.uHalf.value = half
     u.uTime.value = time
     u.uStars.value = stars
     u.uAurora.value = aurora

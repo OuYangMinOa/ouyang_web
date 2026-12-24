@@ -35,7 +35,7 @@ import {
   type WebGLRenderer,
 } from 'three'
 import type { RaidAudio } from './audio'
-import type { Boss } from './boss'
+import type { Body } from './body'
 import { Beam, rand, type Fx, type Trail } from './fx'
 import { clamp, type Add, type Field, type FieldKind, type Zone } from './online'
 import type { Post } from './post'
@@ -351,7 +351,7 @@ const barFragment = /* glsl */ `
 `
 
 /** 立體特效共用的形狀和材質工廠 */
-class Kit {
+export class Kit {
   readonly dome = new SphereGeometry(1, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2)
   readonly tube: CylinderGeometry
   readonly gem = new OctahedronGeometry(1, 0)
@@ -375,6 +375,7 @@ class Kit {
       set = [magmaMaterial(pal, heading), cometMaterial(pal, { heat: 1.16, hollow: 0.35, rag: 1.5, near: [3, 14] }), cometMaterial(pal, { heat: 1.3, hollow: 0.1, rag: 1.25, near: [3, 14] })]
       this.fires.set(pal, set)
     }
+    ;(set[0].uniforms.uHeading.value as Vector3).copy(heading).normalize()
     const node = new Group()
     const rock = new Mesh(theMagic().props.meteor, set[0])
     rock.scale.setScalar(size)
@@ -471,13 +472,13 @@ function healthBar(color: number): ShaderMaterial {
   })
 }
 
-function setAlpha(mesh: Mesh, alpha: number, time: number) {
+export function setAlpha(mesh: Mesh, alpha: number, time: number) {
   const u = (mesh.material as ShaderMaterial).uniforms
   u.uAlpha.value = alpha
   u.uTime.value = time
 }
 
-function drop(mesh: Mesh) {
+export function drop(mesh: Mesh) {
   ;(mesh.material as ShaderMaterial).dispose()
   mesh.removeFromParent()
 }
@@ -610,10 +611,25 @@ const VAJRA_DROP = 0.72
 const VAJRA_PATH = [TEMPEST_ORB + 2, 37, HEAD_Y + 2.6 + 5 * VAJRA_SIZE]
 const VAJRA_BURN = 0.7
 /** 離得越遠，畫面的反應越小（0～1） */
-const nearness = (fx: Fx, at: Vector3, reach: number) => 1 / (1 + at.distanceTo(fx.listener) / reach)
+export const nearness = (fx: Fx, at: Vector3, reach: number) => 1 / (1 + at.distanceTo(fx.listener) / reach)
+
+/** 查一區是哪一招放的、用哪隻手、什麼時候開始、拉長幾倍 */
+export type AttackInfo = { kind: AttackKind; hand: number; t0: number; w: number; yaw: number }
+/** 首領的招式畫在場上的樣子：巨像的是 `Hazards`、參商的是 `TwinHazards`（`twinzones.ts`） */
+export interface Perils {
+  /** 光束有多強（0～1，給嗡嗡聲用） */
+  readonly humming: number
+  /** 整個場地炸開的那一刻（整個畫面白一下） */
+  onNova: (() => void) | null
+  sync(zones: Zone[], info: (attack: number) => AttackInfo | null, clock: number): void
+  clear(): void
+  cancel(clock: number): void
+  update(clock: number, dt: number, time: number, boss: Body | null): void
+  dispose(): void
+}
 
 /** boss 的招式：預告和打下去的特效 */
-export class Hazards {
+export class Hazards implements Perils {
   /** 危險區的顏色 */
   readonly danger = new Color(0xff3a1c)
   /** 「蝕」炸開的那一刻（整個畫面白一下） */
@@ -642,7 +658,7 @@ export class Hazards {
   }
 
   /** 收到新的 view：沒看過的預告區做出來；`info` 查這一區是哪一招放的、用哪隻手 */
-  sync(zones: Zone[], info: (attack: number) => { kind: AttackKind; hand: number } | null, clock: number) {
+  sync(zones: Zone[], info: (attack: number) => AttackInfo | null, clock: number) {
     for (const zone of zones) {
       const old = this.live.get(zone.id)
       if (old) {
@@ -768,7 +784,7 @@ export class Hazards {
     for (const v of [...this.live.values()]) if (clock < v.zone.t1 || v.zone.k === 'beam' || v.zone.k === 'spokes') this.remove(v)
   }
 
-  update(clock: number, dt: number, time: number, boss: Boss | null) {
+  update(clock: number, dt: number, time: number, boss: Body | null) {
     const fx = this.fx
     const vfx = this.vfx
     this.kit.tick(time)
@@ -1028,7 +1044,7 @@ export class Hazards {
   }
 
   /** 打下去的那一刻 */
-  private fire(v: ZoneVis, boss: Boss | null) {
+  private fire(v: ZoneVis, boss: Body | null) {
     const fx = this.fx
     const vfx = this.vfx
     const post = this.post
@@ -1565,7 +1581,7 @@ export class Fields {
    * 聖裁貫穿巨像的那一下：槍從這一邊插進去、從另一邊穿出來，一道光順著槍的方向從背後噴出去、炸在後面的地上；
    * 核心炸開一朵聖光，和槍垂直劃開一道橫的光（合起來是一個斜的十字），兩圈牆往外推，最後周圍一圈光柱一根接一根落下來
    */
-  private pierce(v: FieldVis, l: Lance, boss: Boss | null) {
+  private pierce(v: FieldVis, l: Lance, boss: Body | null) {
     l.struck = true
     const fx = this.fx
     const vfx = this.vfx
@@ -1662,7 +1678,7 @@ export class Fields {
   }
 
   /** 時間到了、收掉的那一下 */
-  private finale(v: FieldVis, boss: Boss | null) {
+  private finale(v: FieldVis, boss: Body | null) {
     const fx = this.fx
     const vfx = this.vfx
     const f = v.field
@@ -1711,7 +1727,7 @@ export class Fields {
   }
 
   /** 聖裁的光槍插著的時候，傷口一下一下往外盪光（第 `n` 下，越來越弱） */
-  private pulse(v: FieldVis, l: Lance, n: number, boss: Boss | null) {
+  private pulse(v: FieldVis, l: Lance, n: number, boss: Body | null) {
     const fx = this.fx
     const vfx = this.vfx
     const f = v.field
@@ -1732,7 +1748,7 @@ export class Fields {
   }
 
   /** 聖裁的光槍燒完的那一下：巨像身上最後炸開一朵聖光，一道光柱、一圈光往外推 */
-  private spend(v: FieldVis, l: Lance, boss: Boss | null) {
+  private spend(v: FieldVis, l: Lance, boss: Body | null) {
     l.spent = true
     const fx = this.fx
     const vfx = this.vfx
@@ -1760,7 +1776,7 @@ export class Fields {
    * 火柱從天上砸下來、一路穿過那幾層法陣（1），砸到地上的那一刻伺服器扣血（`slam`，之後是 2）：一圈火牆把巨像圍起來，
    * 三條火龍繞著牠轉，圈裡的火舌、火柱一直竄，牠身上一直燒，整個場地到處著火、畫面邊緣燒起來；伺服器每半秒燒一下，牠身上就炸一團火
    */
-  private inferno(v: FieldVis, clock: number, time: number, boss: Boss | null) {
+  private inferno(v: FieldVis, clock: number, time: number, boss: Body | null) {
     const fx = this.fx
     const vfx = this.vfx
     const post = this.post
@@ -1938,7 +1954,7 @@ export class Fields {
   }
 
   /** 焚天的火柱砸到地上（伺服器扣血的那一刻）：一顆貼地的火球炸開、兩道火牆往外推，整個畫面重重一震 */
-  private slam(v: FieldVis, clock: number, boss: Boss | null) {
+  private slam(v: FieldVis, clock: number, boss: Body | null) {
     const fx = this.fx
     const vfx = this.vfx
     const post = this.post
@@ -2007,7 +2023,7 @@ export class Fields {
   }
 
   /** 焚天每半秒燒一下（伺服器扣血的那一刻）：巨像身上炸一團火，地上一圈火光往外盪 */
-  private burn(v: FieldVis, boss: Boss | null) {
+  private burn(v: FieldVis, boss: Body | null) {
     const fx = this.fx
     const vfx = this.vfx
     const f = v.field
@@ -2087,7 +2103,7 @@ export class Fields {
   }
 
   /** 永冬的冰劍：照排好的時間一把一把出現、往後拉、刺進去，插在巨像身上（跟著牠動）一直到暴風雪收掉 */
-  private swords(v: FieldVis, clock: number, dt: number, time: number, boss: Boss | null) {
+  private swords(v: FieldVis, clock: number, dt: number, time: number, boss: Body | null) {
     const f = v.field
     const vfx = this.vfx
     const core = boss ? boss.core : tmpC.set(f.x, CORE_Y, f.z)
@@ -2148,7 +2164,7 @@ export class Fields {
   }
 
   /** 一把冰劍插進巨像（伺服器扣血的那一刻）：插進去的地方炸開一叢冰晶，一聲「鏘」；最後那把巨劍是整個畫面重重一震 */
-  private stab(v: FieldVis, b: Blade, tip: Vector3, boss: Boss | null) {
+  private stab(v: FieldVis, b: Blade, tip: Vector3, boss: Body | null) {
     const fx = this.fx
     const vfx = this.vfx
     const post = this.post
@@ -2216,7 +2232,7 @@ export class Fields {
    * 萬雷（照伺服器的時間演）：每 0.25 秒一道雷劈在巨像身上，一道比一道大；最後半秒天上的電全部往巨像頭上聚、越來越暗（`stage` 1），
    * 收掉的那一刻劈下最大的一道（`lastBolt`），之後留一根慢慢散掉的光柱，地上、牠身上的電還在亂竄（2）
    */
-  private tempest(v: FieldVis, clock: number, dt: number, time: number, boss: Boss | null) {
+  private tempest(v: FieldVis, clock: number, dt: number, time: number, boss: Body | null) {
     const fx = this.fx
     const vfx = this.vfx
     const post = this.post
@@ -2315,7 +2331,7 @@ export class Fields {
   }
 
   /** 萬雷照時間劈下來的一道（`k` 0～1：第幾道，越後面越大） */
-  private strike(v: FieldVis, k: number, boss: Boss) {
+  private strike(v: FieldVis, k: number, boss: Body) {
     const vfx = this.vfx
     const f = v.field
     const to = boss.randomPoint(tmpA)
@@ -2331,7 +2347,7 @@ export class Fields {
   }
 
   /** 萬雷最後那一道：從聚在巨像頭上的那團電直直劈穿牠、劈進地裡；很粗，閃很久，整個場地都在跳電 */
-  private lastBolt(v: FieldVis, boss: Boss | null) {
+  private lastBolt(v: FieldVis, boss: Body | null) {
     if (v.stage >= 2) return
     v.stage = 2
     v.tick4 = 0
@@ -2395,7 +2411,7 @@ export class Fields {
     this.audio.boom(head, 2.8, 'storm')
   }
 
-  update(clock: number, dt: number, time: number, boss: Boss | null) {
+  update(clock: number, dt: number, time: number, boss: Body | null) {
     const fx = this.fx
     const vfx = this.vfx
     this.kit.tick(time)
@@ -2879,7 +2895,7 @@ export class Adds {
   }
 
   /** 時間到爆炸了：炸開，一團光飛回 boss 身上 */
-  boom(ids: number[], boss: Boss | null) {
+  boom(ids: number[], boss: Body | null) {
     for (const id of ids) {
       const v = this.live.get(id)
       if (!v) continue
@@ -2934,7 +2950,7 @@ export class Adds {
     return id
   }
 
-  update(clock: number, dt: number, time: number, camera: Camera, boss: Boss | null) {
+  update(clock: number, dt: number, time: number, camera: Camera, boss: Body | null) {
     for (const v of this.live.values()) {
       const a = v.add
       const born = clamp((clock - a.t0) / 700, 0, 1)

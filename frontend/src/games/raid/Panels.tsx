@@ -1,11 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { ChatBox, Countdown, PartyEntry, PartyHeader, PartyLobby, PartyNotice } from '../shared/Party'
 import { load, save } from '../shared/storage'
 import { Segmented } from '../shared/ui'
 import type { Party } from '../shared/useParty'
 import { CAM_MAX, CAM_MIN, type QualitySetting } from './game'
 import { seatName, type RaidParty, type RaidView } from './online'
-import { BOSS_NAME, CLASS_IDS, CLASSES, DIFFICULTIES, formatTime, PHASE_NAMES, QUALITIES, type ClassId, type Reach } from './spec'
+import { CLASS_IDS, CLASSES, DIFFICULTIES, FOE_IDS, FOES, formatTime, QUALITIES, type ClassId, type Foe, type Reach } from './spec'
 
 /** 選單、選流派、記分板、結算、對戰中的選單（連線和開局在 index.tsx） */
 
@@ -23,18 +23,41 @@ function Notice({ party }: { party: RaidRoom }) {
 }
 
 const DIFFICULTY_NOTE = {
-  easy: '巨像的血比較少、出招慢、傷害低；倒下後魂火會讓你自己站起來 2 次（單人 3 次）。',
+  easy: '首領的血比較少、出招慢、傷害低；倒下後魂火會讓你自己站起來 2 次（單人 3 次）。',
   normal: '標準的強度；魂火 1 次（單人 2 次）。',
-  hard: '巨像的血更多、出招更快、傷害更高，還會多出幾招；多人時沒有魂火，倒下只能靠隊友救（單人 1 次）。',
+  hard: '首領的血更多、出招更快、傷害更高，還會多出幾招；多人時沒有魂火，倒下只能靠隊友救（單人 1 次）。',
 } as const
 
 const MODES: { value: 'raid' | 'dummy'; label: string }[] = [
   { value: 'raid', label: '討伐' },
   { value: 'dummy', label: '木樁練習' },
 ]
-const DUMMY_NOTE = '拿來試招式：巨像不會出招也打不死，血打完會補滿。開打後還能換流派、把冷卻歸零，畫面上會算你打了多少。這一局不會自己結束，房主從選單結束練習。'
+const DUMMY_NOTE = '拿來試招式：首領不會出招也打不死，血打完會補滿。開打後還能換流派、把冷卻歸零，畫面上會算你打了多少。這一局不會自己結束，房主從選單結束練習。'
 
-/** 房主選模式和難度；其他人看得到但不能改 */
+/** 挑一隻首領：一隻一張卡片 */
+function FoePick({ value, onChange, disabled }: { value: Foe; onChange: (foe: Foe) => void; disabled?: boolean }) {
+  const id = useId()
+  return (
+    <div className="raid-foes-field">
+      <span className="segmented-label" id={id}>
+        首領
+      </span>
+      <div className="raid-foes" role="radiogroup" aria-labelledby={id}>
+        {FOE_IDS.map((foe) => (
+          <button key={foe} type="button" role="radio" aria-checked={foe === value} className={`raid-foe ${foe}${foe === value ? ' active' : ''}`} disabled={disabled} onClick={() => onChange(foe)}>
+            <span className="raid-foe-icon" aria-hidden="true">
+              {FOES[foe].icon}
+            </span>
+            <strong>{FOES[foe].name}</strong>
+            <small>{FOES[foe].blurb}</small>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** 房主選首領、模式和難度；其他人看得到但不能改 */
 function Options({ party }: { party: RaidRoom }) {
   const room = party.room
   if (!room) return null
@@ -42,6 +65,7 @@ function Options({ party }: { party: RaidRoom }) {
   const locked = !party.isHost || room.phase === 'playing'
   return (
     <>
+      <FoePick value={options.boss} onChange={(boss) => party.setOptions({ ...options, boss })} disabled={locked} />
       <Segmented
         label="模式"
         value={options.dummy ? 'dummy' : 'raid'}
@@ -63,7 +87,7 @@ function Options({ party }: { party: RaidRoom }) {
           <p className="muted raid-help">{DIFFICULTY_NOTE[options.difficulty]}</p>
         </>
       )}
-      {!party.isHost && <p className="muted raid-help">模式和難度由房主決定。</p>}
+      {!party.isHost && <p className="muted raid-help">首領、模式和難度由房主決定。</p>}
     </>
   )
 }
@@ -82,17 +106,17 @@ function reachText(reach: Reach): string {
     case 'blink':
       return `往前 ${reach.range} 公尺`
     case 'boss':
-      return '鎖定巨像，站哪裡都放得到'
+      return '鎖定首領，站哪裡都放得到'
   }
 }
 
-/** 示意圖上自己站在巨像下面幾公尺的地方、巨像的身體多大、放在地上的招式畫在哪（巨像靠自己這一邊的腳邊） */
+/** 示意圖上自己站在首領下面幾公尺的地方、首領的身體多大、放在地上的招式畫在哪（首領靠自己這一邊的腳邊） */
 const MAP_ME = 26
 const MAP_BOSS = 6
 const MAP_SPOT = 8
 
 /**
- * 一招打得到哪裡的小圖：從正上方往下看，單位是公尺。巨像在上面、自己（箭頭）在下面，
+ * 一招打得到哪裡的小圖：從正上方往下看，單位是公尺。首領在上面、自己（箭頭）在下面，
  * 有顏色的是這一招的範圍，虛線是最遠放得到哪裡，淡淡的細線是離自己 10、20、30 公尺的圈。
  * 意思已經寫在旁邊那一句話裡，所以不念給螢幕閱讀器聽
  */
@@ -171,33 +195,36 @@ export function ClassCard({ cls, touch }: { cls: ClassId; touch: boolean }) {
           </li>
         ))}
       </ul>
-      <p className="muted raid-reach-note">小圖是從上往下看：灰色的圓是巨像、箭頭是你，有顏色的是這一招打得到的範圍，虛線是最遠放得到哪裡；細線一圈 10 公尺。</p>
+      <p className="muted raid-reach-note">小圖是從上往下看：灰色的圓是首領、箭頭是你，有顏色的是這一招打得到的範圍，虛線是最遠放得到哪裡；細線一圈 10 公尺。</p>
     </div>
   )
 }
 
 /** 操作說明和玩法 */
-function ControlsHelp({ touch }: { touch: boolean }) {
+function ControlsHelp({ touch, foe }: { touch: boolean; foe: Foe }) {
   return (
     <div className="raid-help">
       <p>
         {touch
-          ? '左下拖曳移動，右半邊拖曳瞄準，兩根手指在右半邊縮放可以把鏡頭拉近拉遠。按住右下最大的那顆施法（按著也能拖曳瞄準，準星會往巨像靠過去一點），旁邊是另外三招（每一招都是大招，各有各的冷卻，開場就能放）；「衝刺」可以穿過攻擊（最多存三次），放大招的那一秒也打不到你，「跳」在空中還能再跳一次。隊友倒下時靠過去按住「救人」。'
+          ? '左下拖曳移動，右半邊拖曳瞄準，兩根手指在右半邊縮放可以把鏡頭拉近拉遠。按住右下最大的那顆施法（按著也能拖曳瞄準，準星會往首領靠過去一點），旁邊是另外三招（每一招都是大招，各有各的冷卻，開場就能放）；「衝刺」可以穿過攻擊（最多存三次），放大招的那一秒也打不到你，「跳」在空中還能再跳一次。隊友倒下時靠過去按住「救人」。'
           : 'WASD 移動、滑鼠瞄準、按住左鍵施法、Q／E／R 放另外三招（每一招都是大招，各有各的冷卻，開場就能放）。Shift 或右鍵衝刺：衝的瞬間打不到你，最多存三次；R 的大招放下去的那一秒也打不到你；空白鍵跳，空中再按一次二段跳。滾輪把鏡頭拉近拉遠。隊友倒下時靠過去按住 F 把他救起來。Tab 看戰況、Esc 叫出選單，也可以接遊戲手把。'}
       </p>
       <p>
-        紅色的區域是巨像接下來要打的地方：圈圈填滿的那一刻打下去。往外擴的震波要跳過去，掃過來的光束和光柱用衝刺穿過去。
-        把<strong>韌性</strong>打滿巨像會癱瘓幾秒，這時候傷害最高；它放「天光」時胸口的<strong>核心</strong>會露出來，打核心和頭的傷害比較高。
+        紅色的區域是首領接下來要打的地方：圈圈填滿的那一刻打下去。往外擴的震波要跳過去，掃過來的光束和光柱用衝刺穿過去。
+        把<strong>韌性</strong>打滿，首領會有幾秒動不了，這時候傷害最高；身上的<strong>弱點</strong>亮起來的時候，打那裡的傷害也高很多。
       </p>
       <p>
-        不同元素先後打在巨像身上會引發<strong>元素反應</strong>：火和霜是「融解」「蒸發」（那一下傷害高很多）、火和雷是「超載」、霜和雷是「超導」（之後幾秒大家的傷害都變高）或「碎冰」（韌性掉很多），光打在帶著元素的巨像上是「共鳴」（全隊回一點血）。和不同流派的朋友一起打傷害高很多。
+        <strong>{FOES[foe].name}</strong>：{FOES[foe].tips}
+      </p>
+      <p>
+        不同元素先後打在首領身上會引發<strong>元素反應</strong>：火和霜是「融解」「蒸發」（那一下傷害高很多）、火和雷是「超載」、霜和雷是「超導」（之後幾秒大家的傷害都變高）或「碎冰」（韌性掉很多），光打在帶著元素的首領上是「共鳴」（全隊回一點血）。和不同流派的朋友一起打傷害高很多。
       </p>
     </div>
   )
 }
 
 /** 選單上的流派介紹：四個切換著看，加上操作說明 */
-function ClassGuide({ touch }: { touch: boolean }) {
+function ClassGuide({ touch, foe }: { touch: boolean; foe: Foe }) {
   const [cls, setCls] = useState<ClassId>('pyro')
   return (
     <section className="raid-guide">
@@ -205,7 +232,7 @@ function ClassGuide({ touch }: { touch: boolean }) {
       <ClassCard cls={cls} touch={touch} />
       <details className="raid-details">
         <summary>怎麼玩</summary>
-        <ControlsHelp touch={touch} />
+        <ControlsHelp touch={touch} foe={foe} />
       </details>
     </section>
   )
@@ -242,7 +269,7 @@ export function DummyTools({ cls, touch, onClass, onReset }: { cls: ClassId; tou
         冷卻歸零{!touch && '（T）'}
       </button>
       <p className="muted raid-help">
-        巨像不會出招也打不死；右上角算的是你這一輪打了多少，停手 5 秒後的下一下從頭算。
+        首領不會出招也打不死；右上角算的是你這一輪打了多少，停手 5 秒後的下一下從頭算。
         {!touch && '不開選單也可以按 1～4 換流派、T 把冷卻歸零。'}
       </p>
     </>
@@ -253,11 +280,18 @@ export function DummyTools({ cls, touch, onClass, onReset }: { cls: ClassId; tou
 export function OnlineMenu({
   party,
   touch,
+  foe,
+  onFoe,
+  onCreate,
   onWatch,
   onPractice,
 }: {
   party: RaidRoom
   touch: boolean
+  /** 還沒進房間時先挑好的首領：開房間、馬上開打都照這個 */
+  foe: Foe
+  onFoe: (foe: Foe) => void
+  onCreate: () => Promise<void>
   onWatch: () => void
   /** 馬上開打：帶幾個電腦隊友、是不是木樁練習 */
   onPractice: (bots: number, dummy?: boolean) => void
@@ -265,10 +299,11 @@ export function OnlineMenu({
   if (!party.code) {
     return (
       <>
-        <PartyEntry party={party}>
+        <PartyEntry party={{ ...party, create: onCreate }}>
           <p className="raid-help">
-            飄在雲海上的星穹祭壇，沉睡的{BOSS_NAME}醒了。1～4 個人一起把它打倒：開一個房間把連結傳給朋友，人不夠可以加電腦隊友，也可以自己一個人挑戰。
+            飄在雲海上的星穹祭壇，沉睡的星君醒了。1～4 個人一起挑一隻首領打倒：開一個房間把連結傳給朋友，人不夠可以加電腦隊友，也可以自己一個人挑戰。
           </p>
+          <FoePick value={foe} onChange={onFoe} />
           <button type="button" className="secondary" onClick={() => onPractice(0)} disabled={party.busy}>
             單人挑戰
           </button>
@@ -279,7 +314,7 @@ export function OnlineMenu({
             木樁練習（試招式）
           </button>
         </PartyEntry>
-        <ClassGuide touch={touch} />
+        <ClassGuide touch={touch} foe={foe} />
       </>
     )
   }
@@ -299,7 +334,7 @@ export function OnlineMenu({
             options={<Options party={party} />}
             hint={<p className="raid-help">按開始後有 25 秒選流派，大家都準備好就開打。對戰中不能暫停。</p>}
           />
-          <ClassGuide touch={touch} />
+          <ClassGuide touch={touch} foe={party.room.options.boss} />
           <ChatBox party={party} />
         </>
       ) : (
@@ -364,7 +399,7 @@ export function ClassSelect({ party, view, touch, onLeave }: { party: RaidRoom; 
         </ul>
         <details className="raid-details">
           <summary>怎麼玩</summary>
-          <ControlsHelp touch={touch} />
+          <ControlsHelp touch={touch} foe={view.foe} />
         </details>
         {me === null && <p className="raid-help">你在觀戰，大家選好就開打。</p>}
         {!party.connected && <p className="error">連線中斷，重新連線中…</p>}
@@ -428,10 +463,10 @@ export function Scoreboard({ party, view }: { party: RaidRoom; view: RaidView })
   )
 }
 
-/** 評價：照討伐時間和倒下的次數 */
+/** 評價：照討伐時間和倒下的次數（參商的換位、詠唱本來就比較花時間，多給四十秒） */
 function grade(view: RaidView): string {
   const downs = view.players.reduce((n, p) => n + p.downs, 0)
-  const mins = view.clock / 60_000
+  const mins = view.clock / 60_000 - (view.foe === 'twins' ? 0.7 : 0)
   let rank = mins < 3.5 ? 0 : mins < 5 ? 1 : mins < 7.5 ? 2 : 3
   if (downs > view.players.length) rank++
   if (downs === 0 && rank > 0) rank--
@@ -440,8 +475,8 @@ function grade(view: RaidView): string {
 
 /** 結算：贏了沒、打多久、每個人的表現，下面接著「再來一局」的大廳 */
 export function Results({ party, view, onLeave }: { party: RaidRoom; view: RaidView; onLeave: () => void }) {
-  const key = `raid:best:${view.difficulty}:${view.players.length}`
-  // 自己這台裝置的最快紀錄（照難度和人數分開記）；結算畫面出現時讀一次
+  // 自己這台裝置的最快紀錄（照首領、難度和人數分開記；巨像的沿用以前的名字）；結算畫面出現時讀一次
+  const key = `raid:best:${view.foe === 'colossus' ? '' : `${view.foe}:`}${view.difficulty}:${view.players.length}`
   const [old] = useState(() => load<number | null>(key, null))
   const beaten = view.won && view.you !== null && (old === null || view.clock < old)
   const record = { best: beaten ? view.clock : old, fresh: beaten && old !== null }
@@ -457,6 +492,7 @@ export function Results({ party, view, onLeave }: { party: RaidRoom; view: RaidV
   const revives = by((p) => p.revives)
   const hpLeft = Math.ceil((view.boss.hp / Math.max(1, view.boss.maxHp)) * 100)
   const difficulty = DIFFICULTIES.find((d) => d.value === view.difficulty)?.label ?? ''
+  const foe = FOES[view.foe]
   return (
     <div className="raid-layer raid-center">
       <div className={`raid-panel raid-result${view.won ? ' won' : ' lost'}`}>
@@ -465,11 +501,11 @@ export function Results({ party, view, onLeave }: { party: RaidRoom; view: RaidV
           <p className="raid-final">
             <span className="raid-grade">{grade(view)}</span>
             <span>
-              {difficulty}・用時 <strong>{formatTime(view.clock)}</strong>
+              {foe.name}・{difficulty}・用時 <strong>{formatTime(view.clock)}</strong>
               {record.fresh && <em> 新紀錄！</em>}
               <br />
               <span className="muted">
-                癱瘓巨像 {view.staggers} 次
+                {view.foe === 'twins' ? '破勢' : '癱瘓首領'} {view.staggers} 次
                 {view.best !== null && `・房間最快 ${formatTime(view.best)}`}
                 {record.best !== null && `・你的最快 ${formatTime(record.best)}`}
               </span>
@@ -478,7 +514,7 @@ export function Results({ party, view, onLeave }: { party: RaidRoom; view: RaidV
         ) : (
           <p className="raid-final">
             <span>
-              {BOSS_NAME}還剩 <strong>{hpLeft}%</strong> 生命（第{['一', '二', '三'][view.boss.phase - 1]}階段・{PHASE_NAMES[view.boss.phase - 1]}），撐了 {formatTime(view.clock)}。
+              {foe.name}還剩 <strong>{hpLeft}%</strong> 生命（第{['一', '二', '三'][view.boss.phase - 1]}階段・{foe.phases[view.boss.phase - 1]}），撐了 {formatTime(view.clock)}。
               <br />
               <span className="muted">試試不同流派的組合、多用衝刺穿過攻擊，或把難度調低一點。</span>
             </span>
@@ -571,7 +607,7 @@ export function PauseMenu({
         {extra}
         <details className="raid-details">
           <summary>怎麼玩</summary>
-          <ControlsHelp touch={touch} />
+          <ControlsHelp touch={touch} foe={party.view?.foe ?? 'colossus'} />
         </details>
         <ChatBox party={party} />
         {party.isHost && (

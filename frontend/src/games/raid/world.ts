@@ -1,5 +1,5 @@
 // 場景：雲海上的一座浮空祭壇。天空（星星、月亮、極光、日蝕）、雲海、浮島、刻著星圖的石板地（`floor.ts`）、會被風吹和被踩倒的草、
-// 四周的石柱和拱門、飄在遠處的石碑。三個階段各有一套顏色（黃昏 → 星夜 → 蝕），換階段時慢慢轉過去。
+// 四周的石柱和拱門、飄在遠處的石碑。每一隻首領的每個階段各有一套顏色（巨像是黃昏 → 星夜 → 蝕），換階段時慢慢轉過去。
 import {
   AdditiveBlending,
   BufferAttribute,
@@ -40,9 +40,10 @@ import { AIR, AIR_PARS, aired } from './air'
 import { Floor, hash2, ISLAND, MEADOW, meadow, noise2, TELE_SPAN, TELE_TONE } from './floor'
 import { Mirror, NO_MIRROR } from './mirror'
 import { CloudSea, Sky } from './sky'
-import type { Quality } from './spec'
+import type { Foe, Quality } from './spec'
 import { SPILL, SPILL_PARS } from './spill'
 import { createStoneMaps, type StoneMaps } from './stone'
+import { SkyStar } from './twinfx'
 
 /** 外圈的石柱、拱門：離中心多遠、各在哪個方向（弧度）；拱門是半徑 `ARCH_R` 的半個圓環，一腳落在靠場地的這一邊 */
 const PILLAR_AT = ISLAND - 2.3
@@ -204,6 +205,9 @@ type Mood = {
   grassTip: number
   mote: number
   exposure: number
+  /** 天空左邊紅、右邊藍分得多開；商星、參宿三星各多亮（參商才有） */
+  half?: number
+  omens?: [number, number]
 }
 
 const MOODS: Mood[] = [
@@ -292,6 +296,168 @@ const MOODS: Mood[] = [
     exposure: 1.1,
   },
 ]
+
+/** 參商：商在天（餘燼一樣的黃昏）→ 參在天（結霜的夜）→ 今夕何夕（左邊紅、右邊藍）→ 天亮了（同輝、打贏之後） */
+const TWIN_MOODS: Mood[] = [
+  {
+    top: 0x1a0d33,
+    mid: 0x7c2742,
+    horizon: 0xff7d42,
+    fog: 0x8c4038,
+    fogDensity: 0.0043,
+    sun: 0xffb27c,
+    sunPower: 4.7,
+    key: [-0.52, 0.62, -0.62],
+    moonDir: [-0.1, 0.43, -0.9],
+    moonColor: 0xffb482,
+    beams: 0.8,
+    skyLight: 0xc79ad8,
+    groundLight: 0x5c2f34,
+    hemi: 0.58,
+    stars: 0.55,
+    aurora: 0,
+    auroraA: 0xff8a4a,
+    auroraB: 0xff4a6a,
+    eclipse: 0,
+    cloudLit: 0xff9466,
+    cloudDark: 0x4a2340,
+    glow: 0xff9450,
+    grassBase: 0x40261f,
+    grassTip: 0xdd8c45,
+    mote: 0xffb878,
+    exposure: 1.03,
+    half: 0,
+    omens: [1, 0],
+  },
+  {
+    top: 0x020a1f,
+    mid: 0x0d2c62,
+    horizon: 0x4a86bd,
+    fog: 0x1a3c68,
+    fogDensity: 0.0046,
+    sun: 0xc0dcff,
+    sunPower: 4.3,
+    key: [-0.42, 0.62, -0.66],
+    moonDir: [-0.36, 0.44, -0.82],
+    moonColor: 0xd0e6ff,
+    beams: 0.6,
+    skyLight: 0x82b0ff,
+    groundLight: 0x1a2a4a,
+    hemi: 0.66,
+    stars: 1,
+    aurora: 0.7,
+    auroraA: 0x5ae0ff,
+    auroraB: 0x6a78ff,
+    eclipse: 0,
+    cloudLit: 0x86aad8,
+    cloudDark: 0x0d1f42,
+    glow: 0x66ccff,
+    grassBase: 0x18343f,
+    grassTip: 0xa6d6e2,
+    mote: 0xcceeff,
+    exposure: 1.08,
+    half: 0,
+    omens: [0, 1],
+  },
+  {
+    top: 0x0a0820,
+    mid: 0x3e2a5e,
+    horizon: 0xa8788e,
+    fog: 0x40304e,
+    fogDensity: 0.0046,
+    sun: 0xffdcc4,
+    sunPower: 3.9,
+    key: [-0.3, 0.62, -0.74],
+    moonDir: [0.02, 0.4, -0.92],
+    moonColor: 0xf6e2ea,
+    beams: 1.2,
+    skyLight: 0xa79bff,
+    groundLight: 0x30213a,
+    hemi: 0.64,
+    stars: 1,
+    aurora: 0,
+    auroraA: 0xff8a6a,
+    auroraB: 0x6a9cff,
+    eclipse: 0,
+    cloudLit: 0xb79ac0,
+    cloudDark: 0x1c1430,
+    glow: 0xffd8a0,
+    grassBase: 0x2a2a3e,
+    grassTip: 0xa695b4,
+    mote: 0xffe4d2,
+    exposure: 1.06,
+    half: 1,
+    omens: [1, 1],
+  },
+  {
+    top: 0x120a30,
+    mid: 0x5c2c5e,
+    horizon: 0xffa662,
+    fog: 0x5a3a4e,
+    fogDensity: 0.0043,
+    sun: 0xffdcb8,
+    sunPower: 4.1,
+    key: [-0.1, 0.62, -0.76],
+    moonDir: [0, 0.13, -0.99],
+    moonColor: 0xffd6a0,
+    beams: 0.9,
+    skyLight: 0xb09cff,
+    groundLight: 0x4a2c3a,
+    hemi: 0.6,
+    stars: 0.9,
+    aurora: 0.2,
+    auroraA: 0xffa070,
+    auroraB: 0x7aa8ff,
+    eclipse: 0,
+    cloudLit: 0xeaa090,
+    cloudDark: 0x2a1638,
+    glow: 0xffd890,
+    grassBase: 0x2e2638,
+    grassTip: 0xd0a088,
+    mote: 0xffe6c8,
+    exposure: 1.03,
+    half: 0.5,
+    omens: [1, 1],
+  },
+  {
+    top: 0x5a78c8,
+    mid: 0xe8a8a0,
+    horizon: 0xffe0a8,
+    fog: 0xe0b0a0,
+    fogDensity: 0.004,
+    sun: 0xffe6c0,
+    sunPower: 4.6,
+    key: [-0.1, 0.62, -0.76],
+    moonDir: [0, 0.3, -0.95],
+    moonColor: 0xfff0d0,
+    beams: 1.5,
+    skyLight: 0xc4ccff,
+    groundLight: 0x7a5a50,
+    hemi: 0.7,
+    stars: 0.25,
+    aurora: 0,
+    auroraA: 0xffc890,
+    auroraB: 0xffa0b0,
+    eclipse: 0,
+    cloudLit: 0xffdcb8,
+    cloudDark: 0xa07a98,
+    glow: 0xffe0a0,
+    grassBase: 0x2c5a3e,
+    grassTip: 0xc0dc88,
+    mote: 0xfff0c8,
+    exposure: 0.98,
+    half: 0.12,
+    omens: [0.7, 0.7],
+  },
+]
+/** 商星（心宿二）、參宿三星在天上的哪裡、多大（一個單位是一弧度） */
+const OMENS: { at: [number, number, number]; size: number; color: Color; who: 0 | 1 }[] = [
+  { at: [-0.6, 0.5, -0.8], size: 0.25, color: new Color(1, 0.36, 0.12), who: 0 },
+  ...[-1, 0, 1].map((i) => ({ at: [0.56 + i * 0.1, 0.5 + i * 0.05, -0.8] as [number, number, number], size: 0.075, color: new Color(0.4, 0.68, 1), who: 1 as const })),
+]
+/** 天上的星放在離鏡頭多遠的地方（公尺；鏡頭最遠看到 4200） */
+const FAR = 1500
+const SKIES: Record<Foe, Mood[]> = { colossus: MOODS, twins: TWIN_MOODS }
 
 /** 浮空的石碑上發光的字 */
 function slabTexture(): CanvasTexture {
@@ -423,7 +589,9 @@ export class World {
   private readonly slabMaterial: MeshBasicMaterial
   private readonly floaters: { mesh: Mesh; y: number; phase: number; orbit: number; radius: number; angle: number; spin: number }[] = []
   private readonly crystals: Mesh[] = []
-  private readonly envs: Texture[] = []
+  /** 每一隻首領的環境貼圖：第一次用到才烘 */
+  private readonly envs: Partial<Record<Foe, Texture[]>> = {}
+  private readonly omens = OMENS.map((o) => new SkyStar(o.color))
   private readonly disposables: { dispose(): void }[] = []
   private readonly fog = new FogExp2(0x000000, 0.004)
   /** 現在的顏色（往 `target` 慢慢靠過去） */
@@ -454,9 +622,14 @@ export class World {
     aurora: 0,
     eclipse: 0,
     exposure: 1,
+    half: 0,
+    shang: 0,
+    shen: 0,
   }
   /** 月亮現在的方向、顏色、光束多強（後製要用） */
   readonly moon = { dir: this.cur.moonDir, color: this.cur.moonColor, beams: 0 }
+  private foe: Foe = 'colossus'
+  private moods = MOODS
   private target = 0
   /** 天色變得特別快（1 是最快，自己退掉） */
   private rush = 0
@@ -679,6 +852,8 @@ export class World {
     // 倒影裡不用畫的：地板自己、草、光點、雲海和島的底（在地板下面）
     for (const mesh of [this.floor.mesh, this.grass, points, this.sea.mesh, belly]) mesh.layers.set(NO_MIRROR)
 
+    this.group.add(...this.omens.map((o) => o.mesh))
+    this.setPhase(1, true)
     this.bakeEnvironments()
   }
 
@@ -687,27 +862,40 @@ export class World {
     return thing
   }
 
-  /** 三個階段的天空各烘一張環境貼圖：金屬的反光、背光面的顏色都從這裡來 */
+  /** 換一隻首領：天空換成牠的那一套顏色 */
+  setFoe(foe: Foe) {
+    if (foe === this.foe) return
+    this.foe = foe
+    this.moods = SKIES[foe]
+    this.envIndex = -1
+    this.bakeEnvironments()
+  }
+
+  /** 每個階段的天空各烘一張環境貼圖：金屬的反光、背光面的顏色都從這裡來 */
   private bakeEnvironments() {
+    if (this.envs[this.foe]) return
+    const envs: Texture[] = (this.envs[this.foe] = [])
+    const phase = this.target + 1
     const pmrem = new PMREMGenerator(this.renderer)
     const scene = new Scene()
     scene.add(this.heaven.mesh)
     this.heaven.mesh.position.set(0, 0, 0)
-    for (let i = 1; i <= MOODS.length; i++) {
+    for (let i = 1; i <= this.moods.length; i++) {
       this.setPhase(i, true)
-      this.heaven.update(0, 0, this.cur.aurora * 0.5, this.cur.eclipse, 1)
-      this.envs.push(pmrem.fromScene(scene, 0, 1, 200).texture)
+      this.heaven.update(0, 0, this.cur.aurora * 0.5, this.cur.eclipse, this.cur.half, 1)
+      envs.push(pmrem.fromScene(scene, 0, 1, 200).texture)
     }
     this.group.add(this.heaven.mesh)
     pmrem.dispose()
-    this.setPhase(1, true)
+    this.setPhase(phase, true)
     this.applyEnvironment()
   }
 
   private applyEnvironment() {
-    if (this.envIndex === this.target || !this.envs[this.target]) return
+    const env = this.envs[this.foe]?.[this.target]
+    if (this.envIndex === this.target || !env) return
     this.envIndex = this.target
-    this.scene.environment = this.envs[this.target]
+    this.scene.environment = env
     this.scene.environmentIntensity = 0.5
   }
 
@@ -716,14 +904,19 @@ export class World {
     this.rush = 1
   }
 
-  /** 換階段（1～3）；`instant` 是馬上換好（開局、重新整理） */
+  /** 換階段（1～3，參商的 4 是同輝、5 是打贏之後天亮了）；`instant` 是馬上換好（開局、重新整理） */
   setPhase(phase: number, instant = false) {
-    this.target = Math.min(MOODS.length, Math.max(1, phase)) - 1
+    this.target = Math.min(this.moods.length, Math.max(1, phase)) - 1
     if (instant) this.blend(1)
   }
 
+  /** 現在（要變成）哪一個階段的天色 */
+  get phase(): number {
+    return this.target + 1
+  }
+
   private blend(k: number) {
-    const m = MOODS[this.target]
+    const m = this.moods[this.target]
     const c = this.cur
     const mix = (color: Color, hex: number) => color.lerp(this.tmp.setHex(hex), k)
     mix(c.top, m.top)
@@ -752,6 +945,9 @@ export class World {
     c.aurora += (m.aurora - c.aurora) * k
     c.eclipse += (m.eclipse - c.eclipse) * k
     c.exposure += (m.exposure - c.exposure) * k
+    c.half += ((m.half ?? 0) - c.half) * k
+    c.shang += ((m.omens?.[0] ?? 0) - c.shang) * k
+    c.shen += ((m.omens?.[1] ?? 0) - c.shen) * k
   }
 
   /**
@@ -763,13 +959,19 @@ export class World {
     const c = this.cur
     this.rush = Math.max(0, this.rush - dt / 1.6)
     this.blend(1 - Math.exp(-dt * (0.9 + this.rush * 2.6)))
-    if (Math.abs(c.eclipse - MOODS[this.target].eclipse) < 0.5) this.applyEnvironment()
+    if (Math.abs(c.eclipse - this.moods[this.target].eclipse) < 0.5) this.applyEnvironment()
 
     const lit = (1 - dread * 0.55) * (1 - hush * 0.22)
     const dim = (1 - dread * 0.55) * (1 - hush * 0.62)
     this.moon.beams = c.beams * (1 - hush * 0.75)
     this.sky.position.copy(camera.position)
-    this.heaven.update(time, c.stars, c.aurora, c.eclipse, dim)
+    this.heaven.update(time, c.stars, c.aurora, c.eclipse, c.half, dim)
+    this.omens.forEach((star, i) => {
+      const { at, size, who } = OMENS[i]
+      const k = (who ? c.shen : c.shang) * dim
+      star.set(this.dir.set(...at).normalize().multiplyScalar(FAR).add(camera.position), k > 0.02 ? FAR * size * (0.55 + 0.45 * k) * 0.42 : 0, time + i)
+      star.face(camera)
+    })
     this.sea.update(time, dim)
     this.fog.color.copy(c.fog).multiplyScalar(dim)
     this.fog.density = AIR.uAirDensity.value = c.fogDensity
@@ -786,7 +988,7 @@ export class World {
 
     const beat = 0.75 + 0.25 * Math.sin(time * 1.3)
     this.inlay.copy(c.glow).multiplyScalar(0.55 * beat + pulse * 1.6)
-    if (dread > 0) this.inlay.lerp(this.tmp.setRGB(2.2, 0.15, 0.2), dread * 0.8)
+    if (dread > 0) this.inlay.lerp(this.foe === 'twins' ? this.tmp.setRGB(0.12, 0.1, 0.22) : this.tmp.setRGB(2.2, 0.15, 0.2), dread * 0.8)
     this.floor.update(time, this.inlay)
     this.crystalMaterial.color.copy(c.glow).multiplyScalar(1.6 + 0.5 * Math.sin(time * 2.1) + pulse * 2)
     this.slabMaterial.color.copy(c.glow).multiplyScalar(1.3)
@@ -843,7 +1045,8 @@ export class World {
 
   dispose() {
     for (const d of this.disposables) d.dispose()
-    for (const env of this.envs) env.dispose()
+    for (const set of Object.values(this.envs)) for (const env of set) env.dispose()
+    for (const o of this.omens) o.dispose()
     this.floor.dispose()
     this.mirror?.dispose()
     this.maps.dispose()
