@@ -30,7 +30,7 @@ import {
 } from './cine'
 import { Colossus, type Detail } from './colossus'
 import { Fx, rand } from './fx'
-import { guessQuality } from './gpu'
+import { compiled, guessQuality } from './gpu'
 import { Input, type Controls, type PadAction } from './input'
 import {
   bodyFromState,
@@ -335,6 +335,7 @@ export class RaidGame {
   private titan: Colossus
   /** 參商：有人選了才下載、做一次，每一場共用（`prepare`） */
   private pair: Twins | null = null
+  private preparing: Promise<void> | null = null
   // 這幾樣和 `vfx` 要用到下載的模型和貼圖，`begin` 才做
   private hazards!: Perils
   private perils!: Hazards
@@ -641,12 +642,28 @@ export class RaidGame {
 
   /**
    * 參商上場之前：下載模型、把祂們和招式的著色器先編好。挑了祂們（或房間選了祂們）就叫，開打時才不用等。
-   * 下載不到會丟出錯誤，之後可以再叫一次
+   * 著色器在背景編，這段時間畫面照動。下載不到會丟出錯誤，之後可以再叫一次
    */
-  async prepare() {
+  prepare(): Promise<void> {
+    this.preparing ??= this.makeReady().finally(() => (this.preparing = null))
+    return this.preparing
+  }
+
+  private async makeReady() {
     await loadTwins()
-    if (this.disposed || this.pair) return
-    this.pair = this.makePair()
+    while (!this.disposed && !this.pair) {
+      const { quality } = this
+      const pair = this.makePair()
+      this.rehearse(pair, () => this.post.ahead(this.scene, this.camera))
+      await compiled(this.renderer, () => this.disposed)
+      if (this.disposed || quality !== this.quality) {
+        // 編到一半換了畫質（石頭的貼圖、網格的粗細都不一樣）：重來
+        pair.dispose()
+        continue
+      }
+      this.rehearse(pair, () => this.post.warm(this.scene, this.camera))
+      this.pair = pair
+    }
   }
 
   private makePair(): Twins {
@@ -656,11 +673,21 @@ export class RaidGame {
       this.trials.onNova = this.perils.onNova
     }
     this.trials.wear(pair)
-    // 藏在場景裡編：跟著這一隻的那幾盞燈也要在，編出來的版本才對
-    this.scene.add(pair.group)
-    this.post.warm(this.scene, this.camera)
-    pair.group.removeFromParent()
     return pair
+  }
+
+  /**
+   * 這一對暫時站進場景做 `run`（編著色器）。場上那一隻連同牠的燈先藏起來：
+   * 燈的數目要跟真的上場時一樣，不然編出來的是另一個版本，上場那一刻又要從頭編、停兩秒
+   */
+  private rehearse(pair: Twins, run: () => void) {
+    const here = this.boss.group
+    const { visible } = here
+    here.visible = false
+    this.scene.add(pair.group)
+    run()
+    pair.group.removeFromParent()
+    here.visible = visible
   }
 
   /** 換 `foe` 上場；參商還沒準備好的話先放巨像 */
@@ -760,6 +787,7 @@ export class RaidGame {
         const here = this.boss === before
         before.group.removeFromParent()
         this.pair = this.makePair()
+        this.rehearse(this.pair, () => this.post.warm(this.scene, this.camera))
         if (here) {
           this.scene.add(this.pair.group)
           this.boss = this.pair
@@ -772,12 +800,13 @@ export class RaidGame {
     this.applyQuality()
   }
 
-  private applyQuality() {
+  /** 照畫質（和自動降了幾步）設定畫面。`soft` 是打到一半自動降的：影子等著色器在背景編好才關 */
+  private applyQuality(soft = false) {
     const preset = PRESETS[this.quality]
     const step = this.setting === 'auto' ? AUTO_STEPS[this.autoStep] : AUTO_STEPS[0]
     const shadows = preset.shadows && step.shadows
-    this.world.setShadows(shadows)
-    this.renderer.shadowMap.enabled = shadows
+    if (soft && shadows !== this.renderer.shadowMap.enabled) void this.swapShadows(shadows)
+    else this.castShadows(shadows)
     this.fx.density = preset.density * step.density
     this.applyPixelRatio()
     this.post.glow = !step.bare
@@ -786,6 +815,27 @@ export class RaidGame {
     this.world.setMirror(preset.rich && step.rich)
     this.post.resize()
     this.outlines()
+  }
+
+  private castShadows(on: boolean) {
+    this.world.setShadows(on)
+    this.renderer.shadowMap.enabled = on
+  }
+
+  /**
+   * 開打之後關掉（打開）影子。有沒有影子，每個吃光的材質是兩支不同的著色器，當場換的話整批重編、畫面停兩秒多：
+   * 先送另一份去背景編，這段時間照原來的畫，編好了再換
+   */
+  private async swapShadows(on: boolean) {
+    const { quality } = this
+    const ahead = () => this.post.ahead(this.scene, this.camera)
+    this.castShadows(on)
+    ahead()
+    if (this.pair && !this.twins) this.rehearse(this.pair, ahead)
+    this.castShadows(!on)
+    await compiled(this.renderer, () => this.disposed)
+    // 等的時候又改了畫質：照新的，這裡不管了
+    if (!this.disposed && this.setting === 'auto' && quality === this.quality) this.castShadows(on)
   }
 
   /** 角色的描邊要多畫一次整個人：低畫質不畫 */
@@ -846,7 +896,7 @@ export class RaidGame {
       this.autoStep++
       // 本來就沒有倒影可關的畫質，第一步等於沒降：直接到下一步
       if (this.autoStep === 1 && !PRESETS[this.quality].rich) this.autoStep++
-      this.applyQuality()
+      this.applyQuality(true)
     }
   }
 

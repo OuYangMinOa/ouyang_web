@@ -58,7 +58,7 @@ export class Statue {
     this.lines = head.strings.map((s) => new Lines(s, fig))
     this.hair = this.lines[head.strings.findIndex((s) => s.role === 'hair')]
     this.drapes = this.lines.filter((_, i) => head.strings[i].role === 'scarf' || head.strings[i].role === 'cape')
-    this.weave = new Weave(this.lines)
+    this.weave = new Weave(this.lines, head.locks)
     const locks = lockGeometry(head.locks, this.weave.first, fine ? 20 : 12, fine ? 5 : 4)
     const look = (this.look = twinLook(model.name, model.map, maps, this.weave.texture, locks.texture))
     look.uRow.value = this.weave.river

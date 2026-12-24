@@ -45,7 +45,6 @@ export class Lines {
   private readonly wind: number
   private readonly lag: number
   private readonly spec: LineSpec
-  private readonly tmp = new Vector3()
   private fresh = true
 
   constructor(spec: LineSpec, fig: Figure) {
@@ -76,7 +75,10 @@ export class Lines {
     const k = fig.size
     const { x: px, y: py, z: pz } = this.push
     for (let i = 0; i < g; i++) {
-      const [a, b, c] = spec.phase[i]
+      const phase = spec.phase[i]
+      const a = phase[0]
+      const b = phase[1]
+      const c = phase[2]
       const rest = spec.rest[i]
       for (let j = 0; j < n - 1; j++) {
         const s = j / (n - 2)
@@ -90,7 +92,7 @@ export class Lines {
         let x = (e[0] * rx + e[4] * ry + e[8] * rz) * own + (Math.sin(t * 0.9 + a + s * 5) + 0.5 * Math.sin(t * 1.7 + b + s * 9)) * blow + px * shove
         let y = (e[1] * rx + e[5] * ry + e[9] * rz) * own - this.fall * (0.25 + s) + Math.sin(t * 0.7 + b + s * 4) * 0.8 * blow + py * shove
         let z = (e[2] * rx + e[6] * ry + e[10] * rz) * own + Math.cos(t * 0.8 + c + s * 5.5) * blow + pz * shove
-        const l = (spec.step[i] * k) / Math.max(Math.hypot(x, y, z), 1e-6)
+        const l = (spec.step[i] * k) / Math.max(Math.sqrt(x * x + y * y + z * z), 1e-6)
         x *= l
         y *= l
         z *= l
@@ -118,8 +120,12 @@ export class Lines {
   }
 
   private root(i: number, m: Matrix4) {
-    const r = this.spec.roots[i]
-    this.tmp.set(r[0], r[1], r[2]).applyMatrix4(m).toArray(this.p, i * this.n * 3)
+    const [x, y, z] = this.spec.roots[i]
+    const e = m.elements
+    const o = i * this.n * 3
+    this.p[o] = e[0] * x + e[4] * y + e[8] * z + e[12]
+    this.p[o + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]
+    this.p[o + 2] = e[2] * x + e[6] * y + e[10] * z + e[14]
   }
 
   private go(dt: number, m: Matrix4, k: number, ground: Ground) {
@@ -133,18 +139,13 @@ export class Lines {
       const l = this.spec.step[i] * k
       for (let j = 1; j < n; j++) {
         const o = (i * n + j) * 3
-        let dx = 0
-        let dy = 0
-        let dz = 0
-        {
-          const x = p[o] + v[o] * dt * 0.9
-          const y = p[o + 1] + v[o + 1] * dt * 0.9
-          const z = p[o + 2] + v[o + 2] * dt * 0.9
-          dx = x + (p[o - 3] + want[o - 3] - x) * ease - p[o - 3]
-          dy = y + (p[o - 2] + want[o - 2] - y) * ease - p[o - 2]
-          dz = z + (p[o - 1] + want[o - 1] - z) * ease - p[o - 1]
-        }
-        const f = l / Math.max(Math.hypot(dx, dy, dz), 1e-6)
+        const x = p[o] + v[o] * dt * 0.9
+        const y = p[o + 1] + v[o + 1] * dt * 0.9
+        const z = p[o + 2] + v[o + 2] * dt * 0.9
+        const dx = x + (p[o - 3] + want[o - 3] - x) * ease - p[o - 3]
+        const dy = y + (p[o - 2] + want[o - 2] - y) * ease - p[o - 2]
+        const dz = z + (p[o - 1] + want[o - 1] - z) * ease - p[o - 1]
+        const f = l / Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz), 1e-6)
         p[o] = p[o - 3] + dx * f
         p[o + 1] = p[o - 2] + dy * f
         p[o + 2] = p[o - 1] + dz * f
@@ -172,58 +173,105 @@ function resample(src: Float32Array, at: number, k: number, gap: number, n: numb
     const t = (i / (n - 1)) * (k - 1)
     const j = Math.min(k - 2, Math.floor(t))
     const u = t - j
-    for (let c = 0; c < 3; c++) {
-      const b = src[at + j * gap + c]
-      const d = src[at + (j + 1) * gap + c]
-      const a = j > 0 ? src[at + (j - 1) * gap + c] : 2 * b - d
-      const e = j < k - 2 ? src[at + (j + 2) * gap + c] : 2 * d - b
-      out[to + i * step + c] = 0.5 * (2 * b + (d - a) * u + (2 * a - 5 * b + 4 * d - e) * u * u + (3 * b - a - 3 * d + e) * u * u * u)
+    // 前後四點各佔多少；頭尾少一點，照直線補出來
+    let wa = 0.5 * (-u + 2 * u * u - u * u * u)
+    let wb = 0.5 * (2 - 5 * u * u + 3 * u * u * u)
+    let wc = 0.5 * (u + 4 * u * u - 3 * u * u * u)
+    let wd = 0.5 * (-u * u + u * u * u)
+    const b = at + j * gap
+    const c = b + gap
+    let a = b - gap
+    let d = c + gap
+    if (j === 0) {
+      wb += 2 * wa
+      wc -= wa
+      wa = 0
+      a = b
     }
+    if (j === k - 2) {
+      wc += 2 * wd
+      wb -= wd
+      wd = 0
+      d = c
+    }
+    const o = to + i * step
+    out[o] = src[a] * wa + src[b] * wb + src[c] * wc + src[d] * wd
+    out[o + 1] = src[a + 1] * wa + src[b + 1] * wb + src[c + 1] * wc + src[d + 1] * wd
+    out[o + 2] = src[a + 2] * wa + src[b + 2] * wb + src[c + 2] * wc + src[d + 2] * wd
   }
 }
 
-const T = new Vector3()
-const S = new Vector3()
-
 /**
- * 沿著一條線帶著走的座標系（不會突然翻面）：`tangent` 往前、`side` 旁邊。三份都是每點三個數字（隔 `step` 個）；
- * `up` 是第一點的上面
+ * 沿著一條線帶著走的座標系（不會突然翻面）：往前的方向寫進 `tangent`、旁邊的寫進 `side`，從第 `ta`、`sa` 個數字開始。
+ * 每點隔 `step` 個數字；`up` 是第一點的上面。一格要算兩千多點，所以直接寫數字，不經過 `Vector3`
  */
-function carry(p: Float32Array, at: number, n: number, tangent: Float32Array, side: Float32Array, ups: Vector3, step = 3, to = at) {
+function carry(p: Float32Array, at: number, n: number, tangent: Float32Array, ta: number, side: Float32Array, sa: number, up: Vector3, step = 3) {
+  let sx = 0
+  let sy = 0
+  let sz = 0
   for (let i = 0; i < n; i++) {
     const a = at + Math.max(0, i - 1) * step
     const b = at + Math.min(n - 1, i + 1) * step
-    T.set(p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2])
-    const l = T.length()
-    if (l > 1e-6) T.divideScalar(l)
-    else T.set(0, 1, 0)
+    let tx = p[b] - p[a]
+    let ty = p[b + 1] - p[a + 1]
+    let tz = p[b + 2] - p[a + 2]
+    const l = Math.sqrt(tx * tx + ty * ty + tz * tz)
+    if (l > 1e-6) {
+      tx /= l
+      ty /= l
+      tz /= l
+    } else {
+      tx = tz = 0
+      ty = 1
+    }
     if (i === 0) {
-      S.crossVectors(ups, T)
-      if (S.lengthSq() < 1e-4) S.set(1, 0.1, 0).cross(T)
-    } else S.addScaledVector(T, -S.dot(T))
-    S.normalize()
-    T.toArray(tangent, to + i * step)
-    S.toArray(side, to + i * step)
+      sx = up.y * tz - up.z * ty
+      sy = up.z * tx - up.x * tz
+      sz = up.x * ty - up.y * tx
+      if (sx * sx + sy * sy + sz * sz < 1e-4) {
+        // 線剛好跟 `up` 平行：隨便挑一邊（跟 (1, 0.1, 0) 外積）
+        sx = 0.1 * tz
+        sy = -tz
+        sz = ty - 0.1 * tx
+      }
+    } else {
+      const d = sx * tx + sy * ty + sz * tz
+      sx -= tx * d
+      sy -= ty * d
+      sz -= tz * d
+    }
+    const s = 1 / (Math.sqrt(sx * sx + sy * sy + sz * sz) || 1)
+    sx *= s
+    sy *= s
+    sz *= s
+    const o = i * step
+    tangent[ta + o] = tx
+    tangent[ta + o + 1] = ty
+    tangent[ta + o + 2] = tz
+    side[sa + o] = sx
+    side[sa + o + 1] = sy
+    side[sa + o + 2] = sz
   }
 }
 
 /** 線的位置和座標系寫進一張貼圖；`river` 多留一條給星河的中心線 */
 export class Weave {
   readonly texture: DataTexture
-  /** 每一把線從第幾條開始 */
-  readonly first: number[] = []
+  /** 每一把線在貼圖上從第幾條開始；沒有頭髮要用的不寫，是 -1 */
+  readonly first: number[]
   readonly river: number
   private readonly data: Float32Array
   private readonly sets: Lines[]
   private readonly up = new Vector3(0, 1, 0)
 
-  constructor(sets: Lines[]) {
+  constructor(sets: Lines[], locks: LockSpec[]) {
     this.sets = sets
     let count = 0
-    for (const s of sets) {
-      this.first.push(count)
+    this.first = sets.map((s, i) => {
+      if (!locks.some((l) => l.strings === i)) return -1
       count += s.g
-    }
+      return count - s.g
+    })
     this.river = count
     const height = (count + 1) * ROWS
     this.data = new Float32Array(COLUMNS * height * 4)
@@ -237,6 +285,7 @@ export class Weave {
   write(path: Float32Array) {
     const wide = COLUMNS * 4
     this.sets.forEach((s, i) => {
+      if (this.first[i] < 0) return
       for (let g = 0; g < s.g; g++) {
         const row = (this.first[i] + g) * ROWS * wide
         resample(s.p, g * s.n * 3, s.n, 3, COLUMNS, this.data, row, 4)
@@ -250,8 +299,7 @@ export class Weave {
   }
 
   private frame(row: number, wide: number) {
-    const d = this.data
-    carry(d, row, COLUMNS, d.subarray(row + wide * 2), d.subarray(row + wide), this.up, 4, 0)
+    carry(this.data, row, COLUMNS, this.data, row + wide * 2, this.data, row + wide, this.up, 4)
   }
 
   dispose() {
@@ -459,7 +507,7 @@ export class Cloths {
     return (out, at, t) => {
       resample(set.p, g * set.n * 3, set.n, 3, rows, c, 0)
       this.fig.way(set.bone, normal, up)
-      carry(c, 0, rows, tn, sd, up)
+      carry(c, 0, rows, tn, 0, sd, 0, up)
       for (let i = 0; i < rows; i++) {
         const v = i / (rows - 1)
         const w = wide[Math.round(v * (wide.length - 1))] * this.fig.size
@@ -526,7 +574,7 @@ export class Cloths {
       const p = this.position.array as Float32Array
       const n = this.normal.array as Float32Array
       resample(set.p, 0, set.n, 3, count, c, 0)
-      carry(c, 0, count, tn, sd, up)
+      carry(c, 0, count, tn, 0, sd, 0, up)
       for (let i = 0; i < count; i++) {
         t1.fromArray(tn, i * 3)
         s1.fromArray(sd, i * 3)
@@ -560,7 +608,6 @@ export class Cloths {
   update(t: number) {
     const p = this.position.array as Float32Array
     const n = this.normal.array as Float32Array
-    const { v1: a, v2: b } = this
     for (const patch of this.patches) {
       const { from, rows, cols, closed } = patch
       patch.fill(p, from * 3, t)
@@ -571,9 +618,20 @@ export class Cloths {
           const i = (row + (closed ? (c + 1) % cols : Math.min(cols - 1, c + 1))) * 3
           const u = (from + Math.max(0, r - 1) * cols + c) * 3
           const d = (from + Math.min(rows - 1, r + 1) * cols + c) * 3
-          a.set(p[i] - p[l], p[i + 1] - p[l + 1], p[i + 2] - p[l + 2])
-          b.set(p[d] - p[u], p[d + 1] - p[u + 1], p[d + 2] - p[u + 2])
-          b.cross(a).normalize().toArray(n, (row + c) * 3)
+          const ax = p[i] - p[l]
+          const ay = p[i + 1] - p[l + 1]
+          const az = p[i + 2] - p[l + 2]
+          const bx = p[d] - p[u]
+          const by = p[d + 1] - p[u + 1]
+          const bz = p[d + 2] - p[u + 2]
+          const x = by * az - bz * ay
+          const y = bz * ax - bx * az
+          const z = bx * ay - by * ax
+          const s = 1 / (Math.sqrt(x * x + y * y + z * z) || 1)
+          const o = (row + c) * 3
+          n[o] = x * s
+          n[o + 1] = y * s
+          n[o + 2] = z * s
         }
       }
     }

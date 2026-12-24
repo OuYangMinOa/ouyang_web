@@ -649,6 +649,6 @@ export class Twins implements Body {
 
 /** 頭髮和衣襬碰到什麼：井裡是空的、井緣高一截、外面是地板 */
 function ground(x: number, z: number): number {
-  const r = Math.hypot(x, z)
-  return r > WELL + 1.6 ? 0.1 : r > WELL - 0.4 ? 0.74 : -9
+  const r = x * x + z * z
+  return r > (WELL + 1.6) ** 2 ? 0.1 : r > (WELL - 0.4) ** 2 ? 0.74 : -9
 }
