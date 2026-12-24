@@ -972,7 +972,7 @@ export class World {
       star.set(this.dir.set(...at).normalize().multiplyScalar(FAR).add(camera.position), k > 0.02 ? FAR * size * (0.55 + 0.45 * k) * 0.42 : 0, time + i)
       star.face(camera)
     })
-    this.sea.update(time, dim)
+    this.sea.update(time, c.half, dim)
     this.fog.color.copy(c.fog).multiplyScalar(dim)
     this.fog.density = AIR.uAirDensity.value = c.fogDensity
     AIR.uAirFog.value.copy(this.fog.color)

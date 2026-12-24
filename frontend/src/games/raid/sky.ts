@@ -259,6 +259,14 @@ const skyVertex = /* glsl */ `
     gl_Position = p.xyww;
   }
 `
+/** 參商一起在天上：左半邊被火映紅、右半邊是冰的藍，中間一道彎彎曲曲的交界。天空和雲海用同一道，地平線才接得起來 */
+const HALVES = /* glsl */ `
+  uniform float uHalf;
+  vec3 halves( vec3 d ) {
+    float side = smoothstep( -0.3, 0.3, d.x + 0.1 * sin( d.y * 5.0 ) + 0.05 * sin( d.y * 13.0 + d.z * 3.0 ) );
+    return mix( vec3( 1.0 ), mix( vec3( 1.62, 0.66, 0.42 ), vec3( 0.42, 0.86, 1.6 ), side ), uHalf );
+  }
+`
 /** 月亮的半徑（弧度） */
 const MOON = 0.105
 const skyFragment = /* glsl */ `
@@ -276,7 +284,6 @@ const skyFragment = /* glsl */ `
   uniform float uEclipse;
   uniform float uDim;
   uniform float uTime;
-  uniform float uHalf;
   uniform sampler2D tFront;
   uniform sampler2D tBack;
   uniform sampler2D tVeil;
@@ -284,6 +291,7 @@ const skyFragment = /* glsl */ `
   uniform sampler2D tMoon;
   varying vec3 vDir;
   ${NOISE3}
+  ${HALVES}
 
   // 一排雲：\`at\` 是貼圖上的位置、\`light\` 是月亮在這塊雲看來的方向（右、上、朝向我們）、\`to\` 是貼圖上往月亮走一小步
   vec4 bank( sampler2D map, vec2 at, vec3 light, vec2 to, float near, float lift ) {
@@ -387,11 +395,7 @@ const skyFragment = /* glsl */ `
       vec4 close = bank( tFront, at + vec2( drift * 0.02, 0.0 ), light, to * 0.022, near, 0.0 );
       col = mix( col, mix( close.rgb, uHorizon, mist * 0.95 ), close.a );
     }
-    // 參商一起在天上：左半邊被火映紅、右半邊是冰的藍，中間一道彎彎曲曲的交界
-    if ( uHalf > 0.001 ) {
-      float side = smoothstep( -0.3, 0.3, d.x + 0.1 * sin( h * 5.0 ) + 0.05 * sin( h * 13.0 + d.z * 3.0 ) );
-      col *= mix( vec3( 1.0 ), mix( vec3( 1.62, 0.66, 0.42 ), vec3( 0.42, 0.86, 1.6 ), side ), uHalf );
-    }
+    if ( uHalf > 0.001 ) col *= halves( d );
     // 透明度告訴後製「這裡不要暈開」：日蝕的圓盤才會是黑的，不會被旁邊的日冕糊成橘色
     gl_FragColor = vec4( col * uDim, 1.0 - disc * uEclipse );
   }
@@ -437,6 +441,7 @@ const seaFragment = /* glsl */ `
   uniform float uTime;
   uniform sampler2D tPuffs;
   varying vec3 vW;
+  ${HALVES}
   void main() {
     vec3 ray = vW - cameraPosition;
     float dist = length( ray.xz );
@@ -456,7 +461,10 @@ const seaFragment = /* glsl */ `
     vec3 col = mix( uCloudDark, uCloudLit, clamp( sun * 0.85 + high * 0.6 - 0.42, 0.0, 1.0 ) );
     col *= 0.5 + 0.75 * smoothstep( 0.2, 0.75, high );
     col += uMoonColor * toMoon * sun * sun * 0.45;
-    col = mix( col, mix( uHorizon, uMoonColor, 0.12 * toMoon ), smoothstep( 70.0, 800.0, dist ) );
+    // 照到月光的那一片到最遠的地方也要化進地平線，天和海之間才不會有一條線
+    float lit = 0.12 * toMoon * ( 1.0 - smoothstep( 500.0, 1600.0, dist ) );
+    col = mix( col, mix( uHorizon, uMoonColor, lit ), smoothstep( 70.0, 800.0, dist ) );
+    if ( uHalf > 0.001 ) col *= halves( v );
     gl_FragColor = vec4( col * uDim, 1.0 );
   }
 `
@@ -485,6 +493,7 @@ export class CloudSea {
         uCloudDark: { value: tone.cloudDark },
         uDim: { value: 1 },
         uTime: { value: 0 },
+        uHalf: { value: 0 },
         tPuffs: { value: this.tile.texture },
       },
       fog: false,
@@ -495,9 +504,11 @@ export class CloudSea {
     this.mesh.renderOrder = 1
   }
 
-  update(time: number, dim: number) {
-    this.material.uniforms.uTime.value = time
-    this.material.uniforms.uDim.value = dim
+  update(time: number, half: number, dim: number) {
+    const u = this.material.uniforms
+    u.uTime.value = time
+    u.uHalf.value = half
+    u.uDim.value = dim
   }
 
   dispose() {
