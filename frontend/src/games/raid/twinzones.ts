@@ -1254,6 +1254,8 @@ export class TwinHazards implements Perils {
         const eye = twins.eye.mesh.position
         const span = s.twins?.dawn
         const k = span ? clamp((s.clock - span[0]) / (span[1] - span[0]), 0, 1) : 0
+        // 要瞄的眼睛在正中間：圍著祂們的冰晶先碎掉
+        if (beat(0.05)) vfx.thaw(17, 0.45)
         if (beat(0.75)) {
           vfx.pop(eye, 9, LIGHT, 0.5)
           fx.ring(eye, 1, 16, 0.7, 0xffe0c0, { face: true, width: 0.2, glow: 4 })

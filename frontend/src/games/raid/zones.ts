@@ -1297,6 +1297,9 @@ export class Fields {
   private readonly audio: RaidAudio
   private readonly kit: Kit
   private readonly live = new Map<number, FieldVis>()
+  /** 風雪停到這一刻（伺服器的時間）、已經吹散的（名單上還有也不再做出來）：見 `part` */
+  private calm = -Infinity
+  private readonly parted = new Set<number>()
 
   constructor(scene: Scene, tele: Tele, fx: Fx, vfx: Vfx, post: Post, audio: RaidAudio) {
     this.scene = scene
@@ -1306,6 +1309,25 @@ export class Fields {
     this.post = post
     this.audio = audio
     this.kit = new Kit(fx)
+  }
+
+  /**
+   * 參商換階段，`until` 之前都打不動：圍著祂們的冰晶碎掉，火龍捲、焚天、永冬也吹散，才看得到兩尊在換位子。
+   * 只收畫面，伺服器照算：打得動之後永冬剩下的風雪和冰劍照樣演
+   */
+  part(until: number) {
+    this.vfx.thaw(17, 0.45)
+    this.calm = until
+    for (const v of this.live.values()) {
+      if (v.kind === 'tornado' || v.kind === 'inferno') {
+        // 場上的東西沒變的話伺服器不會再送名單來（`sync`）：這裡就先收掉
+        this.parted.add(v.field.id)
+        v.alive = false
+      } else if (v.kind === 'blizzard') {
+        this.shatter(v)
+        v.blades = v.blades.filter((b) => b.at >= until)
+      }
+    }
   }
 
   sync(fields: Field[], clock: number) {
@@ -1319,11 +1341,12 @@ export class Fields {
         v = undefined
       }
       if (!v) {
+        if (this.parted.has(field.id)) continue
         v = this.make(field, clock)
         this.live.set(field.id, v)
       }
       v.field = field
-      v.alive = true
+      v.alive = !this.parted.has(field.id)
     }
   }
 
@@ -1675,6 +1698,8 @@ export class Fields {
 
   clear() {
     for (const v of [...this.live.values()]) this.remove(v)
+    this.parted.clear()
+    this.calm = -Infinity
   }
 
   /** 時間到了、收掉的那一下 */
@@ -2423,7 +2448,7 @@ export class Fields {
       if (gone && !v.ended) {
         v.ended = true
         // 換一局、重新整理時整批不見的不演（那時候 t1 還沒到）
-        if (clock > f.t1 - 400) this.finale(v, boss)
+        if (clock > f.t1 - 400 && !(v.kind === 'blizzard' && clock < this.calm)) this.finale(v, boss)
         else {
           v.twister?.end()
           v.twister = null
@@ -2665,6 +2690,7 @@ export class Fields {
         }
         case 'blizzard': {
           this.swords(v, clock, dt, time, boss)
+          if (clock < this.calm) break
           // 收掉之後（插滿冰劍的樣子留著的那一下）風雪就停了
           if (clock < f.t1) {
             // 繞著 boss 轉的風雪：雪花、橫著飛的雪絲、一層一層的雪幕；冰晶不時在巨像身上炸開

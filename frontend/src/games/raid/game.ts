@@ -1417,6 +1417,7 @@ export class RaidGame {
     const t = clock - atk.t0
     if (this.turning !== atk.id && t >= 0) {
       this.turning = atk.id
+      this.fields.part(atk.t1)
       if (this.me !== null) this.ultT = Math.max(this.ultT, ULT_BACK + turn.look)
     }
     if (this.turned >= turn.to || t < turn.sky) return
@@ -3501,13 +3502,15 @@ export class RaidGame {
         f.cdMax[i] = spells[i].cd
       }
       f.dashes = this.dashes
-      // 冷卻最長的那一招剛好的那一刻：響一聲、提醒一下
-      const ready = f.cd[3] <= 0
-      if (ready && !this.ultReady && !me.down && this.phase === 'battle') {
-        this.audio.ready()
-        this.emit({ type: 'toast', text: `${spells[3].name}好了！${this.touch ? '' : '按 R 施放'}` })
+      // 冷卻最長的那一招剛好的那一刻：響一聲、提醒一下。首領正打不到（換階段）就等打得到再說，不要叫人白放
+      if (f.cd[3] > 0) this.ultReady = false
+      else if (!this.ultReady && !this.bossInput.immune) {
+        this.ultReady = true
+        if (!me.down && this.phase === 'battle') {
+          this.audio.ready()
+          this.emit({ type: 'toast', text: `${spells[3].name}好了！${this.touch ? '' : '按 R 施放'}` })
+        }
       }
-      this.ultReady = ready
       f.hit = this.hitT
       f.crit = this.hitCrit
       f.aimOn = this.aimOn

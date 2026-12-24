@@ -965,6 +965,8 @@ type Spike = {
   fall: number
   burst: boolean
   tint: number
+  /** 碎掉時不留霧（一次碎很多根的時候，霧會把後面整個蓋住） */
+  dry?: boolean
 }
 
 /** 冰晶、岩刺 */
@@ -1447,6 +1449,21 @@ export class Vfx {
       burst: kind === ICE,
       tint: tintK,
     })
+  }
+
+  /** 圍著首領的冰晶（離場地中間 `reach` 公尺以內） `seconds` 秒內全部碎掉；還沒長出來的就不長了 */
+  thaw(reach: number, seconds: number) {
+    for (let i = this.spikes.length - 1; i >= 0; i--) {
+      const s = this.spikes[i]
+      if (s.kind !== ICE || Math.hypot(s.x, s.z) > reach) continue
+      const age = this.time - s.t0
+      if (age < 0) {
+        this.spikes.splice(i, 1)
+        continue
+      }
+      s.hold = Math.min(s.hold, Math.max(0, age - s.rise) + Math.random() * seconds)
+      s.dry = true
+    }
   }
 
   /** 一圈往外斜的尖刺，一根接一根竄出來（`wave` 是繞一圈花幾秒） */
@@ -2206,7 +2223,7 @@ export class Vfx {
       const v = rand(2, 6)
       this.sprite(LOOK.shard, x, y, z, a3.x * v, a3.y * v + 1.5, a3.z * v, rand(0.14, 0.34) * (1 + s.wid), 0.08, rand(0.5, 0.95), FROST.hot, FROST.mid)
     }
-    if (s.len > 1.5) this.sprite(LOOK.mist, s.x + b3.x * s.len * 0.5, s.y + b3.y * s.len * 0.5, s.z + b3.z * s.len * 0.5, 0, 0.6, 0, s.len * 0.5, s.len * 1.1, 0.9, STEAM.hot, STEAM.mid)
+    if (s.len > 1.5 && !s.dry) this.sprite(LOOK.mist, s.x + b3.x * s.len * 0.5, s.y + b3.y * s.len * 0.5, s.z + b3.z * s.len * 0.5, 0, 0.6, 0, s.len * 0.5, s.len * 1.1, 0.9, STEAM.hot, STEAM.mid)
     this.fx.spark(s.x + b3.x * s.len, s.y + b3.y * s.len, s.z + b3.z * s.len, 0, 1, 0, FROST.glow, 0.5, 0.3, 0, 1, 2.4)
   }
 
