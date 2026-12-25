@@ -1,0 +1,11 @@
+[package]
+name = "golf"
+version = "0.1.0"
+edition = "2024"
+description = "迷你高爾夫的物理：伺服器和瀏覽器（wasm）用同一份"
+
+# 沒有相依套件：要能編成很小的 wasm，兩邊算出來也要一模一樣
+[dependencies]
+
+[lib]
+path = "src/lib.rs"

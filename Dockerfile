@@ -29,10 +29,15 @@ FROM chef AS planner
 # release build 不編測試，planner 看不到 tests/ 也沒差。之後如果加了 build.rs，要記得一起 COPY 進來
 COPY backend/Cargo.toml backend/Cargo.lock ./
 COPY backend/src ./src
+COPY backend/golf ./golf
 RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder
 COPY --from=planner /app/recipe.json recipe.json
+# recipe 只列 backend 自己，不含路徑相依的 golf（迷你高爾夫的物理），cook 之前要先放好，不然找不到套件。
+# 只給程式：地圖檔（golf/maps）改了，cook 這層的快取還是有效
+COPY backend/golf/Cargo.toml ./golf/
+COPY backend/golf/src ./golf/src
 RUN cargo chef cook --release --recipe-path recipe.json
 COPY backend/ ./
 RUN cargo build --release --locked && mkdir -p /out/data
