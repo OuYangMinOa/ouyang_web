@@ -75,7 +75,10 @@ jobs:
       - name: Backend tests
         if: steps.reuse.outputs.image == ''
         working-directory: backend
-        run: cargo test --locked
+        # golf（迷你高爾夫的物理）是路徑相依套件，要指名才會跑到它自己的測試
+        run: |
+          cargo test --locked
+          cargo test --locked -p golf
       - uses: actions/setup-node@v5
         if: steps.reuse.outputs.image == ''
         with:

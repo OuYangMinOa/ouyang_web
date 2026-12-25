@@ -1,195 +1,1011 @@
-/* ---- 迷你高爾夫 ----
-   球道畫在畫布上（draw.ts，顏色是 --golf-*），這裡是外框、大家的桿數和記分卡 */
-
-.gf,
-.gf-board {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-.gf-field {
-  --grow-min: 260px;
-  --grow-max: 620px;
-  background: var(--golf-rough);
-}
-.gf-field > canvas.aiming {
-  cursor: crosshair;
-}
-.gf-tags {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  right: 8px;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 6px;
-  margin: 0;
-  pointer-events: none;
-}
-.gf-tags > span {
-  padding: 2px 10px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
+/* 迷你高爾夫：整個畫面都是球場，蓋住網站的頁首和側邊欄。
+   蓋在 3D 畫面上的牌子（第幾洞、力道條、第幾桿）用 --golf-*，像球場上的搪瓷牌；選單、計分卡用網站的顏色。 */
+.gf-root {
+  --gf-t: max(12px, env(safe-area-inset-top));
+  --gf-r: max(12px, env(safe-area-inset-right));
+  --gf-b: max(12px, env(safe-area-inset-bottom));
+  --gf-l: max(12px, env(safe-area-inset-left));
+  --gf-line: color-mix(in srgb, var(--golf-cream) 62%, transparent);
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  overflow: hidden;
+  background: var(--bg);
   color: var(--text-h);
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
 }
-
-/* 每一洞開始時的牌子 */
-.gf-sign {
+.gf-root [hidden] {
+  display: none !important;
+}
+.gf-view,
+.gf-view canvas {
   position: absolute;
   inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.gf-view canvas {
+  /* 圓角、縮放都不要插進來：直接貼滿 */
+  touch-action: none;
+}
+
+/* ───────── 搪瓷牌 ───────── */
+.gf-sign {
+  background: var(--golf-sign);
+  color: var(--golf-cream);
+  border-radius: 7px;
+  box-shadow:
+    inset 0 0 0 3px var(--golf-sign),
+    inset 0 0 0 4px var(--gf-line),
+    var(--shadow);
+  font-variant-numeric: tabular-nums;
+}
+
+.gf-top {
+  position: absolute;
+  z-index: 6;
+  top: var(--gf-t);
+  left: var(--gf-l);
+  right: var(--gf-r);
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  margin: 0;
+  align-items: flex-start;
+  gap: 8px;
   pointer-events: none;
-  animation: gf-sign 3.4s ease both;
 }
-.gf-sign > span {
-  padding: 2px 14px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-weight: 700;
+.gf-top > *,
+.gf-top-end > * {
+  pointer-events: auto;
 }
-.gf-sign > strong {
-  padding: 6px 22px;
-  border-radius: 14px;
-  background: var(--surface);
-  box-shadow: 0 6px 22px rgb(0 0 0 / 0.25);
-  color: var(--text-h);
-  font-size: clamp(24px, 9cqw, 40px);
-  line-height: 1.3;
-}
-@keyframes gf-sign {
-  0% {
-    opacity: 0;
-    transform: translateY(16px) scale(0.9);
-  }
-  12%,
-  82% {
-    opacity: 1;
-    transform: none;
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(-12px);
-  }
-}
-
-/* ---- 大家打到第幾桿（其他的在 party.css 的 .party-chips） ---- */
-
-.gf-players > li.done {
-  background: color-mix(in srgb, var(--ok) 12%, var(--surface));
-}
-.gf-players > li.offline {
-  opacity: 0.6;
-}
-
-/* ---- 記分卡 ---- */
-
-.gf-summary {
+.gf-top-end {
   display: flex;
-  flex-direction: column;
+  gap: 8px;
+  margin-left: auto;
+}
+button.gf-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: var(--golf-sign);
+  color: var(--golf-cream);
+  box-shadow: var(--shadow);
+}
+button.gf-icon:hover,
+button.gf-icon[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--golf-sign) 78%, var(--golf-cream));
+}
+button.gf-icon.flip svg {
+  transform: scaleX(-1);
+}
+
+.gf-tee {
+  min-width: 148px;
+  max-width: min(240px, 46vw);
+  padding: 9px 12px 9px 9px;
+}
+.gf-tee header {
+  display: flex;
+  align-items: center;
   gap: 10px;
 }
-.gf-card {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
+.gf-tee header > b {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 4px;
+  background: var(--golf-cream);
+  color: var(--golf-sign);
+  font-size: 25px;
+  font-weight: 800;
+  line-height: 1;
+}
+.gf-tee header > span {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+}
+.gf-tee strong {
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-  color: var(--text-h);
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-  table-layout: fixed;
-}
-.gf-card th,
-.gf-card td {
-  padding: 6px 1px;
-  border: 0;
-  border-top: 1px solid var(--border);
-  text-align: center;
-  font-weight: 500;
-}
-.gf-card thead th {
-  border-top: 0;
-  background: color-mix(in srgb, var(--golf-green) 30%, var(--surface));
-  font-size: 12px;
-}
-.gf-card tr > :first-child {
-  width: 26%;
-  padding-left: 8px;
-  overflow: hidden;
-  text-align: left;
+  font-size: 17px;
+  letter-spacing: 0.04em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gf-card tr > :last-child {
-  width: 13%;
-  font-weight: 700;
+.gf-tee small {
+  font-size: 12px;
+  opacity: 0.8;
 }
-.gf-card tr.me {
-  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+.gf-tee ul {
+  display: grid;
+  gap: 3px;
+  margin: 9px 0 1px;
+  padding: 8px 0 0 3px;
+  border-top: 1px solid color-mix(in srgb, var(--golf-cream) 28%, transparent);
+  list-style: none;
 }
-.gf-card tr.won > :first-child {
-  color: var(--ok);
-  font-weight: 700;
-}
-/* 低於標準桿圈起來、高於的加框，和真的記分卡一樣 */
-.gf-card em {
-  display: inline-block;
-  min-width: 20px;
-  box-sizing: border-box;
-  border: 1.5px solid transparent;
-  font-style: normal;
-  line-height: 18px;
-}
-.gf-card em.under {
-  border-color: var(--ok);
-  border-radius: 999px;
-  color: var(--ok);
-  font-weight: 700;
-}
-.gf-card em.over {
-  border-color: var(--danger);
-  border-radius: 4px;
-  color: var(--danger);
-}
-.gf-next {
+.gf-tee li {
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.gf-tee li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gf-tee li > em {
+  margin-left: auto;
+  padding-left: 8px;
+  font-style: normal;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.gf-tee li.me {
+  font-weight: 700;
+}
+.gf-tee li.done {
+  opacity: 0.68;
+}
+.gf-tee li.off > span {
+  text-decoration: line-through;
+}
+
+/* 小球：跟場上的球同一個顏色、同一種圖案 */
+.gf-dot {
+  --trim: var(--golf-cream);
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: linear-gradient(to bottom, var(--seat) 38%, var(--trim) 38% 62%, var(--seat) 62%);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--golf-cream) 55%, transparent);
+}
+.gf-dot.p1 {
+  background: linear-gradient(to bottom, var(--seat) 24%, var(--trim) 24% 38%, var(--seat) 38% 62%, var(--trim) 62% 76%, var(--seat) 76%);
+}
+.gf-dot.p2 {
+  background: linear-gradient(to right, var(--seat) 50%, var(--trim) 50%);
+}
+.gf-dot.p3 {
+  background: conic-gradient(var(--seat) 25%, var(--trim) 25% 50%, var(--seat) 50% 75%, var(--trim) 75%);
+}
+.gf-dot.p4 {
+  background:
+    linear-gradient(to bottom, transparent 42%, var(--trim) 42% 58%, transparent 58%),
+    linear-gradient(to right, var(--seat) 42%, var(--trim) 42% 58%, var(--seat) 58%);
+}
+.gf-dot.p5 {
+  background: radial-gradient(circle, var(--trim) 32%, var(--seat) 34%);
+}
+.gf-dot.p6 {
+  background: repeating-linear-gradient(60deg, var(--seat) 0 3px, var(--trim) 3px 5.5px);
+}
+.gf-dot.p7 {
+  background: linear-gradient(to bottom, var(--trim) 26%, var(--seat) 26% 74%, var(--trim) 74%);
+}
+
+.gf-clock {
+  display: grid;
+  place-items: center;
+  min-width: 74px;
+  height: 44px;
+  padding: 0 12px;
+  font-size: 17px;
+  font-weight: 700;
+}
+.gf-clock .party-timer {
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.gf-clock .party-timer.urgent {
+  color: var(--golf-mark);
+}
+
+/* ───────── 力道條 ───────── */
+.gf-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.gf-power {
+  --p: 0;
+  --l: 0;
+  position: absolute;
+  right: calc(var(--gf-r) + 40px);
+  top: 53%;
+  width: 28px;
+  height: min(54vh, 430px);
+  transform: translateY(-50%);
+  opacity: 0.72;
+  transition: opacity 0.2s;
+}
+.gf-power.ready {
+  opacity: 1;
+}
+.gf-power.flying {
+  opacity: 0;
+}
+.gf-tube {
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  background: var(--golf-sign);
+  box-shadow:
+    0 0 0 2px var(--golf-cream),
+    var(--shadow);
+}
+.gf-fill {
+  position: absolute;
+  inset: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to top, var(--golf-low), var(--golf-mid) 52%, var(--golf-high) 92%);
+  clip-path: inset(calc((1 - var(--p)) * 100%) 0 0 0);
+}
+/* 每一成一條刻度 */
+.gf-tube::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  background: repeating-linear-gradient(to top, transparent 0 calc(10% - 1px), var(--gf-line) calc(10% - 1px) 10%);
+  mask: linear-gradient(to right, black 0 28%, transparent 28% 72%, black 72%);
+}
+.gf-tube > b {
+  position: absolute;
+  left: calc(100% + 10px);
+  transform: translateY(50%);
+  color: var(--golf-cream);
+  font-size: 13px;
+  line-height: 1;
+  text-shadow:
+    0 0 3px var(--golf-sign),
+    0 0 6px var(--golf-sign),
+    0 1px 2px var(--golf-sign);
+  font-variant-numeric: tabular-nums;
+}
+/* 上一桿的力道：橫過整條的一條線，旁邊掛一張小牌子 */
+.gf-last {
+  position: absolute;
+  left: -7px;
+  right: -7px;
+  bottom: calc(4px + var(--l) * (100% - 8px));
+  height: 4px;
+  margin-bottom: -2px;
+  border-radius: 2px;
+  background: var(--golf-mark);
+  box-shadow: 0 0 0 1px var(--golf-sign);
+}
+.gf-last > span {
+  position: absolute;
+  right: calc(100% + 6px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--golf-mark);
+  color: var(--golf-sign);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.3;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.gf-last > span::after {
+  content: '';
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  margin-top: -5px;
+  border: 5px solid transparent;
+  border-left-color: var(--golf-mark);
+  border-right-width: 0;
+}
+/* 現在拉了多少 */
+.gf-now {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%) scale(0.86);
+  min-width: 54px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--golf-cream);
+  color: var(--golf-sign);
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.15;
+  text-align: center;
+  opacity: 0;
+  transition:
+    opacity 0.12s,
+    transform 0.12s;
+  font-variant-numeric: tabular-nums;
+}
+.gf-power.charging .gf-now {
+  opacity: 1;
+  transform: translateX(-50%);
+}
+
+/* 觸控：力道條就是操作的地方，做大一點 */
+.touch .gf-power {
+  right: calc(var(--gf-r) + 34px);
+  width: 46px;
+  height: min(46vh, 330px);
+  pointer-events: auto;
+  touch-action: none;
+}
+.touch .gf-power::before {
+  content: '';
+  position: absolute;
+  inset: -34px -46px -44px -26px;
+}
+.touch .gf-power > small {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 10px);
+  transform: translateX(-50%);
+  color: var(--golf-cream);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-shadow:
+    0 0 4px var(--golf-sign),
+    0 0 8px var(--golf-sign);
+}
+.touch .gf-power.charging > small {
+  opacity: 0;
+}
+.touch .gf-now {
+  left: auto;
+  right: calc(100% + 14px);
+  bottom: calc(var(--p) * 100%);
+  margin-bottom: -20px;
+  transform: scale(0.86);
+}
+.touch .gf-power.charging .gf-now {
+  transform: none;
+}
+
+/* 第幾桿、離洞口多遠 */
+.gf-shot {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--gf-b) + 10px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: baseline;
   gap: 12px;
+  padding: 10px 18px;
+  white-space: nowrap;
+  transition: opacity 0.25s;
+}
+.gf-shot strong {
+  font-size: 18px;
+  letter-spacing: 0.05em;
+}
+.gf-far {
+  font-size: 14px;
+  opacity: 0.85;
+}
+.gf-shot.rolling {
+  opacity: 0.6;
+}
+.gf-shot.flying {
+  opacity: 0;
+}
+
+/* 別人的名牌 */
+.gf-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: 9em;
+  overflow: hidden;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--seat) 58%, var(--golf-sign));
+  color: var(--golf-cream);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+/* ───────── 畫面上的字 ───────── */
+.gf-intro {
+  position: absolute;
+  z-index: 5;
+  left: calc(var(--gf-l) + clamp(4px, 4vw, 60px));
+  bottom: calc(var(--gf-b) + clamp(40px, 12vh, 120px));
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  column-gap: 18px;
+  padding: 16px 26px 16px 16px;
+  border-radius: 9px;
+  background: var(--golf-sign);
+  color: var(--golf-cream);
+  box-shadow:
+    inset 0 0 0 5px var(--golf-sign),
+    inset 0 0 0 6.5px var(--gf-line),
+    var(--shadow);
+  pointer-events: none;
+  animation: gf-in 0.45s 0.25s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+.gf-intro b {
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  width: clamp(58px, 9vw, 84px);
+  aspect-ratio: 1;
+  border-radius: 6px;
+  background: var(--golf-cream);
+  color: var(--golf-sign);
+  font-size: clamp(40px, 6.6vw, 60px);
+  font-weight: 800;
+  line-height: 1;
+}
+.gf-intro strong {
+  align-self: end;
+  font-size: clamp(26px, 4.4vw, 42px);
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+}
+.gf-intro span {
+  align-self: start;
+  font-size: 16px;
+  opacity: 0.85;
+}
+@keyframes gf-in {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+}
+
+.gf-big {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  top: 17%;
+  display: grid;
+  justify-items: center;
+  transform: translateX(-50%);
+  color: var(--golf-cream);
+  white-space: nowrap;
+  pointer-events: none;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 9px var(--golf-sign);
+  animation: gf-pop 3.2s both;
+}
+.gf-big strong {
+  font-size: clamp(44px, 9vw, 92px);
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+}
+.gf-big span {
+  -webkit-text-stroke-width: 6px;
+  font-size: clamp(18px, 2.6vw, 26px);
+  font-weight: 700;
+}
+@keyframes gf-pop {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.7);
+  }
+  7% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1.07);
+  }
+  12%,
+  88% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-14px);
+  }
+}
+.gf-note {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: calc(var(--gf-b) + 78px);
+  max-width: calc(100% - 40px);
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 6px;
+  background: var(--golf-cream);
+  color: var(--golf-sign);
+  box-shadow: var(--shadow);
+  font-weight: 700;
+  text-align: center;
+  pointer-events: none;
+}
+.gf-note.warn {
+  background: var(--danger);
+  color: var(--golf-cream);
+}
+.gf-watch {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: calc(var(--gf-b) + 10px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  white-space: nowrap;
+}
+.gf-watch .gf-icon {
+  box-shadow: none;
+}
+
+.gf-feed {
+  position: absolute;
+  z-index: 5;
+  left: var(--gf-l);
+  bottom: calc(var(--gf-b) + 4px);
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  width: min(300px, 44vw);
+}
+.gf-feed p {
+  margin: 0;
+  padding: 3px 10px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--golf-sign) 82%, transparent);
+  color: var(--golf-cream);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  /* 說完幾秒就收掉 */
+  animation: gf-fade 7s forwards;
+}
+.gf-feed p.ok,
+.gf-feed p.accent {
+  color: var(--golf-mark);
+  font-weight: 700;
+}
+@keyframes gf-fade {
+  0%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+.gf-feed form,
+.gf-feed input {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 16px;
+}
+
+.gf-click {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 20px;
+  border: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--golf-sign) 46%, transparent);
+  color: var(--golf-cream);
+  cursor: pointer;
+  /* 游標能自己鎖回去的時候只差一瞬間，不要閃一下 */
+  animation: gf-ask 0.2s 0.4s backwards;
+}
+@keyframes gf-ask {
+  from {
+    opacity: 0;
+  }
+}
+.gf-click:hover {
+  background: color-mix(in srgb, var(--golf-sign) 40%, transparent);
+}
+.gf-click strong {
+  font-size: 34px;
+  letter-spacing: 0.06em;
+}
+.gf-click span {
+  font-size: 17px;
+}
+
+/* ───────── 面板：選單、計分卡 ───────── */
+.gf-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: flex;
+  box-sizing: border-box;
+  padding: calc(var(--gf-t) + 52px) var(--gf-r) var(--gf-b) var(--gf-l);
+  touch-action: pan-y;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.gf-side {
+  pointer-events: none;
+}
+.gf-center {
+  align-items: center;
+  justify-content: center;
+  padding-top: var(--gf-t);
+  background: var(--scrim);
+}
+/* 按住 Tab 看計分卡的時候滑鼠照樣可以打；觸控沒有 Tab，點哪裡都關掉 */
+.gf-peek {
+  background: none;
+  pointer-events: none;
+}
+@media (pointer: coarse) {
+  .gf-peek {
+    pointer-events: auto;
+  }
+}
+.gf-panel {
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px 22px;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+}
+.gf-side .gf-panel {
+  align-self: flex-start;
+  width: 430px;
+}
+.gf-panel h1 {
+  margin: 0 0 14px;
+  font-size: 28px;
+  letter-spacing: 0.04em;
+}
+.gf-panel h2 {
+  margin: 0 0 14px;
+  font-size: 21px;
+}
+.gf-panel .party-lobby-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.gf-maps > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.gf-maps > p {
+  /* 兩行的高度先留著，換地圖的時候底下的按鈕才不會跳 */
+  min-height: 3em;
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+button.gf-map {
+  display: grid;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-h);
+  text-align: left;
+}
+button.gf-map img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 8 / 5;
+  object-fit: cover;
+}
+button.gf-map strong {
+  padding: 7px 11px 8px;
+  font-size: 15px;
+}
+button.gf-map.on {
+  border-color: var(--golf-sign);
+  background: var(--golf-sign);
+  color: var(--golf-cream);
+  box-shadow: 0 0 0 2px var(--golf-sign);
+}
+button.gf-map:disabled:not(.on) {
+  opacity: 0.45;
+}
+.gf-solo {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.gf-rules {
+  margin-top: 14px;
+}
+.gf-rules summary {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  color: var(--text-h);
+  font-weight: 700;
+  cursor: pointer;
+}
+.gf-rules summary::before {
+  content: '＋';
+  margin-right: 6px;
+}
+.gf-rules[open] summary::before {
+  content: '－';
+}
+.gf-rules p {
+  margin: 8px 0;
+  font-size: 15px;
+}
+.gf-keys {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 10px;
+  font-size: 15px;
+}
+.gf-keys > div {
+  display: grid;
+  grid-template-columns: 8.6em 1fr;
+  gap: 10px;
+}
+.gf-keys dt {
+  color: var(--text-h);
+  font-weight: 700;
+}
+.gf-keys dd {
   margin: 0;
 }
-.gf-next button {
-  min-width: 160px;
-  min-height: 44px;
+
+.gf-pause {
+  width: 460px;
 }
-@media (max-width: 480px) {
+.gf-pause .segmented-field,
+.gf-slider {
+  margin: 12px 0;
+}
+.gf-slider {
+  display: grid;
+  grid-template-columns: 5em 1fr 3em;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+}
+.gf-slider input {
+  min-width: 0;
+  accent-color: var(--accent);
+}
+.gf-slider output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.gf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+/* 計分卡 */
+.gf-summary {
+  width: min(680px, 100%);
+}
+/* 看成績的時候聊天只留幾行，輸入框才不會被擠到畫面外 */
+.gf-summary .party-chat {
+  margin-top: 16px;
+}
+.gf-summary .party-chat h3 {
+  display: none;
+}
+.gf-summary .party-chat-log {
+  height: clamp(66px, 100dvh - 660px, 180px);
+}
+.gf-card {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--text-h);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.gf-card th,
+.gf-card td {
+  height: 38px;
+  padding: 0 2px;
+  border: 1px solid var(--border);
+  text-align: center;
+  font-weight: 500;
+}
+.gf-card th:first-child {
+  width: 30%;
+  max-width: 0;
+  padding: 0 8px;
+  text-align: left;
+}
+.gf-card tbody th {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gf-card tbody th .gf-dot {
+  display: inline-block;
+  margin-right: 7px;
+  vertical-align: -2px;
+}
+.gf-card thead tr:first-child th {
+  background: var(--golf-sign);
+  color: var(--golf-cream);
+  border-color: var(--golf-sign);
+  font-weight: 700;
+}
+.gf-card thead th.now {
+  box-shadow: inset 0 -4px 0 var(--golf-mark);
+}
+.gf-card .par {
+  color: var(--text);
+  background: color-mix(in srgb, var(--border) 34%, transparent);
+}
+.gf-card tr.me th {
+  font-weight: 800;
+}
+.gf-card tr.won td:last-child {
+  background: color-mix(in srgb, var(--golf-mark) 34%, transparent);
+}
+.gf-card td b {
+  font-size: 17px;
+}
+.gf-card td i {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  box-sizing: border-box;
+  font-style: normal;
+  line-height: 1;
+}
+/* 比標準桿少：圈起來；多：框起來；差兩桿以上圈兩圈 */
+.gf-card i.under {
+  border: 1.5px solid var(--ok);
+  border-radius: 50%;
+}
+.gf-card i.over {
+  border: 1.5px solid var(--text);
+}
+.gf-card i.far {
+  border-style: double;
+  border-width: 4px;
+}
+
+.gf-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  background: var(--bg);
+  color: var(--text);
+  text-align: center;
+  pointer-events: none;
+}
+.gf-loading.swap {
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+}
+.gf-loading strong {
+  color: var(--text-h);
+  font-size: 26px;
+  letter-spacing: 0.1em;
+}
+.gf-loading b {
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 900px) {
+  /* 左邊是選單的時候，字放在右邊空出來的地方 */
+  .gf-side ~ .gf-loading {
+    padding-left: 440px;
+  }
+}
+
+@media (max-width: 640px) {
+  .gf-panel {
+    padding: 16px 14px;
+  }
+  .gf-side .gf-panel {
+    width: 100%;
+  }
+  .gf-keys > div {
+    grid-template-columns: 7em 1fr;
+  }
   .gf-card {
     font-size: 13px;
   }
-  .gf-card tr > :first-child {
-    width: 23%;
-    padding-left: 6px;
+  .gf-card th:first-child {
+    padding: 0 5px;
   }
-  .gf-card em {
-    min-width: 17px;
-    line-height: 16px;
+  .gf-card td i {
+    width: 22px;
+    height: 22px;
+  }
+  .gf-shot {
+    left: var(--gf-l);
+    bottom: calc(var(--gf-b) + 6px);
+    transform: none;
+  }
+  .gf-feed {
+    bottom: calc(var(--gf-b) + 64px);
+    width: 56vw;
+  }
+  .gf-note {
+    bottom: auto;
+    top: 32%;
+  }
+  .gf-tee {
+    min-width: 0;
+  }
+  .gf-tee ul {
+    font-size: 12px;
+  }
+  .gf-clock {
+    min-width: 62px;
+    padding: 0 8px;
+    font-size: 15px;
+  }
+}
+/* 橫著拿的手機：高度很小 */
+@media (max-height: 460px) {
+  .gf-power {
+    height: 56vh;
+    top: 55%;
+  }
+  .gf-tee li {
+    line-height: 1.25;
+  }
+  .gf-intro {
+    bottom: calc(var(--gf-b) + 16px);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .gf-sign {
-    animation: none;
+  .gf-intro,
+  .gf-big {
+    animation-duration: 0.01s, 0.01s;
+    animation-delay: 0s;
   }
 }

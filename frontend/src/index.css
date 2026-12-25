@@ -390,6 +390,13 @@
   --td-poison: #3f9b4b;
   --td-sniper: #a8412e;
   --td-beacon: #c2410c;
+  /* 迷你高爾夫：球道牌、力道條是搪瓷牌的樣子，蓋在 3D 畫面上 */
+  --golf-sign: #1f4a3d;
+  --golf-cream: #f8f1de;
+  --golf-mark: #ffb83d;
+  --golf-low: #86cf8f;
+  --golf-mid: #f4c64f;
+  --golf-high: #e4553d;
   /* 畫布遊戲共用：眼白和白色描邊、眼珠和字的描邊、臉頰 */
   --toon-white: #ffffff;
   --toon-ink: #1a1d24;
@@ -416,18 +423,6 @@
   --cw-pink: #f2a7ad;
   --cw-horn: #e8d9b0;
   --cw-smoke: #8c8680;
-  /* 迷你高爾夫：球道外的草、球道兩種草皮、木牆側面和上面、沙坑、水池、加速帶、一對傳送門、洞 */
-  --golf-rough: #4b8a45;
-  --golf-green: #86cb6c;
-  --golf-green-b: #7cc263;
-  --golf-wall: #8f5a30;
-  --golf-wall-top: #cd9558;
-  --golf-sand: #eedaa2;
-  --golf-water: #56aadb;
-  --golf-boost: #f59e0b;
-  --golf-portal-a: #7c3aed;
-  --golf-portal-b: #ea580c;
-  --golf-hole: #1c2a1c;
   /* 水球大戰：沙灘兩種格子、石柱、木箱和箱子的邊、水、水花、小人的膚色 */
   --wb-sand-a: #f5e5bb;
   --wb-sand-b: #ecd9a7;
@@ -698,6 +693,13 @@
     --td-poison: #7ddc86;
     --td-sniper: #ff8f7a;
     --td-beacon: #ff9d5c;
+    /* 迷你高爾夫：球道牌、力道條 */
+    --golf-sign: #17392f;
+    --golf-cream: #f1e9d4;
+    --golf-mark: #ffb83d;
+    --golf-low: #7cc486;
+    --golf-mid: #ecc04c;
+    --golf-high: #ea5f47;
     /* 畫布遊戲共用：眼白和白色描邊、眼珠和字的描邊、臉頰 */
     --toon-white: #f4f6f8;
     --toon-ink: #12151b;
@@ -724,18 +726,6 @@
     --cw-pink: #dd979d;
     --cw-horn: #cfc09a;
     --cw-smoke: #6f6a66;
-    /* 迷你高爾夫：球道外的草、球道兩種草皮、木牆側面和上面、沙坑、水池、加速帶、一對傳送門、洞 */
-    --golf-rough: #1f3b27;
-    --golf-green: #43843f;
-    --golf-green-b: #3c7a39;
-    --golf-wall: #5e3d22;
-    --golf-wall-top: #8d623a;
-    --golf-sand: #a8925c;
-    --golf-water: #285f86;
-    --golf-boost: #fbbf24;
-    --golf-portal-a: #a78bfa;
-    --golf-portal-b: #fb923c;
-    --golf-hole: #0a120b;
     /* 水球大戰：沙灘兩種格子、石柱、木箱和箱子的邊、水、水花、小人的膚色 */
     --wb-sand-a: #4d4b3a;
     --wb-sand-b: #454332;
@@ -998,6 +988,13 @@
   --td-poison: #7ddc86;
   --td-sniper: #ff8f7a;
   --td-beacon: #ff9d5c;
+  /* 迷你高爾夫：球道牌、力道條 */
+  --golf-sign: #17392f;
+  --golf-cream: #f1e9d4;
+  --golf-mark: #ffb83d;
+  --golf-low: #7cc486;
+  --golf-mid: #ecc04c;
+  --golf-high: #ea5f47;
   /* 畫布遊戲共用：眼白和白色描邊、眼珠和字的描邊、臉頰 */
   --toon-white: #f4f6f8;
   --toon-ink: #12151b;
@@ -1024,18 +1021,6 @@
   --cw-pink: #dd979d;
   --cw-horn: #cfc09a;
   --cw-smoke: #6f6a66;
-  /* 迷你高爾夫：球道外的草、球道兩種草皮、木牆側面和上面、沙坑、水池、加速帶、一對傳送門、洞 */
-  --golf-rough: #1f3b27;
-  --golf-green: #43843f;
-  --golf-green-b: #3c7a39;
-  --golf-wall: #5e3d22;
-  --golf-wall-top: #8d623a;
-  --golf-sand: #a8925c;
-  --golf-water: #285f86;
-  --golf-boost: #fbbf24;
-  --golf-portal-a: #a78bfa;
-  --golf-portal-b: #fb923c;
-  --golf-hole: #0a120b;
   /* 水球大戰：沙灘兩種格子、石柱、木箱和箱子的邊、水、水花、小人的膚色 */
   --wb-sand-a: #4d4b3a;
   --wb-sand-b: #454332;

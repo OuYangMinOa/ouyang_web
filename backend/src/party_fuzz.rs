@@ -154,11 +154,15 @@ fn cowcannon() {
 
 #[test]
 fn minigolf() {
-    rampage::<crate::minigolf::MiniGolf>(3, 1, json!({ "holes": 9, "secs": 45 }), |view, rng| {
-        let at = if rng.chance(0.8) { view["clock"].clone() } else { number(rng, 0.0, 60_000.0) };
+    rampage::<crate::minigolf::MiniGolf>(3, 1, json!({ "holes": 9, "secs": 60 }), |view, rng| {
+        let now = (view["clock"].as_f64().unwrap() - view["holeAt"].as_f64().unwrap()) * 0.24;
+        let tick = if rng.chance(0.8) { json!(now) } else { number(rng, 0.0, 60_000.0) };
         match rng.below(10) {
             0 => json!({ "type": "ready" }),
-            _ => json!({ "type": "shoot", "angle": number(rng, -7.0, 7.0), "power": number(rng, 0.0, 1.0), "at": at }),
+            1 => json!({ "type": "ping", "t": number(rng, 0.0, 1e6) }),
+            _ => {
+                json!({ "type": "shoot", "id": integer(rng, 0, 9999), "tick": tick, "yaw": number(rng, -7.0, 7.0), "power": number(rng, 0.0, 1.0) })
+            }
         }
     });
 }

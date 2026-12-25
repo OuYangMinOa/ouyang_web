@@ -1,5 +1,7 @@
 # backend
 backend/target/
+backend/golf/target/
+backend/golf/Cargo.lock
 backend/data/
 *.db
 *.db-shm
