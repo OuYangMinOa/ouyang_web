@@ -1,417 +1,561 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
-import { fitBox } from '../shared/fit'
-import { Countdown } from '../shared/Party'
-import { PartyGame, PartyOptions, Ranks } from '../shared/PartyGame'
-import { useSfx, type Synth } from '../shared/sfx'
-import { clamp, SEAT_COLORS, useColors, useStage } from '../shared/stage'
-import { Segmented, SfxButton, StatusLine } from '../shared/ui'
-import { useParty, type Party } from '../shared/useParty'
-import { COLORS, Scene, type Aim, type Sound } from './draw'
-import { FAILED, verdict, type GolfOptions, type GolfParty, type GolfView } from './types'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router'
+import { lobbyPath, useLobby } from '../lobby/useLobby'
+import { progress } from '../raid/assets'
+import { PartyNotice } from '../shared/Party'
+import { SEAT_COLORS, useColors } from '../shared/stage'
+import { load, save } from '../shared/storage'
+import { useParty } from '../shared/useParty'
+import { GolfGame, type HudFrame, type QualitySetting, type Signal } from './game'
+import { Clock, Instruments, Scorecard, Sign } from './Hud'
+import { mapOf, MAPS } from './maps'
+import { seatName } from './names'
+import { Menu, Pause, Summary } from './Panels'
+import { verdict, type GolfParty, type MapId } from './types'
 import './minigolf.css'
 
-type GParty = Party<GolfParty>
+const coarse = () => window.matchMedia('(pointer: coarse)').matches
+const canFullscreen = () => document.fullscreenEnabled === true
 
-function render(synth: Synth, sound: Sound) {
-  const t = synth.tone.bind(synth)
-  if (sound === 'putt') {
-    t('triangle', 900, 500, 0, 0.05, 0.35)
-    t('sine', 220, 120, 0, 0.08, 0.35)
-  } else if (sound === 'wall') t('triangle', 420, 300, 0, 0.06, 0.28)
-  else if (sound === 'spring') t('square', 300, 900, 0, 0.13, 0.1)
-  else if (sound === 'portal') t('sine', 400, 1600, 0, 0.22, 0.22)
-  else if (sound === 'splash') {
-    synth.noise(700, 2600, 0, 0.14, 0.45)
-    synth.noise(2200, 500, 0.08, 0.45, 0.32)
-  } else if (sound === 'cup' || sound === 'ace') {
-    t('sine', 520, 180, 0, 0.12, 0.4)
-    const notes = sound === 'ace' ? [523, 659, 784, 1047, 1319, 1568] : [659, 880]
-    for (const [i, f] of notes.entries()) t('triangle', f, f, 0.12 + i * 0.09, 0.2, 0.2)
-  } else if (sound === 'start') for (const [i, f] of [392, 523].entries()) t('triangle', f, f, i * 0.1, 0.14, 0.14)
-  else {
-    const notes = sound === 'win' ? [523, 659, 784, 1047] : [392, 349, 311, 262]
-    for (const [i, f] of notes.entries()) t('triangle', f, f, i * 0.12, 0.24, 0.2)
-  }
+const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
+
+/** 線條圖示：跟著文字的顏色 */
+function Glyph({ d }: { d: string }) {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  )
 }
+const BACK = 'M15 5l-7 7 7 7'
+const LIST = 'M4 6h16M4 12h16M4 18h16'
+const CARD = 'M5 4h14v16H5zM5 9h14M10 9v11M14.5 9v11'
 
-/** 迷你高爾夫：滾球在伺服器算（backend/src/minigolf.rs），這裡瞄準、播放 */
+type Big = { id: number; title: string; sub: string }
+
 export default function MiniGolf() {
-  const party = useParty<GolfParty>('minigolf')
-  const sfx = useSfx<Sound>('minigolf:sfx', 0.5, render)
-  return (
-    <PartyGame
-      party={party}
-      className="gf"
-      shareTitle="來打迷你高爾夫"
-      intro={
-        <>
-          九個古怪的球道：風車、獨木橋、彈珠台、任意門、冰與沙……大家在同一個球道上同時打，不用等別人。
-          <strong>全部打完桿數最少的贏。</strong>1～8 人，可以加電腦，自己練習也行。
-        </>
+  const navigate = useNavigate()
+  const lobby = useLobby()
+  const gameRef = useRef<GolfGame | null>(null)
+  const frames = useRef<((f: HudFrame) => void) | null>(null)
+  const [ready, setReady] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [got, setGot] = useState(0)
+  /** 現在畫面上的地圖；換地圖的時候蓋著載入中 */
+  const [shown, setShown] = useState<{ map: MapId; names: string[] } | null>(null)
+  const [map, setMap] = useState<MapId>(() => MAPS.find((m) => m.id === load<string>('golf:map', 'frost'))?.id ?? 'frost')
+  const [touch, setTouch] = useState(coarse)
+  const [locked, setLocked] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const [board, setBoard] = useState(false)
+  const [chat, setChat] = useState(false)
+  const [big, setBig] = useState<Big | null>(null)
+  const [note, setNote] = useState<{ id: number; text: string } | null>(null)
+  const [focus, setFocus] = useState<number | null>(null)
+  const [stale, setStale] = useState(false)
+  const [sensitivity, setSensitivity] = useState(() => load('golf:sensitivity', 1))
+  const [volume, setVolume] = useState(() => load('golf:volume', 0.7))
+  const [quality, setQuality] = useState<QualitySetting>(() => load<QualitySetting>('golf:quality', 'auto'))
+  const [free, setFree] = useState(() => load('golf:free', false))
+  const [fullscreen, setFullscreen] = useState(false)
+  const colors = useColors(SEAT_COLORS)
+  const nextId = useRef(1)
+  /** 自己開的房間：照先挑好的地圖改選項；`bots` 不是 null 就加電腦、直接開打 */
+  const plan = useRef<{ map: MapId; bots: number | null; step: string } | null>(null)
+
+  const party = useParty<GolfParty>('minigolf', {
+    onEvent: (e) => {
+      if (!e) return
+      if (e.type === 'pong') gameRef.current?.onPong(e.t, e.clock)
+      else if (e.seat === view?.you) say(e.why === 'water' ? '掉進水裡，加一桿' : '飛出球道，加一桿')
+    },
+  })
+  const { room } = party
+  const playing = room?.phase === 'playing' || room?.phase === 'results'
+  const view = playing ? party.view : null
+  const me = view?.you ?? null
+  const live = view !== null && (view.stage === 'intro' || view.stage === 'play')
+  const seat = me !== null && view ? view.seats[me] : null
+
+  // 新的一洞：收掉上一洞的字
+  const holeKey = view ? `${view.game}:${view.hole}` : ''
+  const [lastHole, setLastHole] = useState(holeKey)
+  if (lastHole !== holeKey) {
+    setLastHole(holeKey)
+    setBig(null)
+    setFocus(null)
+    setBoard(false)
+  }
+
+  function say(text: string) {
+    setNote({ id: nextId.current++, text })
+  }
+
+  function onKey(code: string) {
+    if (code === 'Escape' || code === 'KeyP') setMenu((m) => !m)
+    else if (code === 'Tab') setBoard(true)
+    else if (code === 'Enter' && !touch) setChat(true)
+    else if (seat?.done && (code === 'ArrowLeft' || code === 'KeyA')) gameRef.current?.cycle(-1)
+    else if (seat?.done && (code === 'ArrowRight' || code === 'KeyD')) gameRef.current?.cycle(1)
+    else if (view?.stage === 'intro') gameRef.current?.skip()
+  }
+
+  const register = useCallback((draw: ((f: HudFrame) => void) | null) => {
+    frames.current = draw
+  }, [])
+
+  /** 遊戲說發生了什麼事；內容每次畫完換成最新的 */
+  const signal = useRef<(s: Signal) => void>(() => {})
+  useEffect(() => {
+    signal.current = (s) => {
+      if (s.type === 'cup' && view) {
+        const par = view.pars[view.hole]
+        const n = s.seat === me ? (gameRef.current?.strokes(view) ?? 0) : view.seats[s.seat].strokes
+        if (s.seat === me) setBig({ id: nextId.current++, title: verdict(Math.max(1, n), par), sub: `${Math.max(1, n)} 桿進洞` })
+        else say(`${seatName(party, s.seat)} 進洞了`)
+      } else if (s.type === 'stale') setStale(true)
+      else if (s.type === 'focus') setFocus(s.seat)
+      else if (s.type === 'key') onKey(s.code)
+    }
+  })
+
+  // 建立遊戲：整個頁面只有一個 WebGL 畫面
+  const mount = useCallback((host: HTMLDivElement | null) => {
+    if (!host) return
+    let game: GolfGame | null = null
+    let gone = false
+    try {
+      game = new GolfGame(host, (s) => signal.current(s), (f) => frames.current?.(f))
+    } catch (e) {
+      console.error(e)
+      setError('這個瀏覽器沒辦法顯示 3D 畫面（WebGL 沒有開啟或不支援），換個瀏覽器或更新顯示卡驅動程式再試試。')
+      return
+    }
+    const made = game
+    made.prepare().then(
+      () => {
+        if (gone) return
+        gameRef.current = made
+        setReady(true)
+      },
+      (e: unknown) => {
+        console.error(e)
+        if (!gone) setError('遊戲檔案下載不下來，檢查一下網路，再重新整理試試。')
+      },
+    )
+    return () => {
+      gone = true
+      gameRef.current = null
+      setReady(false)
+      made.dispose()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (ready) gameRef.current?.paint(SEAT_COLORS.map((c) => colors[c]))
+  }, [ready, colors])
+
+  // 背景（也是等一下要打的）地圖
+  const want = room ? room.options.map : map
+  useEffect(() => {
+    const game = ready ? gameRef.current : null
+    if (!game) return
+    const tick = window.setInterval(() => setGot(Math.floor(progress() * 100)), 200)
+    let old = false
+    game.show(want).then(
+      (done) => done && setShown({ map: want, names: game.holeNames() }),
+      (e: unknown) => {
+        console.error(e)
+        if (!old) setError('地圖下載不下來，檢查一下網路，再重新整理試試。')
+      },
+    )
+    return () => {
+      old = true
+      window.clearInterval(tick)
+    }
+  }, [ready, want])
+
+  const { act } = party
+  useEffect(() => {
+    const game = ready ? gameRef.current : null
+    if (!game) return
+    game.connect(act)
+    game.sync(view, party.viewAt)
+  }, [ready, act, view, party.viewAt])
+
+  // 對時：剛進來密一點，之後每五秒一次
+  const talking = ready && live && me !== null && party.connected
+  useEffect(() => {
+    if (!talking) return
+    let n = 0
+    let timer = 0
+    const ping = () => {
+      act({ type: 'ping', t: performance.now() })
+      timer = window.setTimeout(ping, n++ < 5 ? 250 : 5000)
+    }
+    ping()
+    return () => window.clearTimeout(timer)
+  }, [talking, act])
+
+  // 自己開的房間：先把選項改成挑好的地圖，再加電腦、開始（每一步等伺服器回了再做下一步）
+  useEffect(() => {
+    const p = plan.current
+    if (!p || !party.connected || !room || !party.isHost) return
+    if (room.phase !== 'lobby') {
+      plan.current = null
+      return
+    }
+    const once = (step: string, go: () => void) => {
+      if (p.step === step) return
+      p.step = step
+      go()
+    }
+    if (room.options.map !== p.map) return once('map', () => party.setOptions({ ...room.options, map: p.map }))
+    if (p.bots === null) {
+      plan.current = null
+      return
+    }
+    const bots = room.players.filter((x) => x.bot).length
+    if (bots < p.bots) return once('bots', () => party.addBot(p.bots! - bots))
+    plan.current = null
+    party.start()
+  }, [party, room])
+
+  // 誰在操作滑鼠：打球的時候才接
+  const hands = live && me !== null && !menu && !chat && shown?.map === want
+  useEffect(() => {
+    const game = ready ? gameRef.current : null
+    if (!game) return
+    game.hold(hands, live && !menu, free)
+    if (hands && !touch) game.input.relock()
+  }, [ready, hands, live, menu, free, touch])
+  useEffect(() => {
+    if (ready) gameRef.current?.setSensitivity(sensitivity)
+  }, [ready, sensitivity])
+  useEffect(() => {
+    if (ready) gameRef.current?.sounds.setVolume(volume)
+  }, [ready, volume])
+
+  // 遊戲蓋住整個畫面：後面的網頁不要捲動
+  useEffect(() => {
+    const html = document.documentElement
+    const before = html.style.overflow
+    html.style.overflow = 'hidden'
+    return () => {
+      html.style.overflow = before
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+    }
+  }, [])
+
+  useEffect(() => {
+    const onTouch = () => setTouch(true)
+    const onLock = () => setLocked(document.pointerLockElement !== null)
+    const onFull = () => setFullscreen(document.fullscreenElement !== null)
+    window.addEventListener('touchstart', onTouch, { once: true, passive: true })
+    document.addEventListener('pointerlockchange', onLock)
+    document.addEventListener('fullscreenchange', onFull)
+    return () => {
+      window.removeEventListener('touchstart', onTouch)
+      document.removeEventListener('pointerlockchange', onLock)
+      document.removeEventListener('fullscreenchange', onFull)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!big) return
+    const t = window.setTimeout(() => setBig((b) => (b?.id === big.id ? null : b)), 3200)
+    return () => window.clearTimeout(t)
+  }, [big])
+  useEffect(() => {
+    if (!note) return
+    const t = window.setTimeout(() => setNote((n) => (n?.id === note.id ? null : n)), 2600)
+    return () => window.clearTimeout(t)
+  }, [note])
+
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (typing(e.target) || e.repeat || gameRef.current?.input.active) return
+      if ((e.code === 'Escape' || e.code === 'KeyP') && live) {
+        e.preventDefault()
+        setMenu((m) => !m)
       }
-      hint="1～8 人，一個人可以當練習。電腦：果嶺大師很準、穩穩推中規中矩、推桿新手常打歪、蠻力王每次都太大力。"
-      rules={(o) => <Rules options={o} />}
-      options={<Options party={party} />}
-      extra={<SfxButton sfx={sfx} />}
-      side={(view) => <Score party={party} view={view} />}
-    >
-      {(view) => <Board party={party} view={view} play={sfx.play} />}
-    </PartyGame>
-  )
-}
-
-function Rules({ options: o }: { options: GolfOptions | null }) {
-  return (
-    <>
-      <strong>怎麼玩</strong>
-      <ul>
-        <li>在球道上往要打的方向拖，拖越遠越大力，放開就打出去。拖回起點放開是取消。</li>
-        <li>大家同時打，球不會互撞。一洞最多 {o?.secs ?? 75} 秒、9 桿，沒進洞記 {FAILED} 桿。</li>
-        <li>太大力會直接飛過洞口；慢慢滾到洞邊會被吸進去。</li>
-        <li>水池：加一桿，回到原位。沙坑：滾不動。冰面：停不下來。</li>
-        <li>箭頭：淡的是斜坡，橘色的是加速帶。彈簧柱會把球彈得更快。</li>
-        <li>傳送門同色的一對，兩邊都能進。風車和紅色的門會一直動，抓好時機。</li>
-        <li>打完 {o?.holes ?? 9} 洞，總桿數最少的贏。</li>
-        <li>鍵盤：左右轉方向、上下調力道、Enter 打出去。</li>
-      </ul>
-    </>
-  )
-}
-
-function Options({ party }: { party: GParty }) {
-  return (
-    <PartyOptions party={party}>
-      {(o, set, disabled) => (
-        <>
-          <Segmented
-            label="打幾洞"
-            value={o.holes}
-            options={[3, 6, 9].map((h) => ({ value: h, label: h === 9 ? '9 洞（全部）' : `隨機 ${h} 洞` }))}
-            onChange={(holes) => set({ holes })}
-            disabled={disabled}
-          />
-          <Segmented
-            label="一洞最多"
-            value={o.secs}
-            options={[45, 75, 120].map((s) => ({ value: s, label: `${s} 秒` }))}
-            onChange={(secs) => set({ secs })}
-            disabled={disabled}
-          />
-        </>
-      )}
-    </PartyOptions>
-  )
-}
-
-/** 到目前為止比標準桿多幾桿 */
-function overPar(view: GolfView, seat: number): string {
-  const card = view.seats[seat].card
-  const over = card.reduce((sum, s, i) => sum + s - view.pars[i], 0)
-  return over === 0 ? '±0' : over > 0 ? `+${over}` : `${over}`
-}
-
-function Score({ party, view }: { party: GParty; view: GolfView }) {
-  return (
-    <section>
-      <h3 className="party-side-title">總桿數（越少越好）</h3>
-      <Ranks
-        party={party}
-        low
-        winners={view.winners}
-        rows={view.seats.map((s, seat) => ({
-          seat,
-          value: s.total,
-          note: (
-            <>
-              {s.card.length > 0 && overPar(view, seat)}
-              {s.wins > 0 && ` 贏 ${s.wins} 局`}
-              {!s.online && ' 離線'}
-            </>
-          ),
-        }))}
-      />
-    </section>
-  )
-}
-
-function Status({ party, view }: { party: GParty; view: GolfView }) {
-  const name = (seat: number) => (seat === view.you ? '你' : (party.playerAt(seat)?.name ?? `座位 ${seat + 1}`))
-  const mine = view.you === null ? null : view.seats[view.you]
-  let text = ''
-  let tone: 'ok' | 'danger' | 'accent' | undefined
-  if (view.stage === 'intro') text = `第 ${view.hole + 1} 洞：${view.course.name}`
-  else if (view.stage === 'play') {
-    const left = view.seats.filter((s) => !s.done).length
-    if (!mine) text = `還有 ${left} 個人在打`
-    else if (mine.holed) {
-      text = `${verdict(mine.strokes, view.course.par)}！${left > 0 ? `等其他 ${left} 人` : ''}`
-      tone = 'ok'
-    } else if (mine.done) {
-      text = '桿數用完了，這洞記 10 桿'
-      tone = 'danger'
-    } else if (mine.rolling) text = '滾啊滾…'
-    else {
-      text = mine.strokes === 0 ? '往要打的方向拖，放開就打' : `第 ${mine.strokes + 1} 桿`
-      tone = 'accent'
     }
-  } else if (view.stage === 'hole') {
-    text = mine ? `這洞 ${mine.card[view.hole]} 桿，${verdict(mine.card[view.hole], view.course.par)}` : '這洞打完了'
-  } else if (view.seats.length === 1) text = `打完了，總共 ${view.seats[0].total} 桿（${overPar(view, 0)}）`
-  else {
-    text = `${view.winners.map(name).join('、')}用 ${view.seats[view.winners[0]].total} 桿贏了！`
-    tone = view.you === null || view.winners.includes(view.you) ? 'ok' : 'danger'
-  }
-  return (
-    <StatusLine tone={tone}>
-      {text}
-      {view.endsIn !== null && (
-        <>
-          ・<Countdown ms={view.endsIn} stamp={view.hole} />
-        </>
-      )}
-    </StatusLine>
-  )
-}
-
-function Board({ party, view, play }: { party: GParty; view: GolfView; play: (s: Sound) => void }) {
-  const over = view.stage === 'hole' || view.stage === 'end'
-  const ended = view.stage === 'end'
-  const won = view.you === null || view.winners.includes(view.you)
-  useEffect(() => {
-    if (ended) play(won ? 'win' : 'lose')
-  }, [ended, won, play])
-  return (
-    <div className="gf-board" ref={fitBox}>
-      <Status party={party} view={view} />
-      {over ? (
-        <Summary party={party} view={view} />
-      ) : (
-        <>
-          <Field party={party} view={view} play={play} />
-          <Players party={party} view={view} />
-        </>
-      )}
-    </div>
-  )
-}
-
-const clock = () => performance.now()
-
-function Field({ party, view, play }: { party: GParty; view: GolfView; play: (s: Sound) => void }) {
-  const [scene] = useState(() => new Scene())
-  const colors = useColors(COLORS)
-  const [font] = useState(() => getComputedStyle(document.body).fontFamily)
-  const [aim, setAim] = useState<Aim | null>(null)
-  const me = view.you === null ? null : view.seats[view.you]
-  // 送出去到伺服器回應之間先擋著，免得連打兩桿
-  const [sent, setSent] = useState<string | null>(null)
-  const turn = me ? `${view.hole}:${me.strokes}` : ''
-  const canShoot = view.stage === 'play' && me !== null && !me.done && !me.rolling && sent !== turn
-  const drag = useRef<{ id: number; x: number; y: number } | null>(null)
-
-  const { subscribe } = party
-  const latest = useRef(view)
-  useEffect(() => {
-    latest.current = view
-  })
-  useEffect(
-    () =>
-      subscribe((event) => {
-        if (event.type !== 'shot') return
-        scene.add(event, latest.current, clock())
-        if (event.seat === latest.current.you) play('putt')
-      }),
-    [subscribe, scene, play],
-  )
-
-  const canvas = useStage((ctx, size, now, dt) => {
-    scene.draw(ctx, size, {
-      view,
-      clock: view.clock + (now - party.viewAt),
-      t: view.stageMs + (now - party.viewAt),
-      now,
-      dt,
-      aim: canShoot ? aim : null,
-      canShoot,
-      names: view.seats.map((_, s) => party.playerAt(s)?.name ?? `座位 ${s + 1}`),
-      colors,
-      font,
-      play,
-    })
+    const up = (e: KeyboardEvent) => {
+      if (e.code === 'Tab') setBoard(false)
+    }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+    }
   })
 
-  const shoot = (next: Aim) => {
-    setAim(null)
-    setSent(turn)
-    party.act({ type: 'shoot', ...next, at: Math.round(view.clock + (clock() - party.viewAt)) })
-  }
-  const spot = (e: PointerEvent<HTMLCanvasElement>) => {
-    const box = e.currentTarget.getBoundingClientRect()
-    return { x: e.clientX - box.left, y: e.clientY - box.top, reach: Math.min(box.width, box.height) }
-  }
-  const measure = (e: PointerEvent<HTMLCanvasElement>): Aim | null => {
-    const d = drag.current
-    if (!d || d.id !== e.pointerId) return null
-    const { x, y, reach } = spot(e)
-    const [dx, dy] = [x - d.x, y - d.y]
-    const far = Math.hypot(dx, dy)
-    // 拖回起點附近是取消
-    if (far < 12) return null
-    return { angle: scene.angleOf(dx, dy), power: clamp((far - 10) / clamp(reach * 0.55, 120, 260), 0.015, 1) }
-  }
-  const onDown = (e: PointerEvent<HTMLCanvasElement>) => {
-    if (!canShoot || e.button !== 0) return
-    e.currentTarget.setPointerCapture(e.pointerId)
-    const { x, y } = spot(e)
-    drag.current = { id: e.pointerId, x, y }
-  }
-  const onMove = (e: PointerEvent<HTMLCanvasElement>) => {
-    if (drag.current) setAim(measure(e))
-  }
-  const onUp = (e: PointerEvent<HTMLCanvasElement>) => {
-    const next = measure(e)
-    drag.current = null
-    if (next && canShoot) shoot(next)
-    else setAim(null)
-  }
-  const onKey = (e: KeyboardEvent<HTMLCanvasElement>) => {
-    if (!canShoot) return
-    const now = aim ?? { angle: -Math.PI / 2, power: 0.25 }
-    const fine = e.shiftKey ? 0.25 : 1
-    if (e.key === 'ArrowLeft') setAim({ ...now, angle: now.angle - 0.05 * fine })
-    else if (e.key === 'ArrowRight') setAim({ ...now, angle: now.angle + 0.05 * fine })
-    else if (e.key === 'ArrowUp') setAim({ ...now, power: clamp(now.power + 0.03 * fine, 0.015, 1) })
-    else if (e.key === 'ArrowDown') setAim({ ...now, power: clamp(now.power - 0.03 * fine, 0.015, 1) })
-    else if (e.key === 'Escape') setAim(null)
-    else if ((e.key === 'Enter' || e.key === ' ') && aim) shoot(aim)
-    else return
-    e.preventDefault()
+  function resume() {
+    setMenu(false)
+    gameRef.current?.sounds.unlock()
+    if (!touch && me !== null) gameRef.current?.input.lock()
   }
 
-  const ready = view.stage === 'play' ? view.hole + 1 : 0
-  useEffect(() => {
-    const el = canvas.current
-    if (ready > 0 && el && (!document.activeElement || document.activeElement === document.body)) {
-      el.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
-    }
-  }, [ready, canvas])
+  function open(bots: number | null) {
+    gameRef.current?.sounds.unlock()
+    plan.current = { map, bots, step: '' }
+    void party.create()
+  }
+
+  function leave() {
+    setMenu(false)
+    plan.current = null
+    party.leave()
+  }
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+    else void document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {})
+  }
+
+  const exitLabel = lobby.code ? '回到遊戲室' : '回到小遊戲'
+  const course = view && shown ? shown.names[view.list[view.hole]] : undefined
+  const loading = !error && (!ready || shown?.map !== want)
+  const askClick = hands && !loading && !touch && !free && !locked
+  const watching = live && view !== null && (me === null || seat?.done === true) && focus !== null && focus !== me
+  const lines = party.chat.slice(-3)
 
   return (
-    <div className="gf-field party-canvas fit-grow">
-      <canvas
-        ref={canvas}
-        className={canShoot ? 'aiming' : undefined}
-        tabIndex={0}
-        role="application"
-        aria-label={`球道：${view.course.name}。拖動瞄準、放開打出去，或用方向鍵調方向和力道、Enter 打`}
-        onPointerDown={onDown}
-        onPointerMove={onMove}
-        onPointerUp={onUp}
-        onPointerCancel={() => {
-          drag.current = null
-          setAim(null)
-        }}
-        onKeyDown={onKey}
-      />
-      <p className="gf-tags">
-        <span>
-          {view.hole + 1}／{view.pars.length} {view.course.name}
-        </span>
-        <span>標準桿 {view.course.par}</span>
-      </p>
-      {view.stage === 'intro' && (
-        <p className="gf-sign" key={view.hole} aria-hidden>
-          <span>第 {view.hole + 1} 洞</span>
-          <strong>{view.course.name}</strong>
-          <span>標準桿 {view.course.par}</span>
-        </p>
-      )}
-    </div>
-  )
-}
+    <div className={`gf-root${touch ? ' touch' : ''}`}>
+      <Stage mount={mount} game={gameRef} touch={touch} hands={hands} onPress={() => gameRef.current?.sounds.unlock()} />
 
-const dot = (seat: number) => ({ '--c': `var(--${SEAT_COLORS[seat % 8]})` }) as CSSProperties
-
-function Players({ party, view }: { party: GParty; view: GolfView }) {
-  return (
-    <ul className="party-chips gf-players" aria-label="大家這一洞的桿數">
-      {view.seats.map((s, seat) => {
-        const cls = [seat === view.you && 'me', s.holed && 'done', !s.online && 'offline'].filter(Boolean).join(' ')
-        return (
-          <li key={seat} className={cls || undefined} style={dot(seat)}>
-            <i aria-hidden />
-            <span>{party.playerAt(seat)?.name}</span>
-            <b title={s.holed ? '進洞' : undefined}>
-              {s.holed && '⛳'}
-              {s.done && !s.holed ? FAILED : s.strokes}
-            </b>
-          </li>
-        )
-      })}
-    </ul>
-  )
-}
-
-function Summary({ party, view }: { party: GParty; view: GolfView }) {
-  const played = view.stage === 'end' ? view.pars.length : view.hole + 1
-  const order = view.seats.map((_, i) => i).sort((a, b) => view.seats[a].total - view.seats[b].total || a - b)
-  const me = view.you === null ? null : view.seats[view.you]
-  return (
-    <div className="gf-summary">
-      <table className="gf-card">
-        <thead>
-          <tr>
-            <th scope="col">洞</th>
-            {view.pars.map((_, i) => (
-              <th scope="col" key={i}>
-                {i + 1}
-              </th>
-            ))}
-            <th scope="col">總桿</th>
-          </tr>
-          <tr>
-            <th scope="row">標準桿</th>
-            {view.pars.map((p, i) => (
-              <th key={i}>{p}</th>
-            ))}
-            <th>{view.pars.slice(0, played).reduce((a, b) => a + b, 0)}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {order.map((seat) => {
-            const s = view.seats[seat]
-            const won = view.winners.includes(seat) && view.seats.length > 1
-            const cls = [seat === view.you && 'me', won && 'won'].filter(Boolean).join(' ')
-            return (
-              <tr key={seat} className={cls || undefined}>
-                <th scope="row">
-                  {won && '🏆'}
-                  {party.playerAt(seat)?.name ?? `座位 ${seat + 1}`}
-                </th>
-                {view.pars.map((par, i) => {
-                  const n = s.card[i]
-                  return (
-                    <td key={i}>
-                      {n === undefined ? '·' : <em className={n < par ? 'under' : n > par + 1 ? 'over' : undefined}>{n}</em>}
-                    </td>
-                  )
-                })}
-                <td>{s.total}</td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-      {view.stage === 'hole' && (
-        <p className="gf-next">
-          {me && (
-            <button type="button" onClick={() => party.act({ type: 'ready' })} disabled={me.ready}>
-              {me.ready ? '等其他人…' : '下一洞'}
+      <div className="gf-top">
+        <button
+          type="button"
+          className="gf-icon"
+          onClick={() => {
+            if (!party.code) navigate(lobby.code ? lobbyPath(lobby.code) : '/games')
+            else if (!playing) leave()
+            else setMenu(true)
+          }}
+          aria-label={!party.code ? exitLabel : playing ? '選單' : '離開房間'}
+          title={!party.code ? exitLabel : playing ? '選單（Esc）' : '離開房間'}
+        >
+          <Glyph d={playing ? LIST : BACK} />
+        </button>
+        {view && live && <Sign party={party} view={view} name={course ?? ''} />}
+        <div className="gf-top-end">
+          {view && <Clock view={view} />}
+          {live && (
+            <button type="button" className="gf-icon" onClick={() => setBoard((b) => !b)} aria-pressed={board} aria-label="計分卡" title="計分卡（按住 Tab）">
+              <Glyph d={CARD} />
             </button>
           )}
-          {view.nextIn !== null && <Countdown ms={view.nextIn} stamp={view.hole} />}
-        </p>
+        </div>
+      </div>
+
+      {view && live && !loading && (
+        <Instruments party={party} view={view} touch={touch} register={register} onRail={(p) => gameRef.current?.input.railTo(p)} />
       )}
+
+      {live && view?.stage === 'intro' && course && (
+        <div className="gf-intro" key={holeKey}>
+          <b>{view.list[view.hole] + 1}</b>
+          <strong>{course}</strong>
+          <span>標準桿 {view.pars[view.hole]}</span>
+        </div>
+      )}
+      {live && big && (
+        <div className="gf-big" key={big.id} role="status">
+          <strong>{big.title}</strong>
+          <span>{big.sub}</span>
+        </div>
+      )}
+      {live && note && (
+        <div className="gf-note" key={note.id} role="status">
+          {note.text}
+        </div>
+      )}
+      {watching && view && (
+        <div className="gf-sign gf-watch">
+          <button type="button" className="gf-icon" onClick={() => gameRef.current?.cycle(-1)} aria-label="看上一個人">
+            <Glyph d={BACK} />
+          </button>
+          <span>
+            正在看 <strong>{seatName(party, focus)}</strong>
+          </span>
+          <button type="button" className="gf-icon flip" onClick={() => gameRef.current?.cycle(1)} aria-label="看下一個人">
+            <Glyph d={BACK} />
+          </button>
+        </div>
+      )}
+
+      {live && !menu && (
+        <div className="gf-feed" aria-live="polite">
+          {lines.map((l) => (
+            <p key={l.id} className={l.tone ?? ''}>
+              {l.name && <b>{l.name}</b>} {l.text}
+            </p>
+          ))}
+          {chat && <ChatLine onSay={(t) => party.say(t)} onClose={() => setChat(false)} />}
+        </div>
+      )}
+
+      {askClick && (
+        <button type="button" className="gf-click" onClick={() => resume()}>
+          <strong>點一下開始打</strong>
+          <span>移動滑鼠瞄準，按住左鍵往後拉，放開打出去</span>
+        </button>
+      )}
+
+      {live && board && view && (
+        <div className="gf-layer gf-center gf-peek" onClick={() => setBoard(false)}>
+          <div className="gf-panel gf-summary">
+            <Scorecard party={party} view={view} />
+          </div>
+        </div>
+      )}
+
+      {!playing && (
+        <div className="gf-layer gf-side">
+          <div className="gf-panel" onPointerDown={() => gameRef.current?.sounds.unlock()}>
+            <h1>迷你高爾夫</h1>
+            {error ? (
+              <p className="error">{error}</p>
+            ) : (
+              <Menu
+                party={party}
+                touch={touch}
+                map={map}
+                onMap={(m) => {
+                  setMap(m)
+                  save('golf:map', m)
+                }}
+                onOpen={open}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {view && (view.stage === 'hole' || view.stage === 'end') && <Summary party={party} view={view} onLeave={leave} />}
+
+      {menu && playing && (
+        <Pause
+          party={party}
+          touch={touch}
+          sensitivity={sensitivity}
+          onSensitivity={(v) => {
+            setSensitivity(v)
+            save('golf:sensitivity', v)
+          }}
+          quality={quality}
+          onQuality={(q) => {
+            setQuality(q)
+            gameRef.current?.setQuality(q)
+          }}
+          volume={volume}
+          onVolume={(v) => {
+            setVolume(v)
+            save('golf:volume', v)
+          }}
+          free={free}
+          onFree={(v) => {
+            setFree(v)
+            save('golf:free', v)
+          }}
+          fullscreen={canFullscreen() ? fullscreen : null}
+          onFullscreen={toggleFullscreen}
+          onResume={resume}
+          onLeave={leave}
+        />
+      )}
+
+      {playing && <PartyNotice party={party} />}
+      {playing && (party.error !== null || !party.connected) && (
+        <div className="gf-note warn" role="alert">
+          {party.error ?? '連線中斷，重新連線中…'}
+        </div>
+      )}
+      {stale && (
+        <div className="gf-layer gf-center">
+          <div className="gf-panel">
+            <h2>遊戲更新了</h2>
+            <p>這個分頁還是舊的版本，重新整理之後會接著打。</p>
+            <button type="button" onClick={() => window.location.reload()}>
+              重新整理
+            </button>
+          </div>
+        </div>
+      )}
+      {loading && (
+        <div className={`gf-loading${shown === null ? '' : ' swap'}`} role="status">
+          <strong>{mapOf(want).name}</strong>
+          <span>
+            載入中 <b>{got}%</b>
+          </span>
+        </div>
+      )}
+      {error && playing && <div className="gf-loading">{error}</div>}
     </div>
+  )
+}
+
+/** 3D 畫面，還有觸控的轉視角、兩指縮放 */
+function Stage({
+  mount,
+  game,
+  touch,
+  hands,
+  onPress,
+}: {
+  mount: (host: HTMLDivElement | null) => void | (() => void)
+  game: { current: GolfGame | null }
+  touch: boolean
+  hands: boolean
+  onPress: () => void
+}) {
+  const fingers = useRef(new Map<number, { x: number; y: number }>())
+  return (
+    <div
+      className="gf-view"
+      ref={mount}
+      onClick={() => {
+        onPress()
+        if (hands && !touch) game.current?.input.lock()
+      }}
+      onPointerDown={(e) => {
+        if (e.pointerType === 'mouse') return
+        onPress()
+        game.current?.skip()
+        fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+        e.currentTarget.setPointerCapture(e.pointerId)
+      }}
+      onPointerMove={(e) => {
+        const all = fingers.current
+        const old = all.get(e.pointerId)
+        if (!old || !hands) return
+        const now = { x: e.clientX, y: e.clientY }
+        if (all.size === 1) game.current?.input.touchLook(now.x - old.x, now.y - old.y)
+        else {
+          const other = [...all].find(([id]) => id !== e.pointerId)?.[1]
+          if (other) game.current?.input.pinch(Math.hypot(old.x - other.x, old.y - other.y) / Math.max(1, Math.hypot(now.x - other.x, now.y - other.y)))
+        }
+        all.set(e.pointerId, now)
+      }}
+      onPointerUp={(e) => fingers.current.delete(e.pointerId)}
+      onPointerCancel={(e) => fingers.current.delete(e.pointerId)}
+    />
+  )
+}
+
+/** 打球的時候按 Enter 說一句話 */
+function ChatLine({ onSay, onClose }: { onSay: (text: string) => void; onClose: () => void }) {
+  const [text, setText] = useState('')
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (text.trim()) onSay(text.trim())
+    onClose()
+  }
+  return (
+    <form onSubmit={submit}>
+      <input autoFocus value={text} maxLength={200} onChange={(e) => setText(e.target.value)} onBlur={onClose} onKeyDown={(e) => e.key === 'Escape' && onClose()} placeholder="說點什麼，按 Enter 送出" aria-label="聊天" />
+    </form>
   )
 }
