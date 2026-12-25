@@ -25,7 +25,7 @@ npm run dev
 測試：
 
 ```shell
-cd backend && cargo test
+cd backend && cargo test && cargo test -p golf    # golf：迷你高爾夫的物理，要指名才會跑
 cd frontend && npm run lint && npm run build
 ```
 
@@ -799,13 +799,57 @@ GET  /api/games/lobby/{code}/ws?player=<id>&name=<暱稱>
 
 ### 迷你高爾夫
 
-`/games/minigolf`：1～8 人（`backend/src/minigolf.rs`），可以加電腦補位（最多 7 個）。大家在同一個球道上同時打、不用等，球不會互撞，桿數最少的贏。
+`/games/minigolf`：3D 迷你高爾夫，整個畫面都是球場（前端 `frontend/src/games/minigolf/`，後端 `backend/src/minigolf.rs`，物理 `backend/golf/`）。
+1～8 人，可以加電腦補位（最多 7 個），自己一個人也能打。大家在同一洞同時打、不用等，全部打完桿數最少的贏。
 
-- 九洞：暖身操、轉角遇到洞、風車磨坊、獨木橋、彈珠台、溜滑梯、任意門、冰與沙之歌、終極考驗（`backend/src/minigolf/courses.rs`）。
-  有沙坑、水池（加一桿回原位）、斜坡、彈簧墊、傳送洞、會動的門。一洞最多 9 桿，沒進記 10 桿。
-- 房主的選項：3／6／9 洞（9）、一洞 45／75／120 秒（75）。
-- 伺服器把整段滾動算完，用事件把路線送出去，等播完才公布進了沒。風車照這一洞開始的時間轉，用戶端送出當時畫面上的時間，所以打得到看到的空隙。
-- 電腦照「走到洞口的距離」（繞開牆和水）替每種打法打分數。標準 27 桿，四種大約打：果嶺大師 22、穩穩推 28、蠻力王 29、推桿新手 36。
+- **操作**：移動滑鼠瞄準，按住左鍵往後拉蓄力，放開打出去；推回去或按右鍵取消。滾輪調鏡頭遠近，Tab 計分卡，Enter 聊天，Esc 選單。
+  鍵盤也能打（方向鍵轉、按住空白鍵蓄力）。手機拖畫面轉視角、按住右邊的力道條往下拉。力道條上的黃線是上一桿的力道。
+- **四張地圖**各九洞（標準桿）：
+  - 霜嶺村：村口 2、冰河 4、水車 4、滑雪跳台 3、半管 3、屋頂 4、木材場 3、纜車 4、鐘樓 4。
+  - 燈籠山城：石階 3、茶壺 3、燈籠巷 3、礦車 4、屋瓦 3、水圳 3、鼓樓 4、舞龍 2、天燈 4。
+  - 海盜灣：碼頭 3、螃蟹沙灘 4、大砲 3、漩渦 3、沉船 4、骷髏洞 4、章魚 4、海盜船 3、鯨魚 4。
+  - 玩具房（球是一顆彈珠）：積木城堡 2、書本樓梯 3、賽車軌道 3、小火車 3、木琴 3、唱片機 3、彈珠台 4、手足球 3、火箭 5。
+- 房主的選項：地圖、球會不會互撞（會）、3／6／9 洞（9）、一洞 1／2／3 分鐘（2）。
+- 掉進水裡或飛出球道加一桿、回到原位；打滿 10 桿或時間到還沒進洞記 11 桿。
+- 球停好才能打下一桿。滾了 8 秒還沒停、但已經很慢的話就可以直接打（冰面、被機關推著跑的時候），14 秒後慢慢煞住。
+  停不到 3 秒又被機關碰走的不算停過，時間接著算（球停在手足球小人的腳邊時，不然永遠輪不到人打）。
+  要放回去的地方有機關正要經過（小火車）就先等它過去（`sim.rs` 的 `ready`、`back`）。
+- **物理和連線**：伺服器和瀏覽器跑同一份 Rust（瀏覽器用編好的 `golf.wasm`），每秒固定算 240 步，只用加減乘除和開根號，同樣的輸入在哪裡算都一模一樣。
+  所以連線只送「誰在第幾步、往哪、多大力」；自己打的那一桿馬上就動，延遲 300 毫秒以內，打的時候看到什麼就是什麼。桿數、進洞、掉水裡都以伺服器算的為準。
+  改了 `backend/golf/src/` 要在 `backend/golf/` 跑 `sh build-wasm.sh` 重編 wasm（先 `rustup target add wasm32-unknown-unknown`）。
+  兩邊版本不同時頁面會請玩家重新整理；`cargo test minigolf` 會檢查 wasm 和前端的地圖檔有沒有跟後端一起更新。
+- **電腦**真的用物理試打幾十種方向和力道，挑剩下的路最短、打歪一點也還行的那一種，再照個性打歪一點（`minigolf/bot.rs`）：果嶺大師、穩穩推、蠻力王、推桿新手。
+  人都打完之後電腦最多再打 15 秒，還沒進洞的照剩下的路補桿數（`minigolf.rs` 的 `likely`）。
+- **畫面**（three.js）：光影是事先在 Blender 算好存起來的，大面積的用光照貼圖，小東西存在頂點上；執行時只算球和機關的影子、水面、反光、霧和泛光（`look.ts`、`post.ts`）。
+  鏡頭不會自己轉方向；球躲在台階或石邊後面時會抬高到看得到球，後面是高牆時牆會溶出一個窗（`camera.ts`）。
+  畫質有三級，「自動」照裝置挑，跑不動再往下調；手機、平板用一半大小的貼圖。
+
+地圖、模型、貼圖都由 `frontend/scripts/golf/` 的 Python 產生，要改地圖才需要跑（Python 3.13，`pip install bpy numpy scipy pillow shapely`，烘光用 NVIDIA 顯示卡，一張約四到六分鐘）：
+
+```
+cd frontend
+python scripts/golf/maps/frost.py              # 重建一張地圖：碰撞、模型、光（frost／lantern／pirate／toys）
+python scripts/golf/maps/frost.py --quick      # 光算得粗一點，先看樣子
+python scripts/golf/maps/frost.py --physics    # 只重算球道的碰撞
+python scripts/golf/fetch.py                   # 下載貼圖用的照片（放在 node_modules/.cache/golf/）
+python scripts/golf/paint.py wood              # 重畫一種材質（不給名字就全部重畫）
+python scripts/golf/props.py                   # 旗桿、旗子、推桿和球
+python scripts/golf-sfx.py cup                 # 重做名字開頭是 cup 的音效（需要 ffmpeg）
+```
+
+- 每一洞是 `maps/<地圖>.py` 裡的一個函數：球道、矮牆、機關、加速區、洞口和模型寫在一起，畫面和碰撞從同一份形狀產生。共用的零件看 `lane.py`（球道）、`curbs.py`（矮牆）、`rig.py`（機關、水面、遠山）、`kit.py`（基本形狀）。
+- 輸出兩份：`backend/golf/maps/<地圖>.bin` 和前端 `maps/<地圖>/course.bin` 是同一個碰撞檔，要一起更新；`world.bin` 是模型，`light.webp`、`sun.webp` 是光照貼圖，`card.webp` 是選單上的照片。
+- 建地圖時如果出現「直立的薄片」的錯誤，是一段一開始就傾斜的球道接在平的草皮上，接縫會把球卡住，那一段加 `square=True`。
+- 改完用 `cargo test minigolf` 確認每一洞電腦都打得完，再自己打一輪。
+
+| 來源 | 用在哪裡 | 授權 |
+| --- | --- | --- |
+| [Poly Haven](https://polyhaven.com) 的照片材質（清單在 `golf/fetch.py`） | 石頭、木頭、樹皮、灰泥、雪、沙、金屬的底，再重新上色、畫出筆觸 | CC0 |
+| Kenney 的 Impact Sounds、Casino Audio、RPG Audio | 擊球、撞牆、球互撞、進洞、木輪的吱嘎聲 | CC0 |
+| rubberduck 的 100 CC0 SFX、100 CC0 SFX #2、100 CC0 metal and wood SFX、40 CC0 water / splash / slime SFX、30 CC0 SFX loops | 撞木頭和石頭、水花、滾動、機器 | CC0 |
+| Benjamin Burnes（[abstraction](https://abstractionmusic.com)）的 Retail Therapy Sample Pack、Bottle Plops、Small Can | 進洞、掉水裡、在硬地上滾 | CC0 |
+| Versilian Studios 的 VCSL 和 VSCO 2 CE | 每張地圖自己的短旋律（雪村手鐘、燈籠山城越南箏、海盜灣馬林巴、玩具房鐵琴）、響板、鈴、火車的汽笛 | CC0 |
+| 美國國家公園管理局（National Park Service） | 溪流、蟋蟀、海浪、海鷗、風 | 公有領域 |
 
 ### 吃哪家
 
@@ -2348,6 +2392,8 @@ CI 的快取：
 - Dockerfile 的 cargo-chef planner 只複製 `Cargo.toml`、`Cargo.lock`、`src/`：recipe 會列出所有 target，
   `tests/` 底下多一個檔案，相依套件那層快取就會失效、全部重編（build 從約 90 秒變 250～300 秒）。
   之後如果加了 `build.rs`，planner 那段要一起複製進去。
+- recipe 不含路徑相依的套件（`backend/golf`），所以 `cargo chef cook` 之前要先複製它的 `Cargo.toml` 和 `src/`，不然會說找不到套件。
+  之後再加這種套件，planner 和 builder 兩段都要補。只有 PR 合併之後才會建映像，這種錯 PR 的測試看不出來。
 - Rust 版本固定在 `Dockerfile` 的 `FROM rust:<版本>-bookworm@sha256:…`，CI 的 `cargo test` 也從這一行讀版本。
   不用 `rust:1-bookworm` 這種會變的 tag：它一更新 Docker 快取就全部失效，整條 Rust 重編約 4 分鐘。
   升級時版本和 digest 一起改（`docker buildx imagetools inspect rust:<版本>-bookworm` 查 digest）。
