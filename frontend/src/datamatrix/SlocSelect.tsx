@@ -1,6 +1,9 @@
 import { useRef, useState } from 'react'
 
-/** 自製下拉選單：長按選項可移動順序或刪除，最下面可新增 */
+/**
+ * 自製下拉選單：長按選項可移動順序或刪除，最下面可新增。
+ * 按鈕上的字是 SLOC 代碼，要加 data-track，不然代碼會被送進頁面訪客紀錄。
+ */
 export function SlocSelect({ value, list, onPick, onList }: {
   value: string
   list: string[]
@@ -31,7 +34,7 @@ export function SlocSelect({ value, list, onPick, onList }: {
   }
   return (
     <>
-      <button type="button" className="dmx-select" onClick={() => { setOpen(!open); setHeld('') }}>
+      <button type="button" className="dmx-select" data-track="sloc" onClick={() => { setOpen(!open); setHeld('') }}>
         {value || '請選擇'}
       </button>
       {open && (
@@ -42,6 +45,7 @@ export function SlocSelect({ value, list, onPick, onList }: {
               <button
                 type="button"
                 className="opt"
+                data-track="sloc-option"
                 onClick={() => {
                   if (press.current.long) return void (press.current.long = false)
                   onPick(v)

@@ -416,7 +416,11 @@ button.dmx-scan-cancel {
 .dmx .dmx-field select, .dmx .dmx-field button.dmx-select { width: 100%; }
 .dmx .dmx-bar select { min-height: 40px; }
 .dmx-menu { margin-top: 4px; padding: 6px; border: 1px solid var(--border); border-radius: 10px; max-height: 300px; overflow-y: auto; }
-.dmx-menu button { width: 100%; min-height: 44px; margin-top: 4px; border-radius: 8px; }
+.dmx-menu button {
+  width: 100%; min-height: 44px; margin-top: 4px; border-radius: 8px;
+  /* 不用預設的主色底：選項不是主要按鈕，紅色的「刪除」在主色上也看不清楚 */
+  border: 1px solid var(--border); background: var(--bg); color: var(--text-h);
+}
 .dmx-menu .opt { text-align: left; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .dmx-menu .acts { display: flex; gap: 6px; }
 .dmx-menu .del { color: var(--danger); }

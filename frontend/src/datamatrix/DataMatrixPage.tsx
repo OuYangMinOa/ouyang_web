@@ -119,6 +119,17 @@ function sameEntry(mode: Mode, a: Entry, b: Entry) {
 const normalize = (s: string) =>
   s.replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 65248)).replace(/\{/g, '').toUpperCase()
 
+/** 直接改輸入框的內容並留住游標；交給 React 改寫的話，游標會跳到最後 */
+function normalizeInput(input: HTMLInputElement) {
+  const value = normalize(input.value)
+  if (value !== input.value) {
+    const caret = normalize(input.value.slice(0, input.selectionStart ?? input.value.length)).length
+    input.value = value
+    input.setSelectionRange(caret, caret)
+  }
+  return value
+}
+
 const labelOf = (mode: Mode, e: Entry) =>
   e.name || (mode === 'slot' ? [e.bin, e.styp, e.sloc] : [e.model, e.mo]).filter(Boolean).join(' ') || e.qty || ''
 
@@ -257,7 +268,6 @@ export default function DataMatrixPage() {
   const account = mapping?.[acct] ? acct : Object.keys(mapping ?? {})[0] ?? ''
   const styps = mapping?.[account]?.styps ?? []
 
-
   useEffect(() => {
     // 網頁開著過夜時，回到畫面把日期換成當天（手動選過的日期不動）
     canScanLive().then(setLiveScan)
@@ -313,16 +323,16 @@ export default function DataMatrixPage() {
   }
 
   /** 欄位都有填才記錄，重複的移到最前面 */
-  function recordHistory(m: Mode = mode, f: Fields = fields) {
+  function recordHistory(m: Mode = mode, f: Fields = fields, owner = account) {
     clearTimeout(historyTimer.current)
     const entry = entryOf(m, f)
     if (QUICK_KEYS[m].some((id) => !entry[id])) return
-    if (m === 'slot') entry.acct = account
+    if (m === 'slot') entry.acct = owner
     updateList('history', m, (prev) => [entry, ...prev.filter((e) => !sameEntry(m, e, entry))].slice(0, HISTORY_MAX))
   }
 
-  function onField(id: FieldId, value: string, f: Fields = fields) {
-    const next = { ...f, [id]: id === 'dc' ? value : normalize(value) }
+  function onField(id: FieldId, value: string) {
+    const next = { ...fields, [id]: value }
     setFields(next)
     clearTimeout(historyTimer.current)
     historyTimer.current = window.setTimeout(() => recordHistory(mode, next), HISTORY_DELAY)
@@ -346,6 +356,17 @@ export default function DataMatrixPage() {
       styp: a.styps.includes(f.styp) ? f.styp : a.styps.length === 1 ? a.styps[0] : '',
       sloc: a.sloc || (before && f.sloc === before ? '' : f.sloc),
     }))
+  }
+
+  /** 切到有這個 STYP 的帳號：先看 preferred，再看目前的，都沒有就找第一個；找不到就不換 */
+  function followStyp(styp: string | undefined, preferred = account) {
+    const has = (name: string) => !!styp && !!mapping?.[name]?.styps.includes(styp)
+    const owner = [preferred, account, ...Object.keys(mapping ?? {})].find(has) ?? account
+    if (owner !== account) {
+      setAcct(owner)
+      writeJson('dmx_acct', owner)
+    }
+    return owner
   }
 
   async function importMapping(e: ChangeEvent<HTMLInputElement>) {
@@ -374,14 +395,11 @@ export default function DataMatrixPage() {
   function applyEntry(entry: Entry) {
     const next = { ...fields }
     for (const id of QUICK_KEYS[mode]) next[id] = entry[id] ?? ''
-    if (mode === 'slot' && entry.acct && mapping?.[entry.acct]) {
-      setAcct(entry.acct)
-      writeJson('dmx_acct', entry.acct)
-    }
+    const owner = mode === 'slot' ? followStyp(entry.styp, entry.acct) : account
     // 料件最愛：日期用今天，序號不變
     if (mode === 'item' && quickTab === 'fav') next.dc = today()
     setFields(next)
-    recordHistory(mode, next)
+    recordHistory(mode, next, owner)
   }
 
   function removeEntry(index: number) {
@@ -413,20 +431,16 @@ export default function DataMatrixPage() {
       showToast('無法解析條碼，格式不符')
       return
     }
-    const next = { ...fields, ...scanned.values }
-    const s = scanned.values.styp
-    if (s && mapping && !styps.includes(s)) {
-      const owner = Object.keys(mapping).find((k) => mapping[k].styps.includes(s))
-      if (owner) {
-        setAcct(owner)
-        writeJson('dmx_acct', owner)
-      }
-    }
-    const sl = scanned.values.sloc
+    const values: Partial<Fields> = Object.fromEntries(
+      Object.entries(scanned.values).map(([id, value]) => [id, normalize(value.trim())]),
+    )
+    const next = { ...fields, ...values }
+    const owner = followStyp(values.styp)
+    const sl = values.sloc
     if (sl && !slocs.includes(sl)) saveSlocs([...slocs, sl])
     setMode(scanned.mode)
     setFields(next)
-    recordHistory(scanned.mode, next)
+    recordHistory(scanned.mode, next, owner)
     showToast('掃描成功', 'success')
   }
 
@@ -559,6 +573,10 @@ export default function DataMatrixPage() {
             ) : field.id === 'styp' && mapping ? (
               <select aria-label={field.label} value={fields.styp} onChange={(e) => onField('styp', e.target.value)}>
                 <option value="">請選擇</option>
+                {/* 條碼會帶著這個值，畫面要看得到，不能顯示成「請選擇」 */}
+                {fields.styp && !styps.includes(fields.styp) && (
+                  <option value={fields.styp}>{fields.styp}（不在此帳號）</option>
+                )}
                 {styps.map((s) => (
                   <option key={s}>{s}</option>
                 ))}
@@ -572,7 +590,14 @@ export default function DataMatrixPage() {
                 autoComplete="off"
                 autoCapitalize="characters"
                 spellCheck={false}
-                onChange={(e) => onField(field.id, e.target.value)}
+                // 輸入法組字時不能改內容，否則字會重複；組完再整理
+                onChange={(e) =>
+                  onField(
+                    field.id,
+                    (e.nativeEvent as InputEvent).isComposing ? e.target.value : normalizeInput(e.target),
+                  )
+                }
+                onCompositionEnd={(e) => onField(field.id, normalizeInput(e.currentTarget))}
               />
             )}
           </div>
