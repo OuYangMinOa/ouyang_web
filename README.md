@@ -1843,6 +1843,8 @@ DELETE /api/admin/system/targets/{id}
 不在任何選單、首頁或工具清單裡，只有知道網址的人進得來；頁面加了 `noindex`。誰來過記在「系統管理 › 頁面訪客」（`/admin/visits`，需要 `admin.users`）。
 
 - **`/bcs` Data Matrix 生成器**：倉位（SLOC / BIN / STYP）和料件（MODEL / MO / QTY / DC / SER）兩種內容產生 Data Matrix，最愛和歷史存在 localStorage。
+  帳號與儲存類型的對照表不放在程式裡，由使用者按「匯入對照表」匯入 CSV（每列 `帳號,STYP,預設SLOC`，帳號格式 `TPCK` 加數字，STYP 填 `*` 代表全部），只存在那支手機的 localStorage。
+  SLOC 是可新增、長按排序或刪除的自製下拉選單。序號只有按「重新生成」才換；日期只保留當天選過的值，隔天換成當天。
   掃描在支援 BarcodeDetector 的瀏覽器即時掃相機，其他（iOS）改成拍照後解碼，解不出來再用 ZXing。相機和 BarcodeDetector 都只在 HTTPS 能用，HTTP 下一律走拍照。
 
 ```

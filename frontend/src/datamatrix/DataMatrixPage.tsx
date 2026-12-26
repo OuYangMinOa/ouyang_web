@@ -1,21 +1,24 @@
 import { datamatrix } from 'bwip-js/browser'
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type HTMLAttributes } from 'react'
 import { copyToClipboard } from '../clipboard'
+import { setThemePreference, useAppearance } from '../theme'
 import { useVisitTracking } from '../visits'
 import { encode, pad5, parseScanned, type FieldId, type Fields, type Mode } from './format'
 import { canScanLive, decodeImageFile, liveDetector } from './scanner'
+import { parseMapping, type Mapping } from './mapping'
+import { SlocSelect } from './SlocSelect'
 import './datamatrix.css'
 
 // 隱藏頁面：不在任何選單裡，網址是 /bcs。誰來過記在 系統管理 › 頁面訪客。
 
-type Entry = Partial<Record<FieldId, string>>
+type Entry = Partial<Record<FieldId, string>> & { name?: string; acct?: string }
 type ListKind = 'fav' | 'history'
 type Lists = Record<ListKind, Record<Mode, Entry[]>>
 type Toast = { message: string; kind: 'error' | 'success' | 'info'; id: number }
 
 const STATE_KEY = 'dmx_state'
 // 最愛和歷史記住的欄位；料件模式不含 DC 和 SER，套用時沿用目前的日期與序號
-const QUICK_KEYS: Record<Mode, FieldId[]> = { slot: ['sloc', 'bin', 'styp'], item: ['model', 'mo', 'qty'] }
+const QUICK_KEYS: Record<Mode, FieldId[]> = { slot: ['bin', 'styp', 'sloc'], item: ['model', 'mo', 'qty'] }
 const HISTORY_MAX = 15
 /** 打字停這麼久也自動記進歷史 */
 const HISTORY_DELAY = 3000
@@ -37,9 +40,9 @@ const FIELDS: Record<
   }[]
 > = {
   slot: [
-    { id: 'sloc', label: 'SLOC', placeholder: '例如 A031' },
-    { id: 'bin', label: 'BIN', placeholder: '例如 B01044' },
-    { id: 'styp', label: 'STYP', placeholder: '例如 B04' },
+    { id: 'bin', label: '儲位（BIN）', placeholder: '例如 B01044' },
+    { id: 'styp', label: '儲存類型（STYP）', placeholder: '例如 B04' },
+    { id: 'sloc', label: '儲存地點（SLOC）' },
   ],
   item: [
     { id: 'model', label: '料號 MODEL' },
@@ -85,7 +88,7 @@ function loadSaved(): { mode: Mode; serNum: number; fields: Fields } {
       model: text('model', ''),
       mo: text('mo', ''),
       qty: text('qty', ''),
-      dc: text('dc', today()),
+      dc: s.day === today() ? text('dc', today()) : today(),
     },
   }
 }
@@ -111,6 +114,24 @@ function entryOf(mode: Mode, fields: Fields): Entry {
 function sameEntry(mode: Mode, a: Entry, b: Entry) {
   return QUICK_KEYS[mode].every((id) => (a[id] ?? '') === (b[id] ?? ''))
 }
+
+/** 全形轉半形、移除分隔符號 {、英文轉大寫 */
+const normalize = (s: string) =>
+  s.replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 65248)).replace(/\{/g, '').toUpperCase()
+
+/** 直接改輸入框的內容並留住游標；交給 React 改寫的話，游標會跳到最後 */
+function normalizeInput(input: HTMLInputElement) {
+  const value = normalize(input.value)
+  if (value !== input.value) {
+    const caret = normalize(input.value.slice(0, input.selectionStart ?? input.value.length)).length
+    input.value = value
+    input.setSelectionRange(caret, caret)
+  }
+  return value
+}
+
+const labelOf = (mode: Mode, e: Entry) =>
+  e.name || (mode === 'slot' ? [e.bin, e.styp, e.sloc] : [e.model, e.mo]).filter(Boolean).join(' ') || e.qty || ''
 
 function CameraIcon() {
   return (
@@ -239,18 +260,35 @@ export default function DataMatrixPage() {
 
   const text = encode(mode, fields, serNum)
   const list = lists[quickTab][mode]
-  const isFav = lists.fav[mode].some((e) => sameEntry(mode, e, entryOf(mode, fields)))
+  const [mapping, setMapping] = useState(() => (readJson('dmx_map') ?? null) as Mapping | null)
+  const [acct, setAcct] = useState(() => String(readJson('dmx_acct') ?? ''))
+  const [slocs, setSlocs] = useState(() => (readJson('dmx_slocs') as string[] | null) ?? ['A031'])
+  const { dark } = useAppearance() // 深淺跟全站共用同一個設定
+  const mapRef = useRef<HTMLInputElement>(null)
+  const account = mapping?.[acct] ? acct : Object.keys(mapping ?? {})[0] ?? ''
+  const styps = mapping?.[account]?.styps ?? []
 
   useEffect(() => {
+    // 網頁開著過夜時，回到畫面把日期換成當天（手動選過的日期不動）
     canScanLive().then(setLiveScan)
+    let day = today()
+    const onShow = () => {
+      const now = today()
+      if (document.hidden || now === day) return
+      const old = day
+      day = now
+      setFields((f) => (f.dc === old ? { ...f, dc: now } : f))
+    }
+    document.addEventListener('visibilitychange', onShow)
     return () => {
+      document.removeEventListener('visibilitychange', onShow)
       clearTimeout(historyTimer.current)
       clearTimeout(copiedTimer.current)
     }
   }, [])
 
   useEffect(() => {
-    writeJson(STATE_KEY, { mode, serNum, ...fields })
+    writeJson(STATE_KEY, { mode, serNum, ...fields, day: today() })
   }, [mode, serNum, fields])
 
   useEffect(() => {
@@ -285,10 +323,11 @@ export default function DataMatrixPage() {
   }
 
   /** 欄位都有填才記錄，重複的移到最前面 */
-  function recordHistory(m: Mode = mode, f: Fields = fields) {
+  function recordHistory(m: Mode = mode, f: Fields = fields, owner = account) {
     clearTimeout(historyTimer.current)
     const entry = entryOf(m, f)
     if (QUICK_KEYS[m].some((id) => !entry[id])) return
+    if (m === 'slot') entry.acct = owner
     updateList('history', m, (prev) => [entry, ...prev.filter((e) => !sameEntry(m, e, entry))].slice(0, HISTORY_MAX))
   }
 
@@ -299,21 +338,68 @@ export default function DataMatrixPage() {
     historyTimer.current = window.setTimeout(() => recordHistory(mode, next), HISTORY_DELAY)
   }
 
-  function toggleFavorite() {
-    const entry = entryOf(mode, fields)
-    if (QUICK_KEYS[mode].every((id) => !entry[id])) {
-      showToast('欄位是空的')
-      return
+  function saveSlocs(list: string[]) {
+    setSlocs(list)
+    writeJson('dmx_slocs', list)
+  }
+
+  /** 切換帳號：有預設 SLOC 的帳號自動帶入，只有一種 STYP 也自動帶入 */
+  function switchAccount(name: string, map: Mapping | null = mapping) {
+    const a = map?.[name]
+    if (!a) return
+    const before = map?.[account]?.sloc
+    setAcct(name)
+    writeJson('dmx_acct', name)
+    if (a.sloc && !slocs.includes(a.sloc)) saveSlocs([...slocs, a.sloc])
+    setFields((f) => ({
+      ...f,
+      styp: a.styps.includes(f.styp) ? f.styp : a.styps.length === 1 ? a.styps[0] : '',
+      sloc: a.sloc || (before && f.sloc === before ? '' : f.sloc),
+    }))
+  }
+
+  /** 切到有這個 STYP 的帳號：先看 preferred，再看目前的，都沒有就找第一個；找不到就不換 */
+  function followStyp(styp: string | undefined, preferred = account) {
+    const has = (name: string) => !!styp && !!mapping?.[name]?.styps.includes(styp)
+    const owner = [preferred, account, ...Object.keys(mapping ?? {})].find(has) ?? account
+    if (owner !== account) {
+      setAcct(owner)
+      writeJson('dmx_acct', owner)
     }
-    updateList('fav', mode, (prev) => (isFav ? prev.filter((e) => !sameEntry(mode, e, entry)) : [entry, ...prev]))
-    showToast(isFav ? '已從最愛移除' : '已加入最愛 ★', 'success')
+    return owner
+  }
+
+  async function importMapping(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    const map = parseMapping(await file.text())
+    if (!map) return showToast('讀不到資料，請確認是「帳號,STYP,預設SLOC」的 CSV')
+    setMapping(map)
+    writeJson('dmx_map', map)
+    switchAccount(map[acct] ? acct : Object.keys(map)[0], map)
+    showToast(`已匯入 ${Object.keys(map).length} 個帳號`, 'success')
+  }
+
+  function addFavorite() {
+    const entry = entryOf(mode, fields)
+    if (QUICK_KEYS[mode].every((id) => !entry[id])) return showToast('欄位是空的')
+    if (lists.fav[mode].some((e) => sameEntry(mode, e, entry))) return showToast('已經在最愛裡', 'info')
+    const def = QUICK_KEYS[mode].map((id) => entry[id]).filter(Boolean).join(' ')
+    const name = normalize(prompt('最愛名稱', def) ?? '')
+    if (!name) return
+    updateList('fav', mode, (prev) => [{ ...entry, name, acct: account }, ...prev])
+    setQuickTab('fav')
   }
 
   function applyEntry(entry: Entry) {
     const next = { ...fields }
     for (const id of QUICK_KEYS[mode]) next[id] = entry[id] ?? ''
+    const owner = mode === 'slot' ? followStyp(entry.styp, entry.acct) : account
+    // 料件最愛：日期用今天，序號不變
+    if (mode === 'item' && quickTab === 'fav') next.dc = today()
     setFields(next)
-    recordHistory(mode, next)
+    recordHistory(mode, next, owner)
   }
 
   function removeEntry(index: number) {
@@ -345,10 +431,16 @@ export default function DataMatrixPage() {
       showToast('無法解析條碼，格式不符')
       return
     }
-    const next = { ...fields, ...scanned.values }
+    const values: Partial<Fields> = Object.fromEntries(
+      Object.entries(scanned.values).map(([id, value]) => [id, normalize(value.trim())]),
+    )
+    const next = { ...fields, ...values }
+    const owner = followStyp(values.styp)
+    const sl = values.sloc
+    if (sl && !slocs.includes(sl)) saveSlocs([...slocs, sl])
     setMode(scanned.mode)
     setFields(next)
-    recordHistory(scanned.mode, next)
+    recordHistory(scanned.mode, next, owner)
     showToast('掃描成功', 'success')
   }
 
@@ -385,6 +477,21 @@ export default function DataMatrixPage() {
         <span>Data Matrix</span> 生成器
       </h1>
 
+      <div className="dmx-bar">
+        <button type="button" className="secondary" onClick={() => mapRef.current?.click()}>匯入對照表</button>
+        {mapping && (
+          <select aria-label="切換帳號" value={account} onChange={(e) => switchAccount(e.target.value)}>
+            {Object.keys(mapping).map((a) => (
+              <option key={a} value={a}>📱{a.slice(-3)}</option>
+            ))}
+          </select>
+        )}
+        <button type="button" className="secondary" aria-label="切換黑夜模式" onClick={(e) => setThemePreference(dark ? 'light' : 'dark', { x: e.clientX, y: e.clientY })}>
+          {dark ? '☀️' : '🌙'}
+        </button>
+        <input ref={mapRef} type="file" accept=".csv,text/csv,text/plain" hidden onChange={importMapping} />
+      </div>
+
       <div className="dmx-modes">
         {MODES.map((m) => (
           <button
@@ -417,8 +524,8 @@ export default function DataMatrixPage() {
               歷史
             </button>
           </div>
-          <button type="button" className={`dmx-fav ${isFav ? 'on' : ''}`} onClick={toggleFavorite}>
-            {isFav ? '★ 已在最愛' : '☆ 加入最愛'}
+          <button type="button" className="dmx-fav" onClick={addFavorite}>
+            ☆ 加入最愛
           </button>
         </div>
         <div className="dmx-chips">
@@ -430,7 +537,7 @@ export default function DataMatrixPage() {
             list.map((entry, i) => (
               <div key={QUICK_KEYS[mode].map((id) => entry[id]).join('|')} className="dmx-chip">
                 <button type="button" data-track="chip" onClick={() => applyEntry(entry)}>
-                  {QUICK_KEYS[mode].map((id) => entry[id] || '—').join(' · ')}
+                  {labelOf(mode, entry)}
                 </button>
                 <button
                   type="button"
@@ -458,20 +565,42 @@ export default function DataMatrixPage() {
           <CameraIcon />
           掃描條碼
         </button>
-        {FIELDS[mode].map((field) => (
-          <label key={field.id} className="dmx-field">
+        {FIELDS[mode].filter((f) => f.id !== 'dc').map((field) => (
+          <div key={field.id} className="dmx-field">
             <span>{field.label}</span>
-            <input
-              type={field.type ?? 'text'}
-              value={fields[field.id]}
-              placeholder={field.placeholder}
-              inputMode={field.inputMode}
-              autoComplete="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              onChange={(e) => onField(field.id, e.target.value)}
-            />
-          </label>
+            {field.id === 'sloc' ? (
+              <SlocSelect value={fields.sloc} list={slocs} onPick={(v) => onField('sloc', v)} onList={saveSlocs} />
+            ) : field.id === 'styp' && mapping ? (
+              <select aria-label={field.label} value={fields.styp} onChange={(e) => onField('styp', e.target.value)}>
+                <option value="">請選擇</option>
+                {/* 條碼會帶著這個值，畫面要看得到，不能顯示成「請選擇」 */}
+                {fields.styp && !styps.includes(fields.styp) && (
+                  <option value={fields.styp}>{fields.styp}（不在此帳號）</option>
+                )}
+                {styps.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            ) : (
+              <input
+                aria-label={field.label}
+                value={fields[field.id]}
+                placeholder={field.placeholder}
+                inputMode={field.inputMode ?? 'url'}
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                // 輸入法組字時不能改內容，否則字會重複；組完再整理
+                onChange={(e) =>
+                  onField(
+                    field.id,
+                    (e.nativeEvent as InputEvent).isComposing ? e.target.value : normalizeInput(e.target),
+                  )
+                }
+                onCompositionEnd={(e) => onField(field.id, normalizeInput(e.currentTarget))}
+              />
+            )}
+          </div>
         ))}
         {mode === 'item' && (
           <div className="dmx-field">
@@ -483,6 +612,17 @@ export default function DataMatrixPage() {
               </button>
             </div>
           </div>
+        )}
+        {mode === 'item' && (
+          <label className="dmx-field">
+            <span>日期 DC</span>
+            <input
+              type="date"
+              value={fields.dc}
+              onClick={(e) => { try { e.currentTarget.showPicker() } catch { /* 不支援就用預設行為 */ } }}
+              onChange={(e) => onField('dc', e.target.value)}
+            />
+          </label>
         )}
       </section>
 
