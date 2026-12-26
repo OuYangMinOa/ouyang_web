@@ -1,8 +1,9 @@
-import { useEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { Countdown } from '../shared/Party'
 import type { HudFrame } from './game'
+import type { RailMove } from './input'
 import { seatName, type GParty } from './names'
-import { FAILED, type GolfView } from './types'
+import { FAILED, FRONT, type GolfView } from './types'
 
 /** 每個座位的顏色（跟球一樣） */
 const ink = (seat: number) => ({ '--seat': `var(--td-p${seat % 8})` }) as CSSProperties
@@ -38,12 +39,16 @@ export function Sign({ party, view, name }: { party: GParty; view: GolfView; nam
   )
 }
 
-/** 右上：還剩多少時間，剩不多的時候變色 */
-export function Clock({ view }: { view: GolfView }) {
+/** 右上：還剩多少時間，剩不多的時候變色。`at` 是收到這份 view 的時間 */
+export function Clock({ view, at }: { view: GolfView; at: number }) {
+  // 時間中途會變：只剩電腦在打就縮短、斷線的人回來再還給他。只差一點點是網路快慢，不跟著跳
+  const end = view.endsIn === null ? 0 : at + view.endsIn
+  const [shown, setShown] = useState(end)
+  if (Math.abs(end - shown) > 400) setShown(end)
   if (view.stage !== 'play' || view.endsIn === null) return null
   return (
     <div className="gf-sign gf-clock" aria-label="剩下的時間">
-      <Countdown ms={view.endsIn} stamp={view.holeAt} />
+      <Countdown ms={view.endsIn} stamp={shown} />
     </div>
   )
 }
@@ -52,7 +57,7 @@ const TICKS = [100, 75, 50, 25, 0]
 
 /**
  * 右邊的力道條、下面的第幾桿、球上面的名牌。每一格由遊戲直接改 DOM，不經過 React。
- * 觸控的時候力道條就是操作的地方：按住往下拉，放開打出去。
+ * 觸控的時候力道條就是操作的地方：按住往下拉，放開打出去；拉著往左右移會轉方向。
  */
 export function Instruments({
   party,
@@ -65,10 +70,10 @@ export function Instruments({
   view: GolfView
   touch: boolean
   register: (draw: ((f: HudFrame) => void) | null) => void
-  onRail: (pull: number | null) => void
+  onRail: (move: RailMove | 'press' | 'fire' | 'cancel') => void
 }) {
   const root = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ id: number; y: number } | null>(null)
+  const drag = useRef<{ id: number; x: number; y: number } | null>(null)
 
   useEffect(() => {
     const el = root.current
@@ -124,20 +129,19 @@ export function Instruments({
     if (!touch) return
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
-    drag.current = { id: e.pointerId, y: e.clientY }
-    onRail(0)
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
+    onRail('press')
   }
   const move = (e: ReactPointerEvent<HTMLDivElement>) => {
     const d = drag.current
     if (!d || d.id !== e.pointerId) return
-    const room = Math.max(120, e.currentTarget.clientHeight * 0.72)
-    onRail((e.clientY - d.y) / room)
+    onRail({ x: e.clientX - d.x, y: e.clientY - d.y, at: e.timeStamp, room: Math.max(120, e.currentTarget.clientHeight * 0.72) })
+    drag.current = { id: d.id, x: e.clientX, y: e.clientY }
   }
   const up = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (drag.current?.id !== e.pointerId) return
     drag.current = null
-    if (e.type === 'pointercancel') onRail(0)
-    onRail(null)
+    onRail(e.type === 'pointercancel' ? 'cancel' : 'fire')
   }
 
   const me = view.you
@@ -162,7 +166,13 @@ export function Instruments({
           <span />
         </div>
         <output className="gf-now">0</output>
-        {touch && <small>按住往下拉</small>}
+        {touch && (
+          <small>
+            按住往下拉
+            <br />
+            左右調方向
+          </small>
+        )}
       </div>
       <div className="gf-sign gf-shot" hidden={me === null || view.seats[me].done}>
         <strong>第 {Math.min(next, view.maxStrokes)} 桿</strong>
@@ -172,22 +182,25 @@ export function Instruments({
   )
 }
 
-/** 計分卡：比標準桿少的圈起來、多的框起來，跟真的高爾夫計分卡一樣 */
+/** 計分卡：比標準桿少的圈起來、多的框起來，跟真的高爾夫計分卡一樣。前後半場都打的時候，手機上一次只看一半 */
 export function Scorecard({ party, view }: { party: GParty; view: GolfView }) {
   const holes = view.pars.map((_, i) => i)
+  const long = holes.length > FRONT
+  const [half, setHalf] = useState(view.hole < FRONT ? 0 : 1)
+  const part = (h: number) => (h < FRONT ? 'h0' : 'h1')
   const order = view.seats.map((_, i) => i).sort((a, b) => view.seats[a].total - view.seats[b].total)
   const mark = (n: number, par: number) => {
     if (n >= FAILED) return 'over far'
     if (n < par) return n <= par - 2 ? 'under far' : 'under'
     return n > par ? (n >= par + 2 ? 'over far' : 'over') : ''
   }
-  return (
-    <table className="gf-card">
+  const card = (
+    <table className={`gf-card${long ? ` long half${half}` : ''}`}>
       <thead>
         <tr>
           <th scope="col">洞</th>
           {holes.map((h) => (
-            <th scope="col" key={h} className={h === view.hole ? 'now' : ''}>
+            <th scope="col" key={h} className={`${part(h)}${h === view.hole ? ' now' : ''}`}>
               {view.list[h] + 1}
             </th>
           ))}
@@ -196,7 +209,9 @@ export function Scorecard({ party, view }: { party: GParty; view: GolfView }) {
         <tr className="par">
           <th scope="row">標準桿</th>
           {view.pars.map((p, h) => (
-            <td key={h}>{p}</td>
+            <td key={h} className={part(h)}>
+              {p}
+            </td>
           ))}
           <td>{view.pars.reduce((a, b) => a + b, 0)}</td>
         </tr>
@@ -211,8 +226,12 @@ export function Scorecard({ party, view }: { party: GParty; view: GolfView }) {
             {holes.map((h) => {
               const n = view.seats[s].card[h]
               return (
-                <td key={h}>
-                  {n !== undefined && <i className={mark(n, view.pars[h])}>{n >= FAILED ? '×' : n}</i>}
+                <td key={h} className={part(h)}>
+                  {n !== undefined && (
+                    <i className={mark(n, view.pars[h])} title={n >= FAILED ? '沒進洞' : undefined}>
+                      {n}
+                    </i>
+                  )}
                 </td>
               )
             })}
@@ -223,5 +242,18 @@ export function Scorecard({ party, view }: { party: GParty; view: GolfView }) {
         ))}
       </tbody>
     </table>
+  )
+  if (!long) return card
+  return (
+    <>
+      <div className="gf-halves" role="group" aria-label="看哪幾洞" onClick={(e) => e.stopPropagation()}>
+        {[`前 ${FRONT} 洞`, `後 ${holes.length - FRONT} 洞`].map((name, i) => (
+          <button key={name} type="button" className="secondary" aria-pressed={half === i} onClick={() => setHalf(i)}>
+            {name}
+          </button>
+        ))}
+      </div>
+      {card}
+    </>
   )
 }

@@ -84,7 +84,7 @@ pub struct Plan {
 const AGAIN: usize = 4;
 /// 滾這麼久還沒停就不等了
 const LONG: u32 = 13 * HZ;
-/// 掉水裡、出界：等於多一桿，還要重打
+/// 掉水裡、出界：白打一桿；算得比停在原地還糟，才不會老是選險招
 const LOST: f64 = 9.0;
 /// 機關動一輪分成幾個時機來試，一輪最多看幾秒
 const MOMENTS: u32 = 12;

@@ -366,6 +366,8 @@ button.gf-icon.flip svg {
   color: var(--golf-cream);
   font-size: 13px;
   font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
   white-space: nowrap;
   text-shadow:
     0 0 4px var(--golf-sign),
@@ -716,6 +718,12 @@ button.gf-icon.flip svg {
   font-size: 14px;
   line-height: 1.5;
 }
+/* 選了 14 洞、後 5 洞：說明後半場是哪裡 */
+.party-options .gf-back {
+  margin-top: -4px;
+  font-size: 14px;
+  line-height: 1.5;
+}
 button.gf-map {
   display: grid;
   min-width: 0;
@@ -913,6 +921,90 @@ button.gf-map:disabled:not(.on) {
   border-width: 4px;
 }
 
+/* 前後半場都打：寬的畫面一次全部，手機一次看一半（`half0`、`half1`） */
+.gf-summary:has(.gf-card.long) {
+  width: min(840px, 100%);
+}
+.gf-card.long th:first-child {
+  width: 22%;
+}
+.gf-halves {
+  display: none;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.gf-halves button {
+  flex: 1;
+  min-height: 40px;
+}
+.gf-halves button[aria-pressed='true'] {
+  border-color: var(--golf-sign);
+  background: var(--golf-sign);
+  color: var(--golf-cream);
+}
+
+/* 走進後半場：新的地方叫什麼 */
+.gf-chapter {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 10px;
+  padding: 24px;
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--golf-sign) 88%, transparent) 20%, color-mix(in srgb, var(--golf-sign) 55%, transparent) 100%);
+  color: var(--golf-cream);
+  text-align: center;
+  pointer-events: none;
+  animation: gf-chapter 3.6s both;
+}
+/* 這時候還不能打：力道條和第幾桿先收起來 */
+.gf-root:has(.gf-chapter) :is(.gf-power, .gf-shot) {
+  opacity: 0;
+}
+.gf-chapter span {
+  padding: 3px 16px;
+  border: 1.5px solid var(--gf-line);
+  border-radius: 6px;
+  font-size: 17px;
+  letter-spacing: 0.3em;
+  text-indent: 0.3em;
+}
+.gf-chapter strong {
+  font-size: clamp(44px, 9vw, 88px);
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  text-indent: 0.12em;
+  line-height: 1.25;
+}
+.gf-chapter p {
+  max-width: 34em;
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.7;
+  text-wrap: balance;
+}
+@keyframes gf-chapter {
+  0% {
+    opacity: 0;
+  }
+  8%,
+  86% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+.gf-intro.later {
+  animation-delay: 3.7s;
+}
+.gf-root:has(.gf-chapter) .gf-click {
+  animation-delay: 3.4s;
+}
+
 .gf-loading {
   position: absolute;
   inset: 0;
@@ -954,15 +1046,42 @@ button.gf-map:disabled:not(.on) {
   .gf-keys > div {
     grid-template-columns: 7em 1fr;
   }
+  /* 九洞擠在一起的時候，欄寬固定，名字才不會被數字擠掉 */
   .gf-card {
+    table-layout: fixed;
     font-size: 13px;
   }
-  .gf-card th:first-child {
-    padding: 0 5px;
+  .gf-card th,
+  .gf-card td {
+    padding: 0;
+  }
+  .gf-card th:first-child,
+  .gf-card.long th:first-child {
+    width: 26%;
+    padding: 0 3px 0 5px;
+  }
+  .gf-card th:last-child {
+    width: 32px;
+  }
+  .gf-card td b {
+    font-size: 15px;
+  }
+  .gf-card tbody th .gf-dot {
+    margin-right: 5px;
+  }
+  .gf-halves {
+    display: flex;
+  }
+  .gf-card.half0 .h1,
+  .gf-card.half1 .h0 {
+    display: none;
   }
   .gf-card td i {
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
+  }
+  .gf-card i.far {
+    border-width: 3px;
   }
   .gf-shot {
     left: var(--gf-l);
@@ -973,9 +1092,21 @@ button.gf-map:disabled:not(.on) {
     bottom: calc(var(--gf-b) + 64px);
     width: 56vw;
   }
+  .gf-intro {
+    bottom: calc(var(--gf-b) + 130px);
+  }
   .gf-note {
     bottom: auto;
     top: 32%;
+  }
+  /* 提示放在右上角的時間下面，才不會蓋到力道條和「上次」 */
+  .gf-note:not(.warn) {
+    top: calc(var(--gf-t) + 54px);
+    right: var(--gf-r);
+    left: auto;
+    max-width: 88px;
+    transform: none;
+    text-wrap: balance;
   }
   .gf-tee {
     min-width: 0;

@@ -6,10 +6,12 @@
 //!   瀏覽器自己從那裡往前算到現在。自己打的那一桿瀏覽器馬上就動，不等伺服器。
 //! - 晚到的一桿只要不比定案的早就照原本的時間補進去，所以延遲 300 毫秒以內，打的時候看到什麼就是什麼。
 //!   伺服器沒收下的（球剛好被撞走、時間到了）也會回 `ack`，瀏覽器就知道要收回來。
-//! - 桿數、進洞、掉水裡都看定案的球算，瀏覽器說的不算。
+//! - 桿數、進洞都看定案的球算，瀏覽器說的不算。
 //!
-//! 掉水裡或出界（自己打的才算）加一桿、回到原位。打滿 `MAX_STROKES` 桿或時間到還沒進洞記 `FAILED` 桿，
-//! 全部打完桿數最少的贏。人都打完了就不等電腦打完，還沒進洞的電腦照剩下的路補桿數（`likely`）。
+//! 掉水裡或出界就回到原位，不多加桿（打出去的那一桿還是算）。打滿 `MAX_STROKES` 桿或時間到還沒進洞
+//! 記 `FAILED` 桿，全部打完桿數最少的贏。人都打完了就不等電腦打完，還沒進洞的電腦照剩下的路補桿數（`likely`）。
+//! 有人斷線就由電腦替他打，人全都斷線就停錶等他們回來（`paused`）。
+//! 每張地圖前九洞是前半場，再加 `BACK` 洞比較難的後半場；後半場是另一個場景，走到那裡時瀏覽器要換地圖，開場多等一下。
 //! 地圖在 `minigolf/maps.rs`，電腦玩家在 `minigolf/bot.rs`。
 
 mod bot;
@@ -30,17 +32,21 @@ use crate::{
     party::{Ctx, Parties, PartyGame, To, shuffle},
 };
 use bot::{Answer, Job, PERSONAS, Persona};
-use maps::{Map, MapId};
+use maps::{FRONT, Map, MapId, half};
 
 /// 幾步以前的球算定案（300 毫秒）
 const LAG: u32 = HZ * 3 / 10;
 /// 瀏覽器的時鐘可以比伺服器快幾步
 const AHEAD: u32 = HZ / 10;
-const MAX_STROKES: u8 = 10;
-const FAILED: u8 = 11;
+const MAX_STROKES: u8 = 13;
+const FAILED: u8 = 14;
+/// 後半場幾洞；選項的洞數選這個就是只打後半場
+const BACK: u8 = 5;
 
 /// 開場鏡頭從洞口飛回發球點（前端的 FLY 要比它短）
 const INTRO_TIME: Duration = Duration::from_millis(4200);
+/// 走進後半場的第一洞，開場前多留多久給瀏覽器換場景
+const MOVE_TIME: Duration = Duration::from_millis(3600);
 /// 最後一球進洞之後停一下才看成績
 const CLOSE_TIME: Duration = Duration::from_millis(1900);
 const HOLE_TIME: Duration = Duration::from_millis(8000);
@@ -49,10 +55,12 @@ const GRACE: Duration = Duration::from_secs(8);
 /// 人都打完了，電腦最多再打多久
 const BOTS_LEFT: Duration = Duration::from_secs(15);
 const OFFLINE_WAIT: Duration = Duration::from_secs(4);
+/// 人全都斷線了（手機切出去、重新整理）就停錶，最多等這麼久
+const PAUSE: Duration = Duration::from_secs(180);
 /// 有球在動的時候，隔多久重送一次定案的狀態（瀏覽器就不用從很久以前算起）
 const REFRESH: Duration = Duration::from_millis(900);
 
-const HOLE_CHOICES: [u8; 3] = [3, 6, 9];
+const HOLE_CHOICES: [u8; 5] = [3, 6, FRONT as u8, FRONT as u8 + BACK, BACK];
 const TIME_CHOICES: [u16; 3] = [60, 120, 180];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -89,12 +97,10 @@ struct Seat {
     online: bool,
     offline_since: Option<Instant>,
     persona: Persona,
-    /// 定案的桿數（含罰桿）
+    /// 定案的桿數
     strokes: u8,
     holed: bool,
     done: bool,
-    /// 球是自己打動的：掉水裡才要罰
-    own: bool,
     /// 打完的每一洞幾桿
     card: Vec<u8>,
     ready: bool,
@@ -117,12 +123,13 @@ pub struct MiniGolf {
     stage: Stage,
     stage_at: Instant,
     started: Instant,
+    ticked_at: Instant,
     /// 這一洞從這局開始後幾毫秒開始打
     hole_ms: u64,
     next_at: Option<Instant>,
     deadline: Option<Instant>,
-    /// 人都打完了，電腦只再打一下
-    hurried: bool,
+    /// 只剩電腦在打，時間縮短了：這是原本的時間
+    rushed: Option<Instant>,
     /// 打哪幾洞、現在第幾個
     list: Vec<usize>,
     hole: usize,
@@ -166,13 +173,15 @@ impl MiniGolf {
 
     fn start_hole(&mut self, ctx: &mut Ctx) {
         for s in &mut self.seats {
-            (s.strokes, s.holed, s.done, s.own, s.ready, s.thinking) = (0, false, false, false, false, None);
+            (s.strokes, s.holed, s.done, s.ready, s.thinking) = (0, false, false, false, None);
         }
         let hole = Arc::clone(&self.map.holes[self.list[self.hole]]);
         self.sim = Sim::new(hole, self.seats.len(), self.options.collide);
-        self.hole_ms = self.clock(ctx.now + INTRO_TIME);
-        self.hurried = false;
-        self.go(Stage::Intro, Some(INTRO_TIME), ctx);
+        let moved = self.hole > 0 && half(self.list[self.hole - 1]) != half(self.list[self.hole]);
+        let wait = INTRO_TIME + if moved { MOVE_TIME } else { Duration::ZERO };
+        self.hole_ms = self.clock(ctx.now + wait);
+        self.rushed = None;
+        self.go(Stage::Intro, Some(wait), ctx);
     }
 
     /// 還沒定案的桿也算進去
@@ -218,21 +227,10 @@ impl MiniGolf {
 
     fn hear(&mut self, e: Event, ctx: &mut Ctx) {
         let par = self.par();
-        let seat = usize::from(e.seat);
-        let s = &mut self.seats[seat];
+        let s = &mut self.seats[usize::from(e.seat)];
         match e.what {
-            What::Shot => {
-                s.strokes += 1;
-                s.own = true;
-            }
-            What::Splash | What::Out => {
-                if s.own && s.strokes < MAX_STROKES {
-                    s.strokes += 1;
-                    let why = if e.what == What::Splash { "water" } else { "out" };
-                    ctx.emit(To::All, json!({ "type": "penalty", "seat": seat, "why": why }));
-                }
-            }
-            What::Rest | What::Back => s.own = false,
+            What::Shot => s.strokes += 1,
+            What::Splash | What::Out | What::Rest | What::Back => {}
             What::Cup => {
                 (s.holed, s.done) = (true, true);
                 let (name, n) = (&s.name, s.strokes);
@@ -300,6 +298,24 @@ impl MiniGolf {
         }
     }
 
+    /// 人全都斷線的時候整局停著：沒有人在等，回來的時候要跟離開的時候一樣
+    fn paused(&mut self, now: Instant) -> bool {
+        let gone = now.saturating_duration_since(std::mem::replace(&mut self.ticked_at, now));
+        let away = self.seats.iter().filter(|s| !s.bot).map(|s| s.offline_since);
+        // 最後一個是什麼時候斷線的；沒有真人，或還有人在線上就是 None
+        let last = away.reduce(|a, b| a.zip(b).map(|(a, b)| a.max(b))).flatten();
+        if last.is_none_or(|t| now.saturating_duration_since(t) >= PAUSE) {
+            return false;
+        }
+        self.started += gone;
+        self.stage_at += gone;
+        self.fresh_at += gone;
+        for t in [&mut self.next_at, &mut self.deadline, &mut self.rushed].into_iter().flatten() {
+            *t += gone;
+        }
+        true
+    }
+
     fn play(&mut self, ctx: &mut Ctx) {
         self.settle(ctx);
         let over = self.deadline.is_some_and(|d| ctx.now >= d);
@@ -319,9 +335,13 @@ impl MiniGolf {
             // 只剩電腦在打：不要讓人等太久
             let soon = ctx.now + BOTS_LEFT;
             if self.deadline.is_some_and(|d| d > soon) {
-                (self.deadline, self.hurried) = (Some(soon), true);
+                self.rushed = self.deadline.replace(soon);
                 ctx.changed();
             }
+        } else if let Some(d) = self.rushed.take() {
+            // 斷線的人回來了（手機切出去一下、重新整理）：時間還給他
+            self.deadline = Some(d);
+            ctx.changed();
         }
     }
 
@@ -337,7 +357,7 @@ impl MiniGolf {
     fn end_hole(&mut self, ctx: &mut Ctx) {
         for i in 0..self.seats.len() {
             let s = &self.seats[i];
-            let cut = self.hurried && (s.bot || !s.online) && s.strokes < MAX_STROKES;
+            let cut = self.rushed.is_some() && (s.bot || !s.online) && s.strokes < MAX_STROKES;
             let n = match s.holed {
                 true => s.strokes.min(MAX_STROKES),
                 false if cut => self.likely(i),
@@ -396,7 +416,7 @@ impl PartyGame for MiniGolf {
 
     fn check_options(options: Options) -> Result<Options, String> {
         if !HOLE_CHOICES.contains(&options.holes) {
-            return Err("只能打 3、6 或 9 洞".into());
+            return Err("只能打 3、6、9、14 洞，或只打後 5 洞".into());
         }
         if !TIME_CHOICES.contains(&options.secs) {
             return Err("一洞只能選 60、120 或 180 秒".into());
@@ -406,11 +426,17 @@ impl PartyGame for MiniGolf {
 
     fn start(options: &Options, previous: Option<&Self>, ctx: &mut Ctx) -> Self {
         let map = options.map.map();
-        // 打不滿九洞就隨機挑，還是照順序（越後面越難）
-        let mut list: Vec<usize> = (0..map.holes.len()).collect();
-        shuffle(ctx.rng, &mut list);
-        list.truncate(usize::from(options.holes));
-        list.sort_unstable();
+        // 打不滿九洞就從前半場隨機挑，還是照順序（越後面越難）
+        let mut list: Vec<usize> = match options.holes {
+            BACK => (FRONT..map.holes.len()).collect(),
+            n if usize::from(n) > FRONT => (0..usize::from(n)).collect(),
+            _ => (0..FRONT).collect(),
+        };
+        if usize::from(options.holes) < FRONT && options.holes != BACK {
+            shuffle(ctx.rng, &mut list);
+            list.truncate(usize::from(options.holes));
+            list.sort_unstable();
+        }
         let seats = ctx.seats.iter().map(|s| Seat {
             pid: s.pid,
             name: s.name.clone(),
@@ -421,7 +447,6 @@ impl PartyGame for MiniGolf {
             strokes: 0,
             holed: false,
             done: false,
-            own: false,
             card: Vec::new(),
             ready: false,
             ack: 0,
@@ -434,10 +459,11 @@ impl PartyGame for MiniGolf {
             stage: Stage::Intro,
             stage_at: ctx.now,
             started: ctx.now,
+            ticked_at: ctx.now,
             hole_ms: 0,
             next_at: None,
             deadline: None,
-            hurried: false,
+            rushed: None,
             sim: Sim::new(Arc::clone(&map.holes[list[0]]), 0, false),
             list,
             hole: 0,
@@ -446,7 +472,8 @@ impl PartyGame for MiniGolf {
             wins: previous.map(|p| p.wins.clone()).unwrap_or_default(),
             game: previous.map_or(1, |p| p.game + 1),
         };
-        ctx.system(To::All, format!("第 {} 局：{}，打 {} 洞，桿數最少的贏", game.game, map.name, game.list.len()));
+        let holes = if options.holes == BACK { format!("後 {BACK} 洞") } else { format!(" {} 洞", game.list.len()) };
+        ctx.system(To::All, format!("第 {} 局：{}，打{holes}，桿數最少的贏", game.game, map.name));
         game.start_hole(ctx);
         game
     }
@@ -486,6 +513,9 @@ impl PartyGame for MiniGolf {
     }
 
     fn tick(&mut self, ctx: &mut Ctx) {
+        if self.paused(ctx.now) {
+            return;
+        }
         let due = self.next_at.is_some_and(|t| ctx.now >= t);
         match self.stage {
             Stage::Intro if due => {
@@ -546,7 +576,7 @@ impl PartyGame for MiniGolf {
             "winners": self.winners,
             "endsIn": self.deadline.map(ms),
             "nextIn": self.next_at.filter(|_| self.stage == Stage::Hole).map(ms),
-            "version": self.map.stamp,
+            "version": self.map.stamps[half(self.list[self.hole])],
         })
     }
 

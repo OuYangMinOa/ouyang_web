@@ -1,10 +1,23 @@
 // 操作：滑鼠轉視角，按住左鍵往後拉蓄力、放開打出去；手機拖畫面轉視角、右邊的力道條往下拉；鍵盤也能玩。
+// 蓄力的時候左右移也會轉方向。
 
 /** 滑鼠要往後拉幾個像素才是全力 */
 const FULL = 430
+/** 移動一個像素轉幾弧度：滑鼠、手指 */
 const TURN = 0.0024
+const SWIPE = 0.0062
+/** 蓄力的時候轉得慢一點，好微調；力道條在螢幕邊邊，手指能移的地方小，所以慢得少一點 */
+const AIM = { mouse: 0.6, finger: 0.8 }
 /** 拉不到這麼多就放開：不打 */
 export const LEAST = 0.02
+
+/** 手指在力道條上移了多少（像素）、什麼時候、拉到全力要幾個像素 */
+export interface RailMove {
+  x: number
+  y: number
+  at: number
+  room: number
+}
 
 export class Input {
   sensitivity = 1
@@ -29,7 +42,11 @@ export class Input {
   /** 按住空白鍵：力道自己上上下下 */
   private hold: number | null = null
   private rail = false
+  /** 手指在力道條上拉了幾成。球還沒停也先記著，能打的時候直接接上 */
+  private along = 0
   private last = { x: 0, y: 0 }
+  /** 蓄力時最近一小段路：左右、上下各走了多少，最後一次是什麼時候 */
+  private drift = { x: 0, y: 0, at: 0 }
   /** 上次是遊戲自己放開游標的（看成績、開選單），不是使用者按 Esc */
   private released = false
 
@@ -140,7 +157,9 @@ export class Input {
     this.last = { x: e.clientX, y: e.clientY }
     if (!this.locked && !this.free) return
     if (this.pull !== null && !this.rail) {
-      this.pull = Math.min(1, Math.max(0, this.pull + (dy * this.sensitivity) / FULL))
+      const [turn, draw] = this.split(dx, dy, e.timeStamp, 0.22, 0.42)
+      this.pull = Math.min(1, Math.max(0, this.pull + (dy * draw * this.sensitivity) / FULL))
+      this.lookX += dx * turn * TURN * AIM.mouse * this.sensitivity
       return
     }
     if (this.locked || this.turning) {
@@ -149,11 +168,34 @@ export class Input {
     }
   }
 
+  /**
+   * 手往後拉多少會歪一點：幾乎是直的就只算力道，幾乎是橫的就只轉方向，斜斜的兩個都算。
+   * 看的是最近一小段路，停一下再動就重新看。`lo`、`hi`：左右佔幾成開始轉、轉到滿。回傳左右、上下各算幾成
+   */
+  private split(dx: number, dy: number, now: number, lo: number, hi: number): [number, number] {
+    const d = this.drift
+    const [x, y] = [Math.abs(dx), Math.abs(dy)]
+    const keep = Math.exp(-(x + y) / 14 - Math.max(0, now - d.at) / 80)
+    d.x = d.x * keep + x
+    d.y = d.y * keep + y
+    d.at = now
+    const side = d.x / Math.max(1e-6, d.x + d.y)
+    const ramp = (v: number, a: number, b: number) => {
+      const t = Math.min(1, Math.max(0, (v - a) / (b - a)))
+      return t * t * (3 - 2 * t)
+    }
+    return [ramp(side, lo, hi), ramp(1 - side, 0.22, 0.42)]
+  }
+
   private readonly down = (e: MouseEvent) => {
     if (!this.active || e.target !== this.target) return
     this.last = { x: e.clientX, y: e.clientY }
     if (!this.locked && !this.free) return
-    if (e.button === 0) this.held = true
+    if (e.button === 0) {
+      this.held = true
+      // 馬上開始蓄力，不等下一格：不然中間移的那一點會變成轉視角
+      if (this.ready && this.pull === null) this.pull = 0
+    }
     if (e.button === 2) {
       if (this.power !== null) {
         this.cancel()
@@ -189,23 +231,35 @@ export class Input {
 
   // ── 觸控 ──
   touchLook(dx: number, dy: number) {
-    this.lookX += dx * 0.0062 * this.sensitivity
-    this.lookY += dy * 0.0062 * this.sensitivity
+    this.lookX += dx * SWIPE * this.sensitivity
+    this.lookY += dy * SWIPE * this.sensitivity
   }
 
   pinch(ratio: number) {
     if (ratio > 0 && Number.isFinite(ratio)) this.wheelBy += Math.log(ratio)
   }
 
-  /** 右邊的力道條：`pull` 是往下拉了幾成；null 是放開 */
-  railTo(pull: number | null) {
-    if (pull === null) {
+  /** 右邊的力道條：按下去、按著移動、放開打出去、不打了。拇指往下拉會畫弧線，要橫得很明顯才算轉方向 */
+  railBy(move: RailMove | 'press' | 'fire' | 'cancel') {
+    if (move === 'fire') {
       if (this.rail) this.fire()
-      this.rail = false
-    } else if (this.ready) {
-      this.rail = true
-      this.pull = Math.min(1, Math.max(0, pull))
+      return
     }
+    if (move === 'cancel') {
+      if (this.rail) this.cancel()
+      return
+    }
+    let look = 0
+    if (move === 'press') this.along = 0
+    else {
+      const [turn, draw] = this.split(move.x, move.y, move.at, 0.58, 0.76)
+      this.along = Math.min(1, Math.max(0, this.along + (move.y * draw) / move.room))
+      look = move.x * turn * SWIPE * AIM.finger * this.sensitivity
+    }
+    if (!this.ready) return
+    this.rail = true
+    this.pull = this.along
+    this.lookX += look
   }
 
   /** 每一格讀一次：視角轉多少、遠近變幾倍 */

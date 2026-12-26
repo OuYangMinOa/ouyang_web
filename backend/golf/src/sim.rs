@@ -57,6 +57,8 @@ const SUNK_SHOW: u16 = 210;
 /// 要放回去的地方有機關正要掃過，最多再等這麼久；每隔這麼多步看一次
 const HOLD_ON: u16 = 5 * HZ as u16;
 const LOOK: u16 = 12;
+/// `Ball::skip` 是這個的話：剛放回去，還沒停穩、也還沒打
+const LOOSE: u8 = u8::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -119,7 +121,7 @@ pub struct Ball {
     dwell: u16,
     /// 滾了很久以後，慢慢滾了幾步
     slow: u16,
-    /// 上一桿從哪裡打的：`home` 一直被機關擋著的話，改放回這裡
+    /// 再前一次停好的地方：`home` 一直被機關擋著、或是那裡站不住的話，改放回這裡
     prev: V3,
 }
 
@@ -227,7 +229,23 @@ impl Ball {
     }
 
     fn respawn(&mut self) {
-        *self = Self { phase: Phase::Live, on: self.on, ..Ball::at(self.home) };
+        *self = Self { phase: Phase::Live, on: self.on, prev: self.prev, skip: LOOSE, ..Ball::at(self.home) };
+    }
+
+    /// 在這裡停好了：之後弄丟就回到這裡
+    fn settle(&mut self) {
+        if (self.pos - self.home).len() > 4.0 * RADIUS {
+            self.prev = self.home;
+        }
+        self.home = self.pos;
+        self.steady();
+    }
+
+    /// 放回去的地方站得住
+    fn steady(&mut self) {
+        if self.skip == LOOSE {
+            self.skip = 0;
+        }
     }
 }
 
@@ -430,7 +448,7 @@ impl Sim {
         b.timer = 0;
         b.out = 0;
         b.slow = 0;
-        b.prev = b.home;
+        b.steady();
         (b.spot, b.dwell) = (b.pos, 0);
         self.balls[i] = b;
         self.say(What::Shot, shot.seat, 0, speed, b.pos);
@@ -471,9 +489,9 @@ impl Sim {
 
         let parts = 1 + (b.vel.len() * DT / (RADIUS * 0.55)) as u32;
         let dt = DT / f64::from(parts);
-        let mut carried = false;
+        let mut firm = false;
         for _ in 0..parts {
-            carried = self.part(hole, poses, b, seat, t, dt);
+            firm = self.part(hole, poses, b, seat, t, dt);
             if !matches!(b.phase, Phase::Live | Phase::Out) {
                 return;
             }
@@ -491,13 +509,16 @@ impl Sim {
         }
         if b.rest >= SETTLED || b.dwell >= SETTLED || (b.rest == REST && calm(hole, b.pos)) {
             b.timer = 0;
+            if b.out == 0 {
+                b.steady();
+            }
         }
         if b.rest == REST {
             self.say(What::Rest, seat, b.on, 0.0, b.pos);
         } else if b.rest < REST && b.dwell >= STUCK_FOR && b.out == 0 {
             if b.dwell == STUCK_FOR {
-                if !carried {
-                    b.home = b.pos;
+                if firm {
+                    b.settle();
                 }
                 self.say(What::Rest, seat, b.on, 0.0, b.pos);
             }
@@ -537,6 +558,10 @@ impl Sim {
         }
         let late = b.timer - due;
         let blocked = |p: V3| !self.bare && swept(hole, p, t);
+        if late == 0 && b.skip == LOOSE {
+            // 放回去還沒停穩、也沒打，就又弄丟：那裡站不住，再放回去只會一直掉。再往前退一步
+            (b.home, b.prev) = (if b.prev == b.home { hole.tee } else { b.prev }, hole.tee);
+        }
         if late < HOLD_ON {
             if !late.is_multiple_of(LOOK) || blocked(b.home) {
                 return;
@@ -548,7 +573,7 @@ impl Sim {
         self.say(What::Back, seat, 0, 0.0, b.pos);
     }
 
-    /// 一小段（`dt` 秒）：受力、前進、處理接觸。回傳腳下的地是不是會動的
+    /// 一小段（`dt` 秒）：受力、前進、處理接觸。回傳球是不是穩穩停在不會動的地上
     fn part(&mut self, hole: &Hole, poses: &[(Pose, Pose)], b: &mut Ball, seat: u8, t: f64, dt: f64) -> bool {
         let mut force = v3(0.0, -GRAVITY, 0.0);
         let playing = b.phase == Phase::Live;
@@ -584,6 +609,8 @@ impl Sim {
         });
 
         let mut ground: Option<Contact> = None;
+        // 有沒有靠著會動的東西
+        let mut leaning = false;
         for _ in 0..8 {
             let mut worst: Option<Contact> = None;
             // 球心還在正面的先處理，陷到背面的後處理：正反兩片疊成的薄牆才不會把快球推到另一邊
@@ -627,6 +654,7 @@ impl Sim {
                 return false;
             }
 
+            leaning |= c.moving;
             if c.depth > 0.0 {
                 p += c.n * c.depth;
             }
@@ -669,7 +697,8 @@ impl Sim {
         }
 
         let mut still = false;
-        let carried = ground.as_ref().is_some_and(|g| g.moving);
+        // 卡在地板邊緣和機關中間的不算穩：機關一走開，放回去的球會一直掉下去
+        let firm = ground.as_ref().is_some_and(|g| !g.moving && (!leaning || g.n.y > 0.99));
         match ground {
             Some(g) => {
                 let sf = surface(g.mat);
@@ -697,8 +726,9 @@ impl Sim {
                 } else if g.n.y > 0.5 {
                     b.out = 0;
                 }
-                if still && !g.moving && playing && b.rest + 1 == REST && g.mat != surface::OUT {
-                    b.home = p;
+                if still && firm && playing && b.rest + 1 == REST && g.mat != surface::OUT {
+                    b.pos = p;
+                    b.settle();
                 }
             }
             None => b.on = AIR,
@@ -716,7 +746,7 @@ impl Sim {
                 self.say(What::Cup, seat, 0, v.len(), p);
             }
         }
-        carried
+        firm
     }
 
     fn zones(&mut self, hole: &Hole, b: &mut Ball, seat: u8, t: f64, force: &mut V3) {

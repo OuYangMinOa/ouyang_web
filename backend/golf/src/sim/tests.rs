@@ -1,5 +1,5 @@
 use super::*;
-use crate::course::Hole;
+use crate::course::{Hole, Mover};
 use crate::math::TAU;
 use crate::mesh::Mesh;
 use crate::surface::*;
@@ -418,6 +418,63 @@ fn balls_pass_the_speed_on() {
 /// 把球直接放在場上
 fn put(sim: &mut Sim, seat: usize, pos: V3) {
     sim.balls[seat] = Ball { phase: Phase::Live, rest: 0, ..Ball::at(pos) };
+}
+
+/// 球夾在地板邊緣和機關中間停住，機關一走開就掉進水裡：要回到上一次停好的地方，不能放回縫裡一直掉
+#[test]
+fn a_ball_resting_against_a_moving_part_is_not_put_back_there() {
+    let mut hole = yard(|y| {
+        y.floor(-3.0, 3.0, 0.0, 3.0, TURF);
+        y.quad(v3(-3.0, -2.0, 3.0), v3(3.0, -2.0, 3.0), v3(3.0, -2.0, -9.0), v3(-3.0, -2.0, -9.0), WATER);
+    })
+    .hole(v3(0.0, 0.0, 2.0));
+    hole.cup = FAR;
+    let raft = yard(|y| y.block(v3(-1.0, -0.4, -2.0), v3(1.0, 0.0, -0.12), WOOD));
+    hole.movers.push(Mover::sliding(v3(0.0, 0.0, -5.0), 20.0, 0.4, Mesh::new(&raft.points, &raft.faces, &raft.mats)));
+    let mut s = Sim::new(Arc::new(hole), 1, true);
+    let tee = s.balls[0].home;
+    s.balls[0] =
+        Ball { home: tee, prev: tee, ..Ball { phase: Phase::Live, rest: 0, ..Ball::at(v3(0.0, RADIUS, -0.06)) } };
+    s.advance(4 * HZ);
+    assert!(s.balls[0].still() && s.balls[0].pos.z < 0.0, "先停在縫裡：{:?}", s.balls[0]);
+    s.advance(19 * HZ);
+    assert!(s.events.iter().any(|e| e.what == What::Splash), "機關走開就掉下去：{:?}", s.events);
+    assert!((s.balls[0].pos - tee).len() < 0.01, "要回到發球的地方：{:?}", s.balls[0]);
+}
+
+/// 停好的地方其實站不住（雪牆的尖端、陡坡上）：不能一直掉、一直放回去，要往前退到更早停過的地方，再不行就回發球點
+#[test]
+fn a_ball_that_slides_off_where_it_was_put_back_goes_further_back() {
+    let slope = |below: u8| {
+        let mut hole = yard(|y| {
+            y.floor(-3.0, 3.0, 0.0, 3.0, TURF);
+            y.quad(v3(-3.0, 0.0, 0.0), v3(3.0, 0.0, 0.0), v3(3.0, -4.0, -4.0), v3(-3.0, -4.0, -4.0), ICE);
+            y.quad(v3(-3.0, -4.0, -4.0), v3(3.0, -4.0, -4.0), v3(3.0, -4.0, -9.0), v3(-3.0, -4.0, -9.0), below);
+            // 球滑下來會停在這道牆前面：在場外停好了不算站穩
+            y.block(v3(-3.0, -4.0, -5.0), v3(3.0, 0.0, -4.4), DEEP);
+        })
+        .hole(v3(0.0, 0.0, 2.0));
+        hole.cup = FAR;
+        Arc::new(hole)
+    };
+    let (safe, steep, steeper) = (v3(1.0, RADIUS, 1.0), v3(0.0, -0.85, -1.0), v3(0.0, -1.85, -2.0));
+    for (below, what) in [(WATER, What::Splash), (OUT, What::Out)] {
+        for (prev, ends, lost) in [(safe, safe, 2), (steeper, v3(0.0, RADIUS, 2.0), 3)] {
+            let mut s = Sim::new(slope(below), 1, true);
+            s.balls[0] = Ball { phase: Phase::Live, rest: 0, prev, ..Ball::at(steep) };
+            s.advance(15 * HZ);
+            let b = &s.balls[0];
+            assert!(b.still() && (b.pos - ends).len() < 0.01, "要回到 {ends:?}：{b:?}");
+            assert_eq!(s.events.iter().filter(|e| e.what == what).count(), lost);
+            // 之後打出去弄丟，照樣回到打的地方
+            let from = b.pos;
+            s.events.clear();
+            hit(&mut s, 0, 0.0, 0.3);
+            s.advance(s.tick + 10 * HZ);
+            assert!(s.events.iter().any(|e| e.what == what));
+            assert!((s.balls[0].pos - from).len() < 0.01, "{:?}", s.balls[0]);
+        }
+    }
 }
 
 /// 貼在一起的球不能一直把對方吵醒，不然誰都打不了

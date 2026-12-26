@@ -11,6 +11,8 @@ export interface Mood {
   horizon: Color
   toward: Color
   cloud: number
+  /** 晚上：天上有星星、月亮和極光。數字是極光多亮 */
+  night?: number
   fogNear: Color
   fogSun: Color
   /** 濃度、從哪個高度開始變薄、變薄多快 */
@@ -20,8 +22,12 @@ export interface Mood {
   cover: Color
   /** 飄的東西：雪、螢火蟲、灰塵 */
   air: 'snow' | 'embers' | 'dust' | 'none'
-  /** 球被載著走的時候在地底下、肚子裡：鏡頭留在外面跟 */
-  above?: boolean
+  /** 球被載著走的時候在地底下、肚子裡，鏡頭留在外面：從上面跟，或是退遠一點看著整隻（牠的頭會動，上面多高量不準） */
+  ride?: 'above' | 'far'
+  /** 坑裡裝的不是水：叫什麼、濺起來的顏色、冒的煙 */
+  pool?: { name: string; drop: Color; mist: Color }
+  /** 海面多高：海一直鋪到天邊，球飛到地圖外面也是掉進海裡 */
+  sea?: number
   /** 大廳背景輪流看的幾個角度 */
   shots: Shot[]
 }
@@ -47,6 +53,27 @@ const MOODS: Record<string, Mood> = {
       [[0, 2.6, 20], [-12, -2, 34], 58],
     ],
   },
+  aurora: {
+    zenith: c('#0f1c42', 0.62),
+    horizon: c('#2b5a74', 0.58),
+    toward: c('#5c7fb4', 0.62),
+    cloud: 0,
+    night: 1,
+    fogNear: c('#28526b', 0.48),
+    fogSun: c('#5f86b8', 0.55),
+    fog: new Vector3(0.0055, 1, 0.055),
+    grade: { exposure: 1.2, contrast: 1.1, vivid: 1.2, shadows: [-0.004, 0.002, 0.016], lights: [0.014, 0.004, -0.010], corner: 0.26, glow: 0.3 },
+    cover: c('#ffffff'),
+    air: 'snow',
+    ride: 'far',
+    shots: [
+      [[2, 4, 4], [2, 6, -30], 58],
+      [[-6, 3.5, -2], [4, 3.5, -22], 52],
+      [[-12, 8, 41], [-27, 0, 42], 54],
+      [[-31, 7, 15], [-42, 1, 15], 54],
+      [[21, 9, 30], [37, 6, 22], 54],
+    ],
+  },
   lantern: {
     zenith: c('#2a4585', 0.95),
     horizon: c('#cf9590', 1.0),
@@ -66,6 +93,26 @@ const MOODS: Record<string, Mood> = {
       [[18, -3, 54], [28, -8, 38], 54],
     ],
   },
+  terrace: {
+    zenith: c('#4f86c4', 0.95),
+    horizon: c('#f0dcc4', 1.0),
+    toward: c('#ffdc9c', 1.35),
+    cloud: 0.4,
+    fogNear: c('#cfdbe2', 0.95),
+    fogSun: c('#ffe3b8', 1.05),
+    fog: new Vector3(0.0062, -4, 0.10),
+    grade: { exposure: 1.08, contrast: 1.08, vivid: 1.16, shadows: [-0.003, 0.0, 0.014], lights: [0.014, 0.005, -0.010], corner: 0.18, glow: 0.10 },
+    cover: c('#9db566'),
+    air: 'none',
+    ride: 'above',
+    shots: [
+      [[-22, 14, 58], [-6, 3, 28], 48],
+      [[-29, 14, -4], [-38, 9.5, -16], 56],
+      [[38, 10, 40], [27, 4.5, 28], 50],
+      [[56, 9, 20], [42, 6, 12], 52],
+      [[-50, 12, 14], [-10, 9, -20], 44],
+    ],
+  },
   pirate: {
     zenith: c('#2a78d2', 0.95),
     horizon: c('#bfe4f4', 1.0),
@@ -77,13 +124,36 @@ const MOODS: Record<string, Mood> = {
     grade: { exposure: 1.02, contrast: 1.08, vivid: 1.16, shadows: [-0.004, 0.0, 0.012], lights: [0.010, 0.004, -0.008], corner: 0.16, glow: 0.06 },
     cover: new Color(0.80, 1.02, 0.42),
     air: 'none',
-    above: true,
+    ride: 'above',
+    sea: 0,
     shots: [
       [[2, 9, 62], [26, 7.4, 34], 46],
       [[9, 5.5, -13], [-1, 2.4, 1], 54],
       [[38, 5, -20], [24, 1.6, -32], 54],
       [[-23, 11.5, -38], [-30, 6.4, -34], 56],
       [[34, 7, 52], [52, 3, 30], 46],
+    ],
+  },
+  volcano: {
+    zenith: c('#35407e', 0.85),
+    horizon: c('#f08a5a', 1.0),
+    toward: c('#ffae4e', 1.55),
+    cloud: 0.60,
+    fogNear: c('#a9707c', 0.78),
+    fogSun: c('#ff9a58', 1.0),
+    fog: new Vector3(0.0021, 0, 0.05),
+    grade: { exposure: 1.14, contrast: 1.1, vivid: 1.18, shadows: [-0.002, -0.002, 0.016], lights: [0.018, 0.004, -0.012], corner: 0.24, glow: 0.26 },
+    cover: new Color(0.66, 0.86, 0.36),
+    air: 'embers',
+    ride: 'above',
+    pool: { name: '岩漿', drop: new Color(2.4, 0.75, 0.12), mist: new Color(0.34, 0.27, 0.25) },
+    sea: 0,
+    shots: [
+      [[-30, 9, 58], [-24, 6, 30], 52],
+      [[34, 12, 38], [18, 6, 14], 52],
+      [[-52, 10, 14], [-38, 6, -4], 54],
+      [[-34, 16, -52], [-14, 11, -36], 54],
+      [[6, 26, -36], [2, 14, -18], 58],
     ],
   },
   toys: {
@@ -103,6 +173,25 @@ const MOODS: Record<string, Mood> = {
       [[20, 6.5, -13], [14, 0.5, -28], 54],
       [[13, 8, 19], [22, 1, 32], 54],
       [[24, 14, 24], [-6, 3, -10], 55],
+    ],
+  },
+  kitchen: {
+    zenith: c('#5f9fe0', 1.0),
+    horizon: c('#dbe9f2', 1.05),
+    toward: c('#fff0cf', 1.35),
+    cloud: 0.42,
+    fogNear: c('#e6d9c0', 0.85),
+    fogSun: c('#ffe9c0', 1.0),
+    fog: new Vector3(0.0009, 0, 0),
+    grade: { exposure: 1.16, contrast: 1.08, vivid: 1.14, shadows: [0.0, 0.0, 0.010], lights: [0.014, 0.006, -0.010], corner: 0.18, glow: 0.10 },
+    cover: c('#ffffff'),
+    air: 'dust',
+    shots: [
+      [[16, 15, 24], [-6, 3, -8], 50],
+      [[-20, 7, 4], [-29, 1.6, -14], 54],
+      [[-12, 9, 27], [-24, 3, 18], 54],
+      [[24, 8, 6], [12, 2, 12], 54],
+      [[24, 9, -4], [33, 3, -13], 54],
     ],
   },
 }

@@ -6,21 +6,23 @@ import { Color, Matrix4, Vector3 } from 'three'
 import { ClockSync } from '../shared/clock'
 import { load as recall, save } from '../shared/storage'
 import { guessQuality } from '../raid/gpu'
-import { loadCourse, type Light, type Mark } from './assets'
+import { loadCourse, prefetch, type Light, type Mark } from './assets'
 import { Arrow, BallView, Flag, loadProps, Putter, type Props } from './balls'
 import { Rig } from './camera'
 import { Fx, Look } from './fx'
 import { Input } from './input'
+import { placeOf, worldOf } from './maps'
 import { HZ, Mat, Phase, Physics, RADIUS, What, type GolfEvent } from './physics'
 import { Sounds } from './sounds'
-import { Rocket, type Rider } from './toys'
-import type { GolfParty, GolfShot, GolfView, MapId } from './types'
+import { Carp, Rocket, type Rider } from './toys'
+import { FRONT, type GolfParty, type GolfShot, type GolfView, type WorldId } from './types'
 import { View, type Quality } from './view'
 
 export type QualitySetting = 'auto' | Quality
 
-/** 開場從洞口飛回發球點幾秒（後端的 INTRO_TIME 要比它長一點） */
+/** 開場從洞口飛回發球點幾秒，飛完再過幾秒開打（加起來是後端的 INTRO_TIME） */
 const FLY = 3.6
+const PAUSE = 0.6
 /** 大廳背景的每一個鏡頭幾秒 */
 const SCENE = 10
 /** 大廳左邊的選單多寬（像素，見 minigolf.css 的 .gf-side） */
@@ -29,6 +31,8 @@ const MENU = 450
 export type Signal =
   /** 有人進洞 */
   | { type: 'cup'; seat: number }
+  /** 自己的球飛出球道（null）或掉進水裡、岩漿裡，等一下會放回原位 */
+  | { type: 'lost'; into: string | null }
   /** 物理跟伺服器不同版：要重新整理 */
   | { type: 'stale' }
   /** 觀戰的對象換了 */
@@ -58,6 +62,9 @@ interface Mine {
 }
 
 const LIGHT: Light = { up: [1, 1, 1], down: [0.5, 0.5, 0.5], sun: 1 }
+const TINT = new Color()
+const SMOKE = new Color(0.86, 0.88, 0.93)
+const PARTY = ['#e2566a', '#4f86a0', '#e8b23c', '#6fae5f', '#b06fae', '#fff6e4'].map((c) => new Color(c))
 
 export class GolfGame {
   readonly input = new Input()
@@ -71,13 +78,15 @@ export class GolfGame {
   /** 伺服器的時間比 performance.now() 快多少，慢慢跟上對時的結果 */
   private shift = Infinity
   private shiftAt = 0
-  private map: MapId | null = null
-  private wanted: MapId | null = null
+  private map: WorldId | null = null
+  private wanted: WorldId | null = null
   private loading: Promise<boolean> | null = null
   private state: GolfView | null = null
   private viewAt = 0
   /** 物理開的是哪一局的哪一洞 */
   private opened = ''
+  /** 剛走進後半場：先看風景，再飛回發球點 */
+  private strolling = false
   private balls: BallView[] = []
   private colors: Color[] = []
   private flag!: Flag
@@ -89,17 +98,22 @@ export class GolfGame {
   private nextId = 1
   private last: number | null
   private focusSeat = 0
-  /** 自己打完之後，手動換過觀戰的對象 */
-  private picked = false
+  /** 正在看的人打完了：什麼時候打完的（多看一下再換人） */
+  private over = { seat: -1, at: 0 }
   private scene = { n: 0, time: 0 }
   private then = 0
   private frameId = 0
   private frames = { sum: 0, count: 0 }
   private setting: QualitySetting
   private smoke = 0
+  /** 機關的時鐘走到第幾秒 */
+  private second = 0
   /** 正在噴的水柱 */
   private gush: { at: Vector3; size: number; until: number } | null = null
-  private rocket: Rocket | null = null
+  /** 正在爆發的火山 */
+  private blast: { kind: 'crater' | 'party'; at: Vector3; size: number; hole: number; since: number; until: number } | null = null
+  /** 會載著球走的東西：火箭、鯉魚 */
+  private rocket: Rocket | Carp | null = null
   private rider: Rider = { at: new Vector3(), vel: new Vector3() }
   /** 固定拍子的聲音各響到第幾下 */
   private beats = new Map<Mark, number>()
@@ -107,6 +121,13 @@ export class GolfGame {
   private left = 99
   private spare = { a: new Vector3(), b: new Vector3(), c: new Vector3(), m: new Matrix4() }
   private under = new Vector3()
+  /** 每顆球底下的地多高（最後一次看到的） */
+  private floors: number[] = []
+  /** 每顆球：0 還在地圖裡、1 飛出去了、2 掉到地面或海面以下了 */
+  private away: number[] = []
+  /** 鏡頭看著的地方：跟著的球，掉進洞、沉到水裡、飛出地圖之後停在原來的地方 */
+  private seen = new Vector3()
+  private seenSeat = -1
   private observer: ResizeObserver
   private signal: (s: Signal) => void
   private draw: (f: HudFrame) => void
@@ -151,8 +172,8 @@ export class GolfGame {
     this.frameId = requestAnimationFrame(this.loop)
   }
 
-  /** 換地圖；同一張就什麼都不做。回傳換好了沒（中途又換別張是 false） */
-  async show(map: MapId): Promise<boolean> {
+  /** 換場景；同一個就什麼都不做。回傳換好了沒（中途又換別的是 false） */
+  async show(map: WorldId): Promise<boolean> {
     if (this.map === map && this.wanted === map) return true
     if (this.wanted === map && this.loading) return this.loading
     this.wanted = map
@@ -164,12 +185,14 @@ export class GolfGame {
       this.physics.course(file)
       this.map = map
       const marks = this.view.world!.head.marks
-      this.sounds.load(map, marks)
-      const pad = marks.find((m) => m.kind === 'rocket')
-      this.rocket = pad ? new Rocket(pad) : null
+      this.sounds.load(map, placeOf(map).map, marks)
+      const pad = marks.find((m) => m.kind === 'rocket' || m.kind === 'carp')
+      this.rocket = pad ? (pad.kind === 'carp' ? new Carp(pad) : new Rocket(pad)) : null
       this.beats.clear()
+      this.blast = this.gush = null
       this.opened = ''
       this.scene = { n: 0, time: 0 }
+      this.makeBalls(0)
       this.stage()
       if (this.state) this.sync(this.state, this.viewAt)
       return true
@@ -213,15 +236,41 @@ export class GolfGame {
       this.shift = Infinity
     }
     this.clock.seed(v.clock, viewAt)
-    if (this.map !== v.options.map || this.wanted !== v.options.map) return
+    const world = this.place(v)
+    if (this.map !== world || this.wanted !== world) return
     if (this.physics.version !== v.version) {
       this.signal({ type: 'stale' })
       return
     }
-    const key = `${v.game}:${v.hole}`
+    if (v.stage === 'play') {
+      const next = v.list.slice(v.hole + 1).map((h) => worldOf(v.options.map, h)).find((w) => w !== world)
+      if (next) prefetch(next)
+    }
+    const key = this.key(v)
+    this.strolling = this.opened !== key && v.stage === 'intro' && this.until(v) > FLY + PAUSE + 0.1
+    if (this.strolling) return
     if (this.opened !== key) this.open(v, key)
     if (before?.game === v.game && before.stage !== v.stage) this.turn(v)
     this.rebuild(v)
+  }
+
+  private key(v: GolfView): string {
+    return `${v.game}:${v.hole}`
+  }
+
+  /** 這一洞在哪個場景 */
+  private place(v: GolfView): WorldId {
+    return worldOf(v.options.map, v.list[v.hole])
+  }
+
+  /** 這一洞是那個場景的第幾洞 */
+  private index(v: GolfView): number {
+    return v.list[v.hole] % FRONT
+  }
+
+  /** 再幾秒開打 */
+  private until(v: GolfView): number {
+    return (v.holeAt - this.clock.now()) / 1000
   }
 
   /** 換階段：開打、這一洞結束、整場結束 */
@@ -237,18 +286,19 @@ export class GolfGame {
 
   private open(v: GolfView, key: string) {
     this.opened = key
-    this.physics.open(v.list[v.hole], v.seats.length, v.options.collide)
+    this.physics.open(this.index(v), v.seats.length, v.options.collide)
     this.mine = []
-    this.picked = false
+    this.over.seat = -1
     this.pops.clear()
+    this.away = []
     this.makeBalls(v.seats.length)
-    const head = this.view.world!.head.holes[v.list[v.hole]]
+    const head = this.view.world!.head.holes[this.index(v)]
     this.focusSeat = v.you ?? 0
     this.rig.yaw = head.yaw
     this.rig.pitch = 0.36
     this.physics.position(this.focusSeat, this.spare.a)
     this.rig.jump(this.spare.a)
-    if (v.stage === 'intro') this.rig.fly(head.guide.map((p) => new Vector3(...p)), this.spare.a, FLY - v.stageMs / 1000, (head.fly ?? []).map((p) => new Vector3(...p)))
+    if (v.stage === 'intro') this.rig.fly(head.guide.map((p) => new Vector3(...p)), this.spare.a, this.until(v) - PAUSE, (head.fly ?? []).map((p) => new Vector3(...p)))
     else this.rig.stop()
     // 反射：站在這一洞的中間拍一圈
     const mid = head.guide[Math.floor(head.guide.length / 2)] ?? head.tee
@@ -353,7 +403,6 @@ export class GolfGame {
       const s = (((this.focusSeat + step * k) % n) + n) % n
       if (this.physics.playing(s)) {
         this.focusSeat = s
-        this.picked = true
         this.signal({ type: 'focus', seat: s })
         return
       }
@@ -395,7 +444,7 @@ export class GolfGame {
     if (!holes) return
     const mid = new Vector3()
     if (v && this.opened) {
-      const head = holes[v.list[v.hole]]
+      const head = holes[this.index(v)]
       mid.set(...(head.guide[Math.floor(head.guide.length / 2)] ?? head.tee)).setY(mid.y + 1.4)
     } else {
       const [from, to] = this.shot()
@@ -432,7 +481,7 @@ export class GolfGame {
           if (e.other === Mat.Key) this.chime(at, me)
           break
         case What.Enter:
-          if (this.rocket && e.other === 0 && v.list[v.hole] === this.rocket.hole) this.sounds.extra('launch', 1, at)
+          if (this.rocket && e.other === this.rocket.zone && this.index(v) === this.rocket.hole) this.sounds.extra(this.rocket.sound, 1, at)
           break
         case What.Cup: {
           const top = at.clone().setY(at.y + 0.3)
@@ -440,17 +489,26 @@ export class GolfGame {
           this.fx.burst(Look.Paper, top, many, { up: 4.2, out: 1.5, size: 0.1, life: 2.1, color: [color, new Color(1, 0.98, 0.92), new Color(0.98, 0.72, 0.2), color], fall: 4.2 }, now)
           this.fx.burst(Look.Star, top, 7, { up: 1.5, out: 1.2, size: 0.4, life: 0.6, color: new Color(1, 0.92, 0.6), fall: 0 }, now)
           this.signal({ type: 'cup', seat: e.seat })
+          for (const m of this.view.world!.head.marks) {
+            if ((m.kind !== 'crater' && m.kind !== 'party') || m.hole !== this.index(v)) continue
+            const party = m.kind === 'party'
+            this.blast = { kind: m.kind, at: new Vector3(...m.at), size: m.size ?? 5, hole: m.hole, since: now, until: now + (party ? 5 : 2.8) }
+            this.sounds.extra(party ? 'party' : 'boom', 1, at)
+            this.rig.punch(party ? 3 : 7)
+            if (party) this.wish(m.hole, now)
+          }
           if (me) {
             const n = Math.max(1, this.strokes(v))
             this.sounds.tune(n === 1 ? 'ace' : n <= v.pars[v.hole] ? 'win' : 'done', 0.45)
           }
           break
         }
+        case What.Out:
+          if (me) this.signal({ type: 'lost', into: null })
+          break
         case What.Splash:
-          this.fx.burst(Look.Drop, at, 26, { up: 3.4, out: 1.5, size: 0.075, life: 0.8, color: new Color(0.75, 0.93, 1), alpha: 0.9, fall: 9.8, spread: 0.12 }, now)
-          this.fx.burst(Look.Puff, at, 7, { up: 0.9, out: 0.9, size: 0.32, life: 0.6, color: new Color(0.88, 0.97, 1), alpha: 0.6, fall: 1.5 }, now)
-          this.fx.add(Look.Ring, at.clone().setY(at.y + 0.03), new Vector3(), 1.1, 0.9, new Color(0.9, 1, 1), 0.7, 0, now)
-          this.fx.add(Look.Ring, at.clone().setY(at.y + 0.03), new Vector3(), 0.7, 1.3, new Color(0.9, 1, 1), 0.5, 0, now)
+          if (me) this.signal({ type: 'lost', into: this.view.mood.pool?.name ?? '水' })
+          this.splash(at, now)
           break
         case What.Back:
           this.pops.set(e.seat, now)
@@ -468,6 +526,39 @@ export class GolfGame {
           break
       }
     }
+  }
+
+  private splash(at: Vector3, now: number) {
+    const pool = this.view.mood.pool
+    const [drop, mist] = pool ? [pool.drop, pool.mist] : [new Color(0.75, 0.93, 1), new Color(0.88, 0.97, 1)]
+    const ring = pool ? pool.drop : new Color(0.9, 1, 1)
+    this.fx.burst(Look.Drop, at, 26, { up: 3.4, out: 1.5, size: 0.075, life: 0.8, color: drop, alpha: 0.9, fall: 9.8, spread: 0.12 }, now)
+    this.fx.burst(Look.Puff, at, 7, { up: 0.9, out: 0.9, size: 0.32, life: 0.6, color: mist, alpha: 0.6, fall: 1.5 }, now)
+    this.fx.add(Look.Ring, at.clone().setY(at.y + 0.03), new Vector3(), 1.1, 0.9, ring, 0.7, 0, now)
+    this.fx.add(Look.Ring, at.clone().setY(at.y + 0.03), new Vector3(), 0.7, 1.3, ring, 0.5, 0, now)
+  }
+
+  /**
+   * 物理的地只鋪到球道附近，飛得更遠的球會穿過畫面上的地面一路往下掉。
+   * 看球底下還有沒有地，沒有的話鏡頭就不跟了（`away`）；外海沒有物理的水，水花也在這裡補。
+   */
+  private stray(i: number, at: Vector3, now: number) {
+    const p = this.physics
+    const { sea } = this.view.mood
+    const phase = p.phase(i)
+    let away = 0
+    if ((phase === Phase.Live || phase === Phase.Out) && p.on(i) === Mat.Air) {
+      const k = p.ray(at, at.clone().setY(at.y - 60))
+      if (k < 1) this.floors[i] = at.y - 60 * k
+      else if (at.y < this.floors[i]) away = 2
+      else if (phase === Phase.Out) away = 1
+    } else this.floors[i] = at.y - RADIUS
+    if (away === 2 && this.away[i] !== 2 && sea !== undefined && this.floors[i] < sea + 0.3) {
+      const spot = at.clone().setY(sea)
+      this.splash(spot, now)
+      this.sounds.splash(spot, i === this.state?.you)
+    }
+    this.away[i] = away
   }
 
   /** 跳到木琴上：最近的那一格響一聲 */
@@ -502,6 +593,15 @@ export class GolfGame {
     this.fx.burst(Look.Puff, at, 14, { up: 0.6, out: 0.7, size: 0.36, life: 0.8, color: new Color(0.85, 0.85, 0.86), alpha: 0.8, fall: -0.3, way: way.multiplyScalar(0.35) }, now)
   }
 
+  /** 火山爆發：岩漿從湖裡噴上天，一塊一塊掉下來 */
+  private burn(at: Vector3, size: number, now: number, dt: number) {
+    const hot = [new Color(3, 1.5, 0.4), new Color(2.4, 0.62, 0.1), new Color(1.5, 0.2, 0.04)]
+    const many = (rate: number) => Math.floor(rate * dt + Math.random())
+    this.fx.burst(Look.Drop, at, many(230), { up: 14, out: 4.2, size: 0.24, life: 2.6, color: hot, fall: 9.8, spread: size * 1.7 }, now)
+    this.fx.burst(Look.Star, at, many(90), { up: 10, out: 5, size: 0.2, life: 1.9, color: hot, fall: 4, spread: size * 1.7 }, now)
+    this.fx.burst(Look.Smoke, at, many(14), { up: 5.5, out: 1.6, size: 3.4, life: 4.4, color: [new Color(0.2, 0.16, 0.16), new Color(0.36, 0.26, 0.22)], alpha: 0.5, fall: -0.1, spread: size * 1.4 }, now)
+  }
+
   /** 噴一股水：往上衝、散開、掉下來 */
   private spout(at: Vector3, size: number, many: number, now: number) {
     const white = new Color(0.92, 0.98, 1)
@@ -513,7 +613,7 @@ export class GolfGame {
   private dust(mat: number): Color {
     if (mat === Mat.Wood || mat === Mat.Rail) return new Color(0.78, 0.62, 0.44)
     if (mat === Mat.Rough) return new Color(0.92, 0.82, 0.6)
-    if (this.map === 'frost') return new Color(0.94, 0.97, 1)
+    if (this.view.mood.air === 'snow') return new Color(0.94, 0.97, 1)
     if (mat === Mat.Turf) return new Color(0.62, 0.78, 0.5)
     return new Color(0.8, 0.78, 0.74)
   }
@@ -526,7 +626,9 @@ export class GolfGame {
     if (!this.map) return
     this.measure(dt)
     const v = this.state
-    if (v && this.opened) this.play(v, now, dt)
+    if (v && this.strolling && this.until(v) <= FLY + PAUSE) this.sync(v, this.viewAt)
+    // 後半場的地圖還沒換好的時候，畫面上還是上一洞的場景
+    if (v && this.opened === this.key(v)) this.play(v, now, dt)
     else this.backdrop(now, dt)
   }
 
@@ -560,24 +662,27 @@ export class GolfGame {
       if (rocket && m.userData.hole === rocket.hole && m.userData.index === rocket.mover) rocket.update(this.passenger(v, part), m.matrix, this.fx, time, dt)
     }
     this.beat(at / HZ)
+    this.second = at / HZ
 
     const me = v.you
     const alive = this.alive(v)
     const mineNow = alive ? me : null
-    // 自己打完了：看別人；沒有手動換過就跟著最近在動的
+    // 自己打完了：看別人。正在看的人打完，先停一下（火山爆發、蛋糕的彩帶停久一點）再換下一個
     if (mineNow !== null) this.focusSeat = mineNow
-    else if (!p.playing(this.focusSeat) && !this.picked) {
+    else if (!p.playing(this.focusSeat)) {
+      if (this.over.seat !== this.focusSeat) this.over = { seat: this.focusSeat, at: now }
       const next = v.seats.findIndex((_, s) => p.playing(s))
-      if (next >= 0 && (me === null || p.phase(me) !== Phase.Cup || p.timer(me) > 0 || this.cupped() > 1.6)) {
+      const stay = p.phase(this.focusSeat) !== Phase.Cup ? 500 : this.blast ? 3000 : 1600
+      if (next >= 0 && now - this.over.at > stay) {
         this.focusSeat = next
         this.signal({ type: 'focus', seat: next })
       }
-    }
+    } else this.over.seat = -1
 
     const u = this.view.uniforms
     const { a, b: up, c: vel } = this.spare
     const tags: HudFrame['tags'] = []
-    const cup = this.view.world!.head.holes[v.list[v.hole]].cup
+    const cup = this.view.world!.head.holes[this.index(v)].cup
     let near = 99
     this.balls.forEach((ball, i) => {
       const phase = p.phase(i)
@@ -588,6 +693,7 @@ export class GolfGame {
       if (moving) a.addScaledVector(vel, part)
       ball.off.multiplyScalar(Math.exp(-dt * 11))
       a.add(ball.off)
+      this.stray(i, a, time)
       let scale = 1
       let shown = phase !== Phase.Gone && !(phase === Phase.Tee && i !== me)
       if (phase === Phase.Cup) {
@@ -635,18 +741,32 @@ export class GolfGame {
     const power = canShoot ? this.input.power : null
     if (ball) {
       // 在地底下、鯨魚肚子裡：鏡頭在上面跟著走
-      const under = this.view.mood.above === true && p.phase(this.focusSeat) === Phase.Ride
-      const target = this.under.copy(ball.at)
+      const phase = p.phase(this.focusSeat)
+      const ride = phase === Phase.Ride ? this.view.mood.ride : undefined
+      const under = ride === 'above'
+      // 掉進洞裡、沉到水裡、飛出地圖：看著原來的地方就好，跟下去的話會把地面也看穿
+      const gone = phase === Phase.Sunk || phase >= Phase.Cup || this.away[this.focusSeat] > 0
+      if (!gone || this.seenSeat !== this.focusSeat) this.seen.copy(ball.at)
+      const sunk = cup[1] + RADIUS - this.seen.y
+      if (sunk > 0 && sunk < 0.6 && Math.hypot(this.seen.x - cup[0], this.seen.z - cup[2]) < 0.3) this.seen.y += sunk
+      this.seenSeat = this.focusSeat
+      const target = this.under.copy(this.seen)
       if (under) {
-        const k = p.ray(a.copy(ball.at).setY(ball.at.y + 14), ball.at)
+        // 從球到鏡頭這一段最高的地方：只看球的話，球先穿過去了，鏡頭會鑽進牠剛離開的石像裡
+        const { b } = this.spare
+        let k = 1
+        for (let i = 0; i < 5; i++) {
+          b.lerpVectors(ball.at, this.view.camera.position, i / 4).setY(ball.at.y)
+          k = Math.min(k, p.ray(a.copy(b).setY(b.y + 14), b))
+        }
         if (k < 0.96) target.y += 14 * (1 - k)
       }
-      // 坐在火箭裡：退遠一點看整枝火箭，也不管牆
-      const aboard = rocket !== null && this.inRocket(v, this.focusSeat) && rocket.carries(this.rider)
-      const slow = p.phase(this.focusSeat) <= Phase.Live && p.velocity(this.focusSeat, vel).length() < 2.5
-      this.rig.update(this.view.camera, target, dt, power ?? 0, aboard ? () => 2 : (x, y) => p.ray(x, y), under, aboard ? 2.7 : 1, slow)
-      u.focus.value.set(ball.at.x, ball.at.y, ball.at.z, this.rig.flying || under || aboard ? 0 : 0.42)
+      // 坐在火箭裡、被鯉魚含著、被雪怪吞下去：退遠一點看清楚，也不管牆
+      const aboard = ride === 'far' || (rocket !== null && this.inRocket(v, this.focusSeat) && rocket.carries(this.rider))
+      this.rig.update(this.view.camera, target, dt, power ?? 0, aboard ? () => 2 : (x, y) => p.ray(x, y), under, aboard ? 2.7 : 1)
+      u.focus.value.set(this.seen.x, this.seen.y, this.seen.z, this.rig.flying || under || aboard ? 0 : this.rig.gap)
       u.wall.value = this.rig.wall
+      u.pane.value.set(this.rig.hidden, this.rig.tall)
       const my = me === null ? null : this.balls[me]
       if (my) {
         const color = this.colors[me!]
@@ -654,14 +774,14 @@ export class GolfGame {
         this.putter.update(my.at, this.rig.yaw, power, canShoot, my.light, dt)
       }
       // 玩具房的彈珠軌道：最後一段是照著軌道走的，聲音還是在木頭上滾
-      const slide = rocket !== null && p.phase(this.focusSeat) === Phase.Ride && !aboard
-      this.sounds.roll(p.phase(this.focusSeat) === Phase.Live || slide ? p.velocity(this.focusSeat, vel).length() : 0, slide ? Mat.Wood : p.on(this.focusSeat))
+      const slide = rocket instanceof Rocket && phase === Phase.Ride && !aboard
+      this.sounds.roll(phase === Phase.Live || slide ? p.velocity(this.focusSeat, vel).length() : 0, slide ? Mat.Wood : p.on(this.focusSeat))
     }
     this.flag.group.visible = true
     this.view.world!.probe(a.set(...cup), LIGHT)
     this.flag.light(LIGHT)
     this.flag.update(a.set(...cup), near, dt)
-    this.drift(time)
+    this.drift(time, dt)
     this.sounds.listen(this.view.camera)
     this.countdown(v, now)
     this.view.render(time, ball ? ball.at : a, 8)
@@ -684,12 +804,6 @@ export class GolfGame {
     this.left = left
   }
 
-  /** 自己進洞之後過了幾秒 */
-  private cupped(): number {
-    const me = this.state?.you
-    return me === null || me === undefined ? 9 : (this.balls[me]?.fade ?? 9)
-  }
-
   private readonly ground = (x: number, z: number, y: number): number => {
     const { b, c } = this.spare
     const k = this.physics.ray(b.set(x, y + 0.55, z), c.set(x, y - 1.4, z))
@@ -705,12 +819,12 @@ export class GolfGame {
     out.push({ seat, x: (q.x * 0.5 + 0.5) * box.clientWidth, y: (0.5 - q.y * 0.5) * box.clientHeight, show: Math.max(0, Math.min(1, (26 - far) / 8)) * (this.rig.flying ? 0 : 1) })
   }
 
-  /** 這個人的球在火箭裡（從坐進去到落在書架上） */
+  /** 這個人的球被火箭（鯉魚）載著 */
   private inRocket(v: GolfView, seat: number): boolean {
-    return this.rocket !== null && v.list[v.hole] === this.rocket.hole && this.physics.phase(seat) === Phase.Ride && this.physics.zone(seat) === 0
+    return this.rocket !== null && this.index(v) === this.rocket.hole && this.physics.phase(seat) === Phase.Ride && this.physics.zone(seat) === this.rocket.zone
   }
 
-  /** 火箭要載誰：正在看的那一個優先 */
+  /** 火箭（鯉魚）要載誰：正在看的那一個優先 */
   private passenger(v: GolfView, part: number): Rider | null {
     const seats = [this.focusSeat, ...v.seats.keys()]
     const seat = seats.find((s) => this.inRocket(v, s))
@@ -740,11 +854,72 @@ export class GolfGame {
     }
   }
 
+  /** 地圖上一直冒東西的地方：風、蒸氣、火。`dt` 是這一格幾秒 */
+  private puffs(time: number, dt: number) {
+    const { a, b } = this.spare
+    const cam = this.view.camera.position
+    for (const m of this.view.world!.head.marks) {
+      const p = m.puff
+      // 蠟燭剛被吹熄，過一下會自己再點起來
+      if (!p || (this.blast?.kind === 'party' && m.hole === this.blast.hole)) continue
+      const far = a.set(...m.at).distanceToSquared(cam)
+      // 大團的煙（火山口、岩漿流進海裡）從島的另一頭也看得到
+      const reach = 45 + 24 * Math.max(0, p.size - 1)
+      if (far > reach * reach) continue
+      if (p.clock) {
+        const [period, phase, duty] = p.clock
+        const u = this.second / period + phase
+        if (u - Math.floor(u) >= duty) continue
+      }
+      // 遠的、畫質低的少冒一點
+      let n = p.rate * Math.min(dt, 0.1) * (far > 20 * 20 ? 0.6 : 1) * (this.view.quality === 'low' ? 0.5 : 1)
+      for (; n > 0; n--) {
+        if (Math.random() > n) break
+        const spread = (k: number) => (Math.random() * 2 - 1) * k
+        a.set(m.at[0] + spread(p.box[0]), m.at[1] + spread(p.box[1]), m.at[2] + spread(p.box[2]))
+        b.set(p.way[0] + spread(p.wild), p.way[1] + spread(p.wild), p.way[2] + spread(p.wild))
+        const c = p.color[Math.floor(Math.random() * p.color.length)]
+        this.fx.add(Look[p.look], a, b, p.size * (0.7 + Math.random() * 0.6), p.life * (0.75 + Math.random() * 0.5), TINT.setRGB(...c), p.alpha, p.fall, time)
+      }
+    }
+  }
+
+  /** 打完最後一洞：蛋糕上的蠟燭一起熄掉，各冒一縷煙 */
+  private wish(hole: number, now: number) {
+    const { a, b } = this.spare
+    for (const m of this.view.world!.head.marks) {
+      if (!m.puff || m.hole !== hole) continue
+      a.set(...m.at)
+      for (let i = 0; i < 5; i++) this.fx.add(Look.Smoke, a, b.set((Math.random() - 0.5) * 0.16, 0.45 + i * 0.16, (Math.random() - 0.5) * 0.16), 0.24, 2.2 + i * 0.25, SMOKE, 0.42, -0.03, now)
+    }
+  }
+
+  /** 蛋糕周圍一圈拉炮輪流噴彩帶 */
+  private cheer(at: Vector3, size: number, now: number, dt: number) {
+    const many = Math.min(9, Math.round(dt * 260 * (this.view.quality === 'low' ? 0.5 : 1)))
+    const { a, b } = this.spare
+    for (let i = 0; i < many; i++) {
+      const q = (Math.floor(Math.random() * 6) + Math.sin(now * 7) * 0.1) * (Math.PI / 3)
+      const [x, z] = [Math.cos(q), Math.sin(q)]
+      const up = 5.2 + Math.random() * 4.2
+      a.set(at.x + x * size * 0.8, at.y, at.z + z * size * 0.8)
+      b.set(-x * 1.3 + (Math.random() - 0.5) * 3, up, -z * 1.3 + (Math.random() - 0.5) * 3)
+      this.fx.add(Look.Paper, a, b, 0.13 + Math.random() * 0.1, 2.6 + Math.random() * 1.6, PARTY[Math.floor(Math.random() * PARTY.length)], 1, 3.6, now)
+    }
+  }
+
   /** 煙囪的煙；鯨魚每隔幾秒自己噴一點水 */
-  private drift(time: number) {
+  private drift(time: number, dt: number) {
+    this.puffs(time, dt)
     if (this.gush) {
       this.spout(this.gush.at, this.gush.size, 6, time)
       if (time > this.gush.until) this.gush = null
+    }
+    if (this.blast) {
+      const { kind, at, size, since, until } = this.blast
+      if (kind === 'crater') this.burn(at, size, time, dt)
+      else if (time < since + 1.5) this.cheer(at, size, time, dt)
+      if (time > until) this.blast = null
     }
     if (time - this.smoke < 0.28) return
     this.smoke = time
@@ -755,7 +930,7 @@ export class GolfGame {
       a.set(...m.at)
       if (a.distanceToSquared(this.view.camera.position) > 60 * 60 || Math.random() < 0.3) continue
       b.set(0.28 + Math.random() * 0.16, 0.62 + Math.random() * 0.2, 0.1 + Math.random() * 0.1)
-      this.fx.add(Look.Smoke, a, b, 0.62, 4.6, new Color(0.86, 0.88, 0.93), 0.34, -0.03, time)
+      this.fx.add(Look.Smoke, a, b, 0.62, 4.6, SMOKE, 0.34, -0.03, time)
     }
   }
 
@@ -787,7 +962,7 @@ export class GolfGame {
     }
     const shot = this.shot()
     const wide = this.canvas.clientWidth
-    this.rig.gaze(this.view.camera, shot, s.time / SCENE, wide < 700 ? 0 : MENU / wide)
+    this.rig.gaze(this.view.camera, shot, s.time / SCENE, wide < 700 || this.state ? 0 : MENU / wide)
     // 旗子插在離畫面中間最近的洞
     const { a, b } = this.spare
     a.set(...shot[1])
@@ -796,7 +971,8 @@ export class GolfGame {
     this.flag.update(b.set(...h.cup), 9, dt)
     this.view.world!.probe(this.spare.b, LIGHT)
     this.flag.light(LIGHT)
-    this.drift(time)
+    this.second = time
+    this.drift(time, dt)
     this.sounds.listen(this.view.camera)
     this.sounds.roll(0, Mat.Air)
     // 換鏡頭時淡出再淡入

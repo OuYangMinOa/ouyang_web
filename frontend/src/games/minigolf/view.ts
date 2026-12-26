@@ -8,14 +8,15 @@ import { Air } from './fx'
 import { makeLook, shared, type Shared } from './look'
 import { moodOf } from './moods'
 import { Post } from './post'
+import type { WorldId } from './types'
 
 export type Quality = 'low' | 'medium' | 'high'
 
-/** 每一檔畫質：解析度倍數、邊緣取樣、光暈幾層、影子圖和反射圖多大、飄多少東西 */
-const LEVELS: Record<Quality, { ratio: number; samples: number; bloom: number; shadow: number; cube: number; air: number }> = {
-  low: { ratio: 1, samples: 0, bloom: 3, shadow: 512, cube: 64, air: 0.3 },
-  medium: { ratio: 1.5, samples: 2, bloom: 4, shadow: 1024, cube: 128, air: 0.6 },
-  high: { ratio: 2, samples: 4, bloom: 5, shadow: 2048, cube: 256, air: 1 },
+/** 每一檔畫質：解析度倍數、邊緣取樣、光暈幾層、影子圖和反射圖多大、飄多少東西、極光切幾片 */
+const LEVELS: Record<Quality, { ratio: number; samples: number; bloom: number; shadow: number; cube: number; air: number; veil: number }> = {
+  low: { ratio: 1, samples: 0, bloom: 3, shadow: 512, cube: 64, air: 0.3, veil: 10 },
+  medium: { ratio: 1.5, samples: 2, bloom: 4, shadow: 1024, cube: 128, air: 0.6, veil: 16 },
+  high: { ratio: 2, samples: 4, bloom: 5, shadow: 2048, cube: 256, air: 1, veil: 26 },
 }
 
 const SKY = /* glsl */ `
@@ -30,6 +31,9 @@ uniform float cloud;
 uniform float time;
 uniform sampler2D far;
 uniform float hasFar;
+/** 0 是白天；1 是晚上：有星星、月亮和極光 */
+uniform float night;
+uniform int veil;
 out vec4 outColor;
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
@@ -44,12 +48,61 @@ float fbm(vec2 p) {
   return s;
 }
 
+/** 極光：幾道彎彎曲曲的光幕。從低到高切成很多片，看這個方向在每一片打到哪裡、離光幕多近 */
+vec3 curtains(vec3 d) {
+  if (d.y < 0.015) return vec3(0.0);
+  vec3 sum = vec3(0.0);
+  float step1 = 1.0 / float(veil);
+  float start = hash(gl_FragCoord.xy * 0.37) * step1;
+  for (int i = 0; i < veil; i++) {
+    float k = start + float(i) * step1;
+    // x 往東、y 往北
+    vec2 q = vec2(d.x, -d.z) / (d.y + 0.05) * (1.0 + 1.15 * k);
+    float t = time * 0.035;
+    float bend = sin(q.x * 0.55 + t * 1.3) * 0.85 + sin(q.x * 1.27 - t * 2.1 + 1.7) * 0.42 + sin(q.x * 3.1 + t * 3.3) * 0.12;
+    float glow = 0.0;
+    for (int j = 0; j < 3; j++) {
+      float o = float(j);
+      float off = q.y - 1.35 - o * 1.55 - bend * (1.0 + 0.35 * o) - 0.35 * sin(q.x * 0.8 + o * 2.4);
+      float ray = 0.42 + 0.58 * noise(vec2(q.x * (5.5 + o * 2.0) + off * 2.2 + o * 17.0, t * 4.0 + o * 3.0));
+      float part = smoothstep(0.16, 0.62, noise(vec2(q.x * 0.33 + o * 5.3 - t * 0.8, o * 9.1 + t * 0.5)));
+      glow += exp(-off * off * (34.0 - 7.0 * o)) * ray * part * (1.0 - 0.18 * o);
+    }
+    // 下緣最亮、是綠色，越往上越淡、越紫
+    vec3 tone = mix(vec3(0.10, 1.0, 0.46), vec3(0.50, 0.22, 0.98), smoothstep(0.18, 0.95, k));
+    tone = mix(vec3(0.55, 1.0, 0.72), tone, smoothstep(0.0, 0.10, k));
+    sum += tone * glow * smoothstep(0.0, 0.05, k) * exp(-k * 2.6);
+  }
+  return sum * step1 * 5.2 * smoothstep(0.015, 0.17, d.y);
+}
+
+/** 星星、銀河、月亮 */
+vec3 dark(vec3 d) {
+  vec3 q = d * 150.0;
+  vec3 cell = floor(q);
+  float r = hash(cell.xy + cell.z * 17.13);
+  float big = fract(r * 713.7);
+  float blink = 0.72 + 0.28 * sin(time * (1.2 + 2.0 * big) + r * 400.0);
+  float star = step(0.968, r) * (1.0 - smoothstep(0.0, 0.18 + 0.34 * big * big, length(q - cell - 0.5))) * (0.25 + 1.5 * big * big * big) * blink;
+  vec3 way = normalize(vec3(0.62, 0.35, 0.70));
+  float band = exp(-pow(dot(d, way) * 3.6, 2.0));
+  float dust = fbm(d.xz * 5.0 + d.y * 3.0);
+  vec3 c = star * mix(vec3(0.72, 0.84, 1.15), vec3(1.15, 0.95, 0.74), fract(r * 91.7)) * (1.0 + band);
+  c += vec3(0.055, 0.065, 0.115) * band * smoothstep(0.28, 0.72, dust);
+  return c * smoothstep(0.0, 0.2, d.y);
+}
+
 void main() {
   vec3 d = normalize(vWay);
   float h = max(d.y, 0.0);
   float s = max(dot(d, sunWay), 0.0);
   vec3 c = mix(horizon, zenith, 1.0 - exp(-h * 3.4));
   c = mix(c, toward, pow(s, 5.0) * 0.55 * (1.0 - h * 0.7));
+  vec3 veils = vec3(0.0);
+  if (night > 0.0) {
+    veils = curtains(d) * night;
+    c += dark(d) * night * (1.0 - smoothstep(0.1, 1.2, veils.g));
+  }
   if (cloud > 0.0 && d.y > 0.02) {
     vec2 q = d.xz / (d.y + 0.16) * 1.15 + time * 0.003;
     float n = fbm(q + fbm(q * 1.7) * 0.55);
@@ -58,7 +111,18 @@ void main() {
     vec3 cc = mix(mix(horizon, zenith, 0.35) * 0.92, toward * 1.06 + 0.12, 1.0 - lit * 0.62);
     c = mix(c, cc, m * 0.92);
   }
-  c += sunColor * (pow(s, 900.0) * 9.0 + pow(s, 60.0) * 0.10);
+  c += veils;
+  if (night > 0.0) {
+    // 月亮：圓圓的一面，有幾塊暗的
+    vec3 a = normalize(cross(sunWay, vec3(0.0, 1.0, 0.0)));
+    vec2 q = vec2(dot(d, a), dot(d, cross(a, sunWay))) / 0.034;
+    float disc = (1.0 - smoothstep(0.94, 1.03, length(q))) * step(0.0, dot(d, sunWay));
+    float spots = smoothstep(0.42, 0.72, fbm(q * 1.5 + 4.0));
+    c = mix(c, vec3(1.9, 1.95, 1.85) * (1.0 - 0.34 * spots) * (1.0 - 0.22 * dot(q, q)), disc);
+    c += vec3(0.30, 0.42, 0.62) * (pow(s, 380.0) * 0.55 + pow(s, 26.0) * 0.12);
+  } else {
+    c += sunColor * (pow(s, 900.0) * 9.0 + pow(s, 60.0) * 0.10);
+  }
   if (hasFar > 0.0) {
     // 遠山：Blender 算的一圈，透明的地方是天空
     float u = atan(d.x, -d.z) / 6.2831853 + 0.5;
@@ -110,7 +174,7 @@ export class View {
         depthWrite: false,
         uniforms: {
           sunWay: u.sunWay, sunColor: u.sunColor, time: u.time, zenith: { value: new Color() }, horizon: { value: new Color() }, toward: { value: new Color() }, cloud: { value: 0 },
-          far: { value: null }, hasFar: { value: 0 },
+          far: { value: null }, hasFar: { value: 0 }, night: { value: 0 }, veil: { value: LEVELS[quality].veil },
         },
         vertexShader: 'out vec3 vWay; void main() { vWay = position; vec4 p = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.0); gl_Position = p.xyww; }',
         fragmentShader: SKY,
@@ -130,6 +194,7 @@ export class View {
     this.cubeTarget?.dispose()
     this.shadowTarget?.dispose()
     this.cube = null
+    if (this.sky) this.sky.material.uniforms.veil.value = q.veil
     this.post = new Post(this.renderer, q.samples, q.bloom)
     this.post.grade(this.mood.grade)
     this.cubeTarget = new WebGLCubeRenderTarget(q.cube, { type: HalfFloatType, generateMipmaps: true, minFilter: LinearMipmapLinearFilter })
@@ -160,7 +225,7 @@ export class View {
   }
 
   /** 換地圖。下載到一半又換了一次就放棄，回傳 false */
-  async load(name: string): Promise<boolean> {
+  async load(name: WorldId): Promise<boolean> {
     const turn = ++this.turn
     const world = await loadWorld(name)
     const skin = turn === this.turn ? await loadSkin(this.renderer, world.head.layers) : null
@@ -194,6 +259,7 @@ export class View {
     s.horizon.value.copy(mood.horizon)
     s.toward.value.copy(mood.toward)
     s.cloud.value = mood.cloud
+    s.night.value = mood.night ?? 0
     this.post.grade(mood.grade)
 
     const look = makeLook(u, 'mapped')
