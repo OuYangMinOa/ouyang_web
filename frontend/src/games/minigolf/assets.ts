@@ -4,6 +4,7 @@ import {
   NoColorSpace, RepeatWrapping, RGBAFormat, Sphere, SRGBColorSpace, UnsignedByteType, Vector3, type Texture, type WebGLRenderer,
 } from 'three'
 import { bytes, picture, retry, small, unpack } from '../raid/assets'
+import type { WorldId } from './types'
 
 export type Vec = [number, number, number]
 
@@ -33,19 +34,44 @@ export interface HoleHead {
 /**
  * 地圖上的點：冒煙、一直在響的聲音（`size`：幾公尺內最大聲）、球撞到附近會響的東西（`size`：多近）、
  * 球從附近射出來會開火的大砲、會噴水的洞（`size`：噴多大）、木琴的一格（`size`：比 do 高幾個半音）、
- * 載球升空的火箭（`size`：球坐在火箭原點上面多高）、跟著機關跑的小火車、固定拍子的聲音
+ * 載球升空的火箭（`size`：球坐在火箭原點上面多高）、含著球跳起來的鯉魚（`size`：嘴巴離原點多遠）、跟著機關跑的小火車、固定拍子的聲音
  */
 export interface Mark {
-  kind: 'smoke' | 'stream' | 'wheel' | 'motor' | 'bell' | 'cannon' | 'spout' | 'note' | 'rocket' | 'train' | 'beat'
+  kind: 'smoke' | 'stream' | 'wheel' | 'motor' | 'bell' | 'cannon' | 'spout' | 'note' | 'rocket' | 'carp' | 'crater' | 'party' | 'train' | 'beat' | 'puff'
   at: Vec
   size?: number
   /** 是哪一洞的第幾個機關 */
   hole?: number
   mover?: number
+  /** 載球的東西：是第幾個區域、停著的時候朝哪邊 */
+  zone?: number
+  face?: Vec
   /** 會動的：地圖檔裡原本的位置（`at` 每一格都在變） */
   home?: Vec
   /** 每隔幾秒響一下：聲音的名字、幾秒、從一輪的哪裡開始、多大聲 */
   beat?: [string, number, number, number]
+  /** 一直冒出來的東西：風、蒸氣、火、火花 */
+  puff?: Puff
+}
+
+export interface Puff {
+  look: 'Puff' | 'Drop' | 'Smoke' | 'Star' | 'Flame' | 'Streak'
+  /** 往哪個方向、一秒幾公尺，加上多少亂跑 */
+  way: Vec
+  wild: number
+  /** 從多大的盒子裡冒出來（半邊長） */
+  box: Vec
+  size: number
+  life: number
+  /** 線性的顏色，隨便挑一個 */
+  color: Vec[]
+  alpha: number
+  /** 往下掉多快（負的是往上飄） */
+  fall: number
+  /** 一秒幾顆 */
+  rate: number
+  /** 跟機關同一個時鐘：幾秒一輪、從哪裡開始、一輪裡面多少時間在冒。沒有就一直冒 */
+  clock?: [number, number, number]
 }
 
 export interface WorldHead {
@@ -190,14 +216,43 @@ function probes(r: Reader, head: WorldHead) {
   }
 }
 
-export async function loadWorld(name: string): Promise<World> {
-  const url = (file: string) => MAPS[`./maps/${name}/${file}`]
+/** 先抓好、還沒用到的檔案：走到後半場的時候才不用等下載 */
+const EARLY = new Map<string, Promise<Blob | null>>()
+
+/** 趁打球的時候把等一下要去的場景先抓下來 */
+export function prefetch(name: WorldId) {
   const s = small()
-  const [data, light, sun] = await Promise.all([
-    retry(() => bytes(url('world.bin'))),
-    retry(() => picture(url(`light${s}.webp`))),
-    retry(() => picture(url(`sun${s}.webp`))),
-  ])
+  for (const file of ['world.bin', 'course.bin', `light${s}.webp`, `sun${s}.webp`]) {
+    const path = `./maps/${name}/${file}`
+    if (EARLY.has(path)) continue
+    const job = fetch(MAPS[path], { priority: 'low' })
+      .then((res) => (res.ok ? res.blob() : null))
+      .catch(() => null)
+    EARLY.set(path, job)
+  }
+}
+
+/** 地圖的一個檔案：先抓好的就用那一份，沒有就是網址 */
+async function find(name: WorldId, file: string): Promise<string | Blob> {
+  const path = `./maps/${name}/${file}`
+  const early = EARLY.get(path)
+  EARLY.delete(path)
+  return (await early) ?? MAPS[path]
+}
+
+async function load(name: WorldId, file: string): Promise<ArrayBuffer> {
+  const from = await find(name, file)
+  return typeof from === 'string' ? retry(() => bytes(from)) : from.arrayBuffer()
+}
+
+async function image(name: WorldId, file: string): Promise<Texture> {
+  const from = await find(name, file)
+  return retry(() => picture(from))
+}
+
+export async function loadWorld(name: WorldId): Promise<World> {
+  const s = small()
+  const [data, light, sun] = await Promise.all([load(name, 'world.bin'), image(name, `light${s}.webp`), image(name, `sun${s}.webp`)])
   for (const t of [light, sun]) {
     // 每一塊之間只隔幾格，縮太小會混在一起
     t.generateMipmaps = false
@@ -303,4 +358,4 @@ export function readProps(data: ArrayBuffer): Record<string, BufferGeometry> {
 }
 
 /** 物理用的地圖檔 */
-export const loadCourse = (name: string) => retry(() => bytes(MAPS[`./maps/${name}/course.bin`]))
+export const loadCourse = (name: WorldId) => load(name, 'course.bin')

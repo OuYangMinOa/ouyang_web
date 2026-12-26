@@ -82,9 +82,9 @@ export function unpack<Head>(data: ArrayBuffer, mark: string) {
 /** 手機的記憶體少、畫面小、網路慢：大張的貼圖用長寬各一半的那一份（檔名後面有 `-s`） */
 export const small = () => (window.matchMedia('(pointer: coarse)').matches ? '-s' : '')
 
-/** 貼圖的解碼不佔主執行緒；舊的 Safari 會把透明度先乘進顏色，改用一般的圖片。`color`：是顏色，不是數字 */
-export async function picture(url: string, color = false): Promise<Texture> {
-  const blob = await get(url, (res) => res.blob())
+/** 貼圖的解碼不佔主執行緒；舊的 Safari 會把透明度先乘進顏色，改用一般的圖片。`from`：網址或已經抓好的檔案；`color`：是顏色，不是數字 */
+export async function picture(from: string | Blob, color = false): Promise<Texture> {
+  const blob = typeof from === 'string' ? await get(from, (res) => res.blob()) : from
   const agent = navigator.userAgent
   const safari = /^(?:(?!chrome|android).)*safari/i.test(agent) ? Number(/version\/(\d+)/i.exec(agent)?.[1] ?? 0) : 99
   let image: ImageBitmap | HTMLImageElement

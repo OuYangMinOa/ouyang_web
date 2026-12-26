@@ -66,8 +66,10 @@ class World:
         self.moss = 0.0           # 沒有雪的地圖：石頭上長多少青苔
         self.tune = {}            # 給 `stage.TUNE`
         self.shore = None         # 海邊的地圖：(低於這裡是沙灘, 高於這裡是草地)
+        self.cling = 0.75         # 法線的 z 低於這個的沙灘變成岩石（越小、沙子可以待在越陡的地方）
         self.sea = None           # 海面多高：水底下的地形不用畫
         self.sand = V(1.08, 1.20, 1.72)      # 沙子的顏色倍數（貼圖本身偏橘）
+        self.paint = None         # 地形再上一次色（火山灰、岩漿旁邊）：(零件, 點, 0 草地或岩石／1 路或沙灘)
 
     # ── 放東西 ──
     def add(self, *parts):
@@ -200,11 +202,12 @@ class World:
             log('地形讓開球道', int((z < was - 1e-6).sum()), '點，最多', round(float((was - z).max()), 2), '公尺')
 
     def blocked(self, at, top):
-        """從 `top` 往下立一根柱子，會不會穿過別的球道"""
+        """從 `top` 往下立一根柱子，會不會穿過別的球道（自己繞一圈疊在底下的也算）"""
         q = shapely.Point(at[0], at[1])
         for h in self.holes:
             for poly, pts, _ in h.outlines:
-                if poly.distance(q) < 0.55 and np.median(pts[np.argsort(np.hypot(pts[:, 0] - at[0], pts[:, 1] - at[1]))[:4], 2]) < top - 0.45:
+                d = np.hypot(pts[:, 0] - at[0], pts[:, 1] - at[1])
+                if (pts[d < 0.5, 2] < top - 0.45).any() or poly.distance(q) < 0.55 and np.median(pts[np.argsort(d)[:4], 2]) < top - 0.45:
                     return True
         return False
 
@@ -273,7 +276,7 @@ class World:
         nf = unit(n[:-1, :-1] + n[1:, 1:] + n[:-1, 1:] + n[1:, :-1])
         facing = np.where(nf[..., 2] > 0.75, 0, np.where(np.abs(nf[..., 0]) > np.abs(nf[..., 1]), 1, 2))
         if self.shore:
-            cob &= facing == 0                   # 陡的一格就是岩石，不要一半沙子一半石頭
+            cob &= nf[..., 2] > self.cling       # 陡的一格就是岩石，不要一半沙子一半石頭
         dist = self.far
         for a in range(0, r - 1, tile):
             for b in range(0, c - 1, tile):
@@ -301,6 +304,8 @@ class World:
                         # 靠水的沙子是濕的
                         dry = smooth(0.10, 0.75, pt[:, 2] - self.sea + 0.12 * kit.N0(pt[:, :2], 0.5, 2))
                         part.tint = self.sand * (0.50 + 0.50 * dry)[:, None] * (1 + 0.05 * kit.N0(pt[:, :2], 0.25, 2))[:, None]
+                    if self.paint:
+                        self.paint(part, pt, kind)
                     out.append(part)
         return out + self.beneath(under)
 
@@ -742,7 +747,8 @@ def save(world, extra=None, small=2):
     head['holes'] = [dict(name=h.name, par=h.par, tee=r3(course.yup(h.tee)), yaw=round(float(h.yaw), 4), cup=r3(course.yup(h.cup)),
                           guide=[r3(q) for q in course.yup(np.asarray(h.guide, float))], fly=[r3(q) for q in course.yup(np.asarray(getattr(h, 'fly', []), float).reshape(-1, 3))])
                      for h in w.holes]
-    head['marks'] = [dict(m, at=r3(course.yup(np.asarray(m['at'], float)))) for m in w.marks]
+    turn = lambda q: r3(course.yup(np.asarray(q, float)))
+    head['marks'] = [dict(m, at=turn(m['at']), **({'face': turn(m['face'])} if 'face' in m else {})) for m in w.marks]
     # 用到哪些材質：遊戲只載入這些貼圖
     used = set()
     for part in [w.mapped, w.dotted, *w.kinds.values(), *[p for h in w.holes for m in h.movers for p in kit.flat(m['show'])]]:

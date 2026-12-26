@@ -5,9 +5,9 @@ import {
 import type { Shared } from './look'
 import { COMMON } from './look'
 
-const COUNT = 700
+const COUNT = 1200
 
-export const Look = { Puff: 0, Drop: 1, Paper: 2, Smoke: 3, Star: 4, Ring: 5, Flame: 6 } as const
+export const Look = { Puff: 0, Drop: 1, Paper: 2, Smoke: 3, Star: 4, Ring: 5, Flame: 6, Streak: 7 } as const
 
 const VERTEX = /* glsl */ `
 in vec4 born;
@@ -50,6 +50,9 @@ void main() {
     up = v; right = normalize(cross(v, e)); q *= vec2(0.55, 1.5);
   } else if (style.w == 5.0) {
     right = vec3(1, 0, 0); up = vec3(0, 0, 1);
+  } else if (style.w == 7.0) {
+    // 風：順著飛的方向拉成細細長長的一條
+    up = normalize(speed.xyz); right = normalize(cross(up, normalize(cameraPosition - p))); q *= vec2(0.035, 1.0);
   } else q = vec2(q.x * cos(a) - q.y * sin(a), q.x * sin(a) + q.y * cos(a));
   p += (right * q.x + up * q.y) * size;
   vPos = p;
@@ -74,26 +77,28 @@ void main() {
   if (vKind == 0.0 || vKind == 3.0) {
     // 一團一團的：邊緣用雜訊咬掉
     float n = noise(vUv * 2.6 + vPaint.rg * 9.0) * 0.6 + noise(vUv * 6.0) * 0.4;
-    a = smoothstep(1.0, 0.35, r + (n - 0.5) * 0.7);
+    a = 1.0 - smoothstep(0.35, 1.0, r + (n - 0.5) * 0.7);
     a *= vKind == 3.0 ? smoothstep(0.0, 0.12, vAge) * (1.0 - vAge) * (1.0 - vAge) : (1.0 - vAge) * (1.0 - vAge);
     c *= 0.82 + 0.3 * smoothstep(-0.6, 0.8, vUv.y + (n - 0.5));
   } else if (vKind == 1.0) {
-    a = smoothstep(1.0, 0.6, r) * (1.0 - vAge * vAge);
+    a = (1.0 - smoothstep(0.6, 1.0, r)) * (1.0 - vAge * vAge);
     c *= 0.8 + 0.7 * smoothstep(0.1, 0.8, vUv.y - vUv.x * 0.4);
   } else if (vKind == 2.0) {
     a = 1.0 - smoothstep(0.85, 1.0, vAge);
     c *= 0.75 + 0.4 * abs(sin(vAge * 22.0 + vPaint.r * 9.0));
   } else if (vKind == 4.0) {
     float s = 0.012 / (abs(vUv.x * vUv.y) + 0.012);
-    a = s * smoothstep(1.0, 0.2, r) * sin(vAge * 3.1416);
+    a = s * (1.0 - smoothstep(0.2, 1.0, r)) * sin(vAge * 3.1416);
     c *= 2.2;
   } else if (vKind == 6.0) {
     // 火焰：剛噴出來黃得發亮，越遠越橘、越紅
     float n = noise(vUv * 2.8 + vPaint.rg * 9.0 + vAge * 2.0);
-    a = smoothstep(1.0, 0.2, r + (n - 0.5) * 0.7) * (1.0 - vAge * vAge);
+    a = (1.0 - smoothstep(0.2, 1.0, r + (n - 0.5) * 0.7)) * (1.0 - vAge * vAge);
     c = mix(vec3(2.8, 2.0, 0.85), mix(vec3(2.3, 0.72, 0.10), vec3(0.75, 0.13, 0.03), smoothstep(0.35, 0.95, vAge)), smoothstep(0.0, 0.35, vAge + r * 0.22));
+  } else if (vKind == 7.0) {
+    a = (1.0 - vUv.x * vUv.x) * (1.0 - smoothstep(0.2, 1.0, abs(vUv.y))) * sin(vAge * 3.1416);
   } else {
-    a = smoothstep(0.62, 0.78, r) * smoothstep(1.0, 0.86, r) * (1.0 - vAge);
+    a = smoothstep(0.62, 0.78, r) * (1.0 - smoothstep(0.86, 1.0, r)) * (1.0 - vAge);
   }
   a *= vPaint.a;
   if (a < 0.004) discard;
@@ -215,7 +220,7 @@ void main() {
   gl_Position = projectionMatrix * v;
 }`,
         fragmentShader: `precision highp float; in vec2 vUv; in float vA; uniform vec3 paint; uniform float alpha; out vec4 c;
-void main() { float r = length(vUv); float a = smoothstep(1.0, 0.25, r) * vA * alpha; if (a < 0.01) discard; c = vec4(paint, a); }`,
+void main() { float r = length(vUv); float a = (1.0 - smoothstep(0.25, 1.0, r)) * vA * alpha; if (a < 0.01) discard; c = vec4(paint, a); }`,
       }),
     )
     this.mesh.frustumCulled = false

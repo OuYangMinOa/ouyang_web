@@ -27,10 +27,12 @@ export interface Shared {
   time: IUniform<number>
   shadowMap: IUniform<Texture | null>
   shadowMatrix: IUniform<Matrix4>
-  /** 鏡頭跟著的球：擋在中間的東西會變成網點 */
+  /** 鏡頭跟著的球：擋在中間的東西會溶出一個窗。w 是窗在球的高度有多寬，0 是不開 */
   focus: IUniform<Vector4>
-  /** 隔著牆看球（0～1）：貼在球後面的牆也開一個大窗 */
+  /** 球後面、鏡頭那一側的牆離球幾公尺；沒有是 99 */
   wall: IUniform<number>
+  /** 窗的形狀（都是 0～1）：往上要不要變寬（球真的被擋住才要）、多高 */
+  pane: IUniform<Vector2>
   wind: IUniform<Vector2>
   /** 每一顆球的位置（w 是半徑，0 是沒有）和顏色：貼地的陰影、冰上的倒影 */
   balls: IUniform<Vector4[]>
@@ -56,7 +58,8 @@ export const shared = (): Shared => ({
   shadowMap: { value: null },
   shadowMatrix: { value: new Matrix4() },
   focus: { value: new Vector4(0, 0, 0, 0) },
-  wall: { value: 0 },
+  wall: { value: 99 },
+  pane: { value: new Vector2(1, 1) },
   wind: { value: new Vector2(0.6, 0.3) },
   balls: { value: Array.from({ length: 8 }, () => new Vector4()) },
   ballTint: { value: Array.from({ length: 8 }, () => new Vector3()) },
@@ -241,6 +244,7 @@ uniform float range;
 uniform float time;
 uniform vec4 focus;
 uniform float wall;
+uniform vec2 pane;
 uniform vec4 balls[8];
 uniform vec3 ballTint[8];
 out vec4 outColor;
@@ -267,6 +271,54 @@ float hash(vec3 p) {
   p = fract(p * vec3(0.1031, 0.1030, 0.0973));
   p += dot(p, p.yxz + 33.33);
   return fract((p.x + p.y) * p.z);
+}
+
+/** 一塊一塊的格子：離最近的縫多遠，第二個數是這一塊的編號（0～1） */
+vec2 plates(vec2 q) {
+  vec2 g = floor(q), f = q - g;
+  float a = 9.0, b = 9.0, id = 0.0;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 o = vec2(float(i), float(j));
+      float h = hash(vec3(g + o, 3.1)), k = hash(vec3(g + o, 7.7));
+      vec2 r = o + 0.08 + 0.84 * vec2(h, k) - f;
+      float d = dot(r, r);
+      if (d < a) { b = a; a = d; id = fract(h * 7.3 + k); } else if (d < b) b = d;
+    }
+  }
+  return vec2(sqrt(b) - sqrt(a), id);
+}
+
+/** 把格子揉得歪歪扭扭，看起來才不像磁磚 */
+vec2 swirl(vec2 q) {
+  q += 0.34 * vec2(sin(q.y * 1.7 + 0.8 * sin(q.x * 0.9)), sin(q.x * 1.5 + 1.3 + 0.8 * sin(q.y * 1.1)));
+  return q + 0.10 * vec2(sin(q.y * 4.3 + q.x * 1.9), sin(q.x * 4.7 - q.y * 2.3)) + 0.035 * vec2(sin(q.y * 11.0 - q.x * 5.0), sin(q.x * 10.0 + q.y * 6.0));
+}
+
+/** 岩漿：黑色的殼一塊一塊浮在上面，裂縫裡是紅的、最燙的地方是黃的，慢慢流。\`vMix\`：多燙（0 結了一層殼、1 全是亮的） */
+vec3 lava(vec3 geo) {
+  // 貼圖座標存的是往哪個方向流；沒有方向的（岩漿湖）只是慢慢漂
+  vec2 way = vUv * 2.0 - 1.0;
+  float run = step(0.3, dot(way, way));
+  vec2 q = vPos.xz + mix(vec2(time * 0.05, time * 0.03), -way * time * 0.42, run);
+  float fall = run * (1.0 - step(0.62, abs(geo.y)));
+  if (fall > 0.5) q = vec2(dot(vPos.xz, normalize(vec2(-way.y, way.x))) * 1.5, vPos.y * 0.62 + time * 0.75);
+  // 一大片一大片：有的地方結了厚厚的殼，有的地方還很燙
+  float zone = sin(q.x * 0.33 + 1.7 * sin(q.y * 0.21)) * sin(q.y * 0.29 + 1.5 * sin(q.x * 0.17) + 0.7);
+  float hot = clamp(vMix + 0.38 * zone, 0.0, 1.0);
+  vec2 big = plates(swirl(q * 0.48));
+  vec2 fine = plates(swirl(q * 1.35 + 11.0));
+  float breath = 0.5 + 0.5 * sin(time * (0.4 + 0.5 * big.y) + big.y * 40.0);
+  float heat = (0.62 + 0.55 * hot) * (1.0 - smoothstep(0.0, 0.05 + 0.20 * hot, big.x));
+  heat += (0.30 + 0.12 * breath) * exp(-big.x * (13.0 - 8.0 * hot));
+  heat = max(heat, (0.30 + 0.42 * hot) * (1.0 - smoothstep(0.0, 0.05 + 0.10 * hot, fine.x)) * smoothstep(0.75 - 0.4 * hot, 0.05, big.x));
+  heat += smoothstep(0.55, 1.0, hot) * (0.55 + 0.35 * fine.y) + 0.20 * hot * breath * step(0.70, big.y);
+  float bump = relief(q * 0.42, 4).z;
+  vec3 crust = vec3(0.060, 0.044, 0.044) * (0.35 + 1.25 * bump) * (0.65 + 0.7 * fine.y);
+  vec3 c = mix(crust, vec3(0.62, 0.045, 0.010), smoothstep(0.05, 0.34, heat));
+  c = mix(c, vec3(1.9, 0.42, 0.045), smoothstep(0.30, 0.72, heat));
+  c = mix(c, vec3(3.0, 1.55, 0.42), smoothstep(0.78, 1.30, heat));
+  return c * vTint.r;
 }
 
 /** 瀑布：一絲一絲往下掉，越下面越白、越散。第四個數小於 0 的地方是空的 */
@@ -304,24 +356,45 @@ vec3 pond(vec3 eye, vec3 ambient, float sun) {
 }
 
 void main() {
-  // 擋在鏡頭和球中間的東西：中間打洞
 #ifndef SOLID
+  // 擋在鏡頭和球中間的東西開一個窗，看得到球和前面的路
   if (focus.w > 0.0) {
     vec3 way = focus.xyz - cameraPosition;
     float l = length(way);
     vec3 d = way / l;
-    float t = dot(vPos - cameraPosition, d);
-    float off = length(vPos - cameraPosition - d * t);
-    float wide = mix(focus.w, 1.8, wall) * (0.35 + 0.65 * t / l);
-    // 平常只管離球一段距離的東西；隔著牆看的時候，貼著球的牆也要（比球低的地面不算）
-    float close = wall * (1.0 - smoothstep(l - 0.09, l - 0.03, t)) * smoothstep(-0.02, 0.05, vPos.y - focus.y);
-    float hole = (1.0 - smoothstep(0.55, 1.0, off / wide)) * max(1.0 - smoothstep(l - 2.0, l - 1.4, t), close);
-#ifdef MAPPED
-    // 地面在畫面上比球低就沒有擋到球，不用破（鏡頭貼著小丘、在彎道裡的時候，腳邊才不會黑一塊）
-    float low = (cameraPosition.y + d.y * t - vPos.y) / max(t, 0.05);
-    hole *= 1.0 - step(0.5, vNormal.y) * smoothstep(mix(0.01, 0.06, wall), mix(0.04, 0.11, wall), low);
+    vec3 q = vPos - cameraPosition;
+    float t = dot(q, d);
+    // 在畫面上離球左右、上下多遠：換算成球那麼遠的地方的公尺數
+    float s = l / max(t, 0.05);
+    float x = abs(dot(q, normalize(vec3(-d.z, 0.0, d.x)))) * s;
+    float y = (q.y - d.y * t) * s;
+    // 球在這個面的背後才真的擋到。跟球同一邊的（球旁邊的牆、球道的地面）留著，除非就在鏡頭前面、又在正中間
+    float behind = 1.0;
+    float level = 0.0;
+#ifndef TREE
+    vec3 n = cross(dFdx(vPos), dFdy(vPos));
+    n *= inversesqrt(max(dot(n, n), 1e-30));
+    behind = smoothstep(0.0, 0.05, dot(n, focus.xyz - vPos) * sign(dot(n, q)));
+    // 整道牆都擋在中間：石塊的側面也一起溶掉，不然會留下一根一根的細柱
+    behind = max(behind, smoothstep(0.0, 0.05, l - wall - t) * (1.0 - smoothstep(0.5, 0.8, abs(n.y))));
+    // 從上面看到的地面
+    level = smoothstep(0.6, 0.85, -n.y * sign(dot(n, q)));
 #endif
-    if (hole > dither(gl_FragCoord.xy) + 0.02) discard;
+    // 跟球一樣高的地方窄、往上變寬，矮邊只缺一個小口。越靠近鏡頭的東西開得越大
+    float grow = 0.65 + 0.35 * s;
+    float tall = min(0.6 * l, 3.0) * grow * mix(0.2, 1.0, pane.y);
+    // 球沒被擋住的話，立在旁邊的東西也不會擋到前面的路，只留中間一道就好；貼在鏡頭前面的才照樣開大
+    float spread = max(pane.x, 1.0 - smoothstep(0.3, 0.5, t / l));
+    float wide = mix(focus.w * grow, tall, smoothstep(0.0, 0.6, y) * spread) * mix(0.5, 1.0, behind);
+    float hole = 1.0 - smoothstep(0.55, 1.0, length(vec2(x / wide, max(y, 0.0) / tall)));
+    hole *= max(behind, (1.0 - smoothstep(0.3, 0.5, t / l)) * (1.0 - level));
+    // 在畫面上比球低的沒有擋到什麼，留著：矮牆只少掉上半截。離鏡頭越近切口越柔
+    hole *= 1.0 - smoothstep(0.06, mix(0.45, 0.125, smoothstep(0.3, 0.9, t / l)), -y);
+    // 地面只有高過球的坡才擋得到
+    hole *= 1.0 - level * (1.0 - smoothstep(-0.12, 0.0, y));
+    // 比球遠的不算
+    hole *= 1.0 - smoothstep(l - mix(0.09, 0.6, smoothstep(0.3, 1.2, x)), l - 0.03, t);
+    if (hole > dither(gl_FragCoord.xy) * 0.96 + 0.02) discard;
   }
   // 貼到鏡頭前面的葉子淡掉
   if (vLayer.x == 13 && 1.0 - smoothstep(0.7, 1.9, length(vPos - cameraPosition)) > dither(gl_FragCoord.xy) + 0.02) discard;
@@ -331,7 +404,30 @@ void main() {
   int base = vLayer.x;
 
   if (base == 14) {
+    if (vFlow > 0.55) {
+      outColor = vec4(haze(lava(geo), vPos), 1.0);
+      return;
+    }
     vec3 c = vTint * 1.7;
+    if (vFlow > 0.2 && vFlow < 0.45) {
+      // 水晶：半透明的，裡面有裂紋和亮光；稜線、尖端最亮，表面映著天空
+      float nv = clamp(dot(geo, eye), 0.0, 1.0);
+      vec3 r = refract(-eye, geo, 0.62);
+      vec2 q = vec2(vPos.x + vPos.z * 0.6, vPos.y * 0.7 + vPos.z * 0.3) * 0.62;
+      float near = relief(q + r.xy * 0.20, 2).x;
+      float deep = paint(q * 0.55 + r.zy * 0.45 + 0.37, 2).g;
+      float vein = smoothstep(0.35, 0.95, deep);
+      c = vTint * (0.30 + 0.62 * vein + 0.30 * near);
+      c += vTint * pow(1.0 - nv, 2.2) * 0.85;
+      vec3 sky = mirror(vPos, reflect(-eye, geo), 0.12);
+      vec3 h = normalize(eye + sunWay);
+      c += sky * (0.10 + 0.75 * edge5(nv)) + sunColor * pow(max(dot(geo, h), 0.0), 90.0) * 0.9;
+      vec3 cell = floor(vPos * 46.0);
+      float spark = step(0.988, hash(cell)) * pow(0.5 + 0.5 * sin(time * 1.6 + hash(cell + 5.0) * 60.0), 6.0);
+      c += (vTint + 0.25) * spark * 1.6;
+      outColor = vec4(haze(c, vPos), 1.0);
+      return;
+    }
     if (vMix > 0.5) {
       // 窗戶：屋裡中間亮、上面暗，兩邊掛著窗簾
       vec2 q = fract(vUv);
@@ -374,13 +470,14 @@ void main() {
     float lit = vGlow.a;
 #endif
     vec2 flow = vUv * 2.0 - 1.0;
-    vec3 water;
-    if (dot(flow, flow) > 0.3 && abs(geo.y) < 0.62) {
+    vec3 water = vec3(0.0);
+    // 從平的水面彎下來的地方，慢慢換成瀑布
+    float steep = dot(flow, flow) > 0.3 ? 1.0 - smoothstep(0.50, 0.92, abs(geo.y)) : 0.0;
+    if (steep < 1.0) water = pond(eye, glow * glow * range, lit * shade(vPos + vec3(0.0, 0.02, 0.0), 0.0012));
+    if (steep > 0.0) {
       vec4 fall = cascade(glow * glow * range, lit);
-      if (fall.a < 0.0) discard;
-      water = fall.rgb;
-    } else {
-      water = pond(eye, glow * glow * range, lit * shade(vPos + vec3(0.0, 0.02, 0.0), 0.0012));
+      if (fall.a < 0.0 && steep > 0.9) discard;
+      water = mix(water, fall.rgb, steep);
     }
     outColor = vec4(haze(water, vPos), 1.0);
     return;

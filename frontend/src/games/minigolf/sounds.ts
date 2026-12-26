@@ -1,9 +1,9 @@
 // 音效檔 `sfx/種類-編號.mp3`：公有領域和 CC0 的錄音（配方在 `frontend/scripts/golf-sfx.py`，來源見 README）。
-// 同一種有好幾個版本輪流播；「地圖_種類」的只有那張地圖會下載。
+// 同一種有好幾個版本輪流播；「地圖_種類」的只有那張地圖會下載。後半場沒有自己的就用前半場的。
 import { Vector3, type Camera } from 'three'
 import type { Mark } from './assets'
 import { Mat, What, type GolfEvent } from './physics'
-import type { MapId } from './types'
+import type { MapId, WorldId } from './types'
 
 const FILES = import.meta.glob<string>('./sfx/*.mp3', { eager: true, query: '?url&no-inline', import: 'default' })
 /** 同時抓幾個：留頻寬給地圖和房間的連線 */
@@ -60,7 +60,9 @@ export class Sounds {
   private readonly last = new Map<string, Take>()
   private readonly heard = new Map<string, number>()
   private readonly asked = new Set<string>()
-  private map: MapId | null = null
+  private map: WorldId | null = null
+  /** 這個場景屬於哪張地圖 */
+  private home: MapId | null = null
   private marks: Mark[] = []
   private readonly rolls = new Map<string, Voice>()
   private readonly places = new Map<Mark, Voice>()
@@ -70,8 +72,8 @@ export class Sounds {
   private readonly right = new Vector3()
 
   // ── 載入 ──
-  /** 換地圖：抓共用的和這張地圖的聲音。`marks` 是地圖上會出聲的地方 */
-  load(map: MapId, marks: Mark[]) {
+  /** 換場景：抓共用的和這裡的聲音。`home`：屬於哪張地圖；`marks` 是地圖上會出聲的地方 */
+  load(map: WorldId, home: MapId, marks: Mark[]) {
     if (this.map !== map) {
       for (const v of this.places.values()) this.stop(v)
       this.places.clear()
@@ -79,8 +81,21 @@ export class Sounds {
       this.air = null
     }
     this.map = map
+    this.home = home
     this.marks = marks.filter((m) => m.kind === 'stream' || m.kind === 'wheel' || m.kind === 'motor' || m.kind === 'train')
     void this.fetch()
+  }
+
+  /** 這個場景自己的聲音叫什麼 */
+  private own(name: string): string {
+    const mine = `${this.map}_${name}`
+    return FILES[`./sfx/${mine}-1.mp3`] ? mine : `${this.home}_${name}`
+  }
+
+  /** 一直響的聲音：場景有自己的就用自己的（平底鍋是滋滋聲，不是流水），沒有就用共用的 */
+  private looped(kind: string): string {
+    const mine = this.own(kind)
+    return FILES[`./sfx/${mine}-1.mp3`] ? mine : kind
   }
 
   private async fetch() {
@@ -89,7 +104,7 @@ export class Sounds {
     const decoder = new OfflineAudioContext(1, 1, 44100)
     const queue = Object.entries(FILES).filter(([path]) => {
       const kind = /([a-z_]+)-\d+\.mp3$/.exec(path)?.[1]
-      return kind && !this.asked.has(path) && (!kind.includes('_') || kind.startsWith(`${this.map}_`))
+      return kind && !this.asked.has(path) && (!kind.includes('_') || kind === this.own(kind.slice(kind.indexOf('_') + 1)))
     })
     for (const [path] of queue) this.asked.add(path)
     const lane = async () => {
@@ -229,7 +244,7 @@ export class Sounds {
     if (!this.ctx || this.ctx.state !== 'running') return
     const now = this.ctx.currentTime
     if (!this.air) {
-      this.air = this.voice('air', `${this.map}_air`)
+      this.air = this.voice('air', this.own('air'))
       this.air?.gain.gain.setTargetAtTime(1, now, 1.5)
     }
     for (const m of this.marks) {
@@ -238,7 +253,7 @@ export class Sounds {
       let v = this.places.get(m)
       if (!v) {
         if (near < 0.05) continue
-        const made = this.voice(m.kind, m.kind === 'train' ? `${this.map}_train` : m.kind)
+        const made = this.voice(m.kind, this.looped(m.kind))
         if (!made) continue
         this.places.set(m, made)
         v = made
@@ -270,13 +285,13 @@ export class Sounds {
         break
       case What.Kick:
         // 琴鍵的音高要看是哪一格，由 `note` 播
-        if (e.other !== Mat.Key) this.one(this.takes.has(`${this.map}_ding`) ? `${this.map}_ding` : 'boing', mine * 0.8, { at, rate: 0.95 + Math.random() * 0.1 })
+        if (e.other !== Mat.Key) this.one(this.takes.has(this.own('ding')) ? this.own('ding') : 'boing', mine * 0.8, { at, rate: 0.95 + Math.random() * 0.1 })
         break
       case What.Cup:
         this.one('cup', me ? 1 : 0.75, { at })
         break
       case What.Splash:
-        this.one('splash', me ? 1 : 0.75, { at, rate: 0.95 + Math.random() * 0.1 })
+        this.splash(at, me)
         break
       case What.Out:
         this.one('whoosh', mine * 0.7, { at, rate: 0.8 })
@@ -292,6 +307,11 @@ export class Sounds {
         this.one('whoosh', mine * 0.8, { at })
         break
     }
+  }
+
+  splash(at: Vector3, me: boolean) {
+    const own = this.own('splash')
+    this.one(this.takes.has(own) ? own : 'splash', me ? 1 : 0.75, { at, rate: 0.95 + Math.random() * 0.1 })
   }
 
   /** 鏡頭跟著的球滾得多快、滾在什麼上面 */
@@ -313,7 +333,7 @@ export class Sounds {
 
   /** 這張地圖的短旋律 */
   tune(name: Tune, delay = 0) {
-    this.one(`${this.map}_${name}`, 0.9, { delay })
+    this.one(this.own(name), 0.9, { delay })
     if (name === 'ace' || name === 'final') this.one('clap', 0.8, { delay: delay + 0.35 })
   }
 
@@ -324,12 +344,12 @@ export class Sounds {
 
   /** 木琴：比最低的 do 高幾個半音 */
   note(step: number, gain: number, at: Vector3) {
-    this.one(`${this.map}_note`, gain, { at, rate: 2 ** (step / 12) })
+    this.one(this.own('note'), gain, { at, rate: 2 ** (step / 12) })
   }
 
   /** 地圖自己的聲音，例如大鐘 */
   extra(name: string, gain: number, at: Vector3) {
-    this.one(`${this.map}_${name}`, gain, { at })
+    this.one(this.own(name), gain, { at })
   }
 
   dispose() {

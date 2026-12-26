@@ -72,6 +72,31 @@ fn fract(x: f64) -> f64 {
     x - x.floor()
 }
 
+#[cfg(test)]
+impl Mover {
+    /// 測試用：先停一下，再滑到 `to`，停一下又回來
+    pub fn sliding(to: V3, period: f64, hold: f64, mesh: Mesh) -> Self {
+        let mut m = Self {
+            kind: MoverKind::Slide,
+            axis: v3(0.0, 1.0, 0.0),
+            origin: V3::ZERO,
+            from: V3::ZERO,
+            to,
+            period,
+            phase: 1.0 - hold,
+            amount: 0.0,
+            hold,
+            track: Vec::new(),
+            along: Vec::new(),
+            mesh,
+            lo: V3::ZERO,
+            hi: V3::ZERO,
+        };
+        m.sweep();
+        m
+    }
+}
+
 impl Mover {
     /// 多久動一輪（秒）
     pub fn period(&self) -> f64 {

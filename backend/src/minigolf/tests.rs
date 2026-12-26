@@ -150,26 +150,29 @@ fn late_shots_go_back_only_so_far() {
     assert_eq!(t.g.sim.pending()[0].tick, t.g.tick_at(t.now) + AHEAD);
 }
 
-fn event(what: What, seat: u8) -> Event {
-    Event { tick: 1, what, seat, other: 0, force: 0.0, at: golf::V3::ZERO }
-}
-
+/// 飛出球道、掉進水裡都是放回原位，只算打出去的那一桿
 #[test]
-fn water_costs_a_stroke_only_when_it_was_your_shot() {
-    let mut t = Table::new(2, 0, solo());
-    t.at_hole(0);
-    t.with(|g, ctx| {
-        g.hear(event(What::Shot, 0), ctx);
-        g.hear(event(What::Splash, 0), ctx);
-        g.hear(event(What::Back, 0), ctx);
-        // 停好之後被撞下水：不罰
-        g.hear(event(What::Splash, 0), ctx);
-        g.hear(event(What::Shot, 1), ctx);
-        g.hear(event(What::Rest, 1), ctx);
-        g.hear(event(What::Out, 1), ctx);
-    });
-    assert_eq!((t.g.seats[0].strokes, t.g.seats[1].strokes), (2, 1));
-    assert_eq!(t.out.events().iter().filter(|(_, e)| e["type"] == "penalty").count(), 1);
+fn a_lost_ball_costs_only_the_shot() {
+    for (map, hole, lost) in [(MapId::Toys, 3, Phase::Out), (MapId::Pirate, 0, Phase::Sunk)] {
+        let mut t = Table::new(1, 0, Options { map, ..solo() });
+        t.at_hole(hole);
+        let mut times = 0;
+        for n in 1..=5 {
+            let from = t.g.sim.balls[0].pos;
+            t.shoot(0, t.g.sim.hole.yaw + 1.1 * f64::from(n), 1.0, 0);
+            let mut gone = false;
+            while t.g.moving() {
+                t.wait(50);
+                gone |= t.g.sim.balls[0].phase == lost;
+            }
+            assert_eq!(t.g.strokes(0), n);
+            if gone {
+                times += 1;
+                assert!((t.g.sim.balls[0].pos - from).len() < 0.05, "沒有放回原位");
+            }
+        }
+        assert!(times > 0, "這幾桿應該會有飛出去的");
+    }
 }
 
 #[test]
@@ -217,6 +220,43 @@ fn a_ball_still_rolling_at_the_buzzer_counts() {
     assert_eq!(t.g.stage, Stage::End);
 }
 
+/// 選了幾洞就照哪些洞打
+#[test]
+fn the_list_follows_the_options() {
+    let list = |holes| Table::new(1, 0, Options { holes, ..solo() }).g.list;
+    assert_eq!(list(14), (0..14).collect::<Vec<_>>());
+    assert_eq!(list(5), (9..14).collect::<Vec<_>>());
+    assert_eq!(list(9), (0..9).collect::<Vec<_>>());
+    for n in [3, 6] {
+        let some = list(n);
+        assert!(some.len() == usize::from(n) && some.is_sorted() && some.iter().all(|&h| h < FRONT), "{some:?}");
+    }
+    for holes in [3, 5, 6, 9, 14] {
+        assert!(MiniGolf::check_options(Options { holes, ..solo() }).is_ok());
+    }
+    assert!(MiniGolf::check_options(Options { holes: 18, ..solo() }).is_err());
+}
+
+/// 走進後半場的第一洞：瀏覽器要換地圖檔（指紋也不一樣），開場多等一下
+#[test]
+fn the_back_half_is_another_place() {
+    let mut t = Table::new(1, 0, Options { holes: 14, ..solo() });
+    let wait = |t: &Table| t.g.next_at.unwrap() - t.g.stage_at;
+    assert_eq!(wait(&t), INTRO_TIME);
+    let version = t.with(|g, ctx| g.view(Some(0), ctx.now)["version"].clone());
+    for (hole, same, long) in [(8, true, INTRO_TIME), (9, false, INTRO_TIME + MOVE_TIME), (10, false, INTRO_TIME)] {
+        t.g.hole = hole;
+        t.with(|g, ctx| g.start_hole(ctx));
+        assert_eq!(wait(&t), long, "第 {} 洞", hole + 1);
+        let now = t.with(|g, ctx| g.view(Some(0), ctx.now)["version"].clone());
+        assert_eq!(now == version, same, "第 {} 洞", hole + 1);
+        assert_eq!(t.g.sim.hole.name, t.g.map.holes[hole].name);
+    }
+    // 只打後半場的一開始就在那裡，不用多等
+    let t = Table::new(1, 0, Options { holes: 5, ..solo() });
+    assert_eq!(wait(&t), INTRO_TIME);
+}
+
 #[test]
 fn someone_who_leaves_gets_a_stand_in() {
     let mut t = Table::new(2, 0, solo());
@@ -224,6 +264,55 @@ fn someone_who_leaves_gets_a_stand_in() {
     t.with(|g, ctx| g.presence(1, false, ctx));
     t.wait(12_000);
     assert!(t.g.strokes(1) > 0 && t.g.strokes(0) == 0);
+}
+
+/// 剩幾毫秒
+fn left(t: &Table) -> u128 {
+    t.g.deadline.unwrap().saturating_duration_since(t.now).as_millis()
+}
+
+/// 自己一個人（加電腦）打，手機切出去一下再回來：跟離開的時候一樣，時間沒少、沒有人替他打
+#[test]
+fn the_clock_stops_while_everyone_is_away() {
+    for bots in [0, 2] {
+        let mut t = Table::new(1, bots, solo());
+        t.at_hole(1);
+        t.shoot(0, 0.0, 0.2, 0);
+        t.wait(1000);
+        let (time, clock, ball) = (left(&t), t.g.clock(t.now), t.g.sim.balls[0].pos);
+        t.with(|g, ctx| g.presence(0, false, ctx));
+        t.wait(60_000);
+        assert_eq!((t.g.stage, t.g.strokes(0), t.g.sim.balls[0].pos), (Stage::Play, 1, ball));
+        t.with(|g, ctx| g.presence(0, true, ctx));
+        assert_eq!((left(&t), t.g.clock(t.now)), (time, clock));
+        t.wait(8000);
+        assert!((t.g.sim.balls[0].pos - ball).len() > 0.0, "球繼續滾");
+        assert!(left(&t) <= time - 8000);
+    }
+    // 一直沒回來：由電腦打完
+    let mut t = Table::new(1, 0, solo());
+    t.at_hole(1);
+    t.with(|g, ctx| g.presence(0, false, ctx));
+    t.wait(PAUSE.as_millis() as u64 - 100);
+    assert_eq!((t.g.stage, t.g.strokes(0)), (Stage::Play, 0));
+    t.wait(40_000);
+    assert!(t.g.hole > 0 || t.g.stage != Stage::Play || t.g.strokes(0) > 0);
+}
+
+/// 大家都打完了，只剩斷線的人：時間縮短；他一回來就把時間還給他
+#[test]
+fn someone_who_comes_back_gets_the_time_back() {
+    let mut t = Table::new(2, 0, solo());
+    t.at_hole(1);
+    (t.g.seats[0].strokes, t.g.seats[0].holed, t.g.seats[0].done) = (1, true, true);
+    t.g.sim.balls[0].phase = Phase::Gone;
+    let time = left(&t);
+    t.with(|g, ctx| g.presence(1, false, ctx));
+    t.wait(1000);
+    assert!(left(&t) < 15_000, "打完的人不用等");
+    t.with(|g, ctx| g.presence(1, true, ctx));
+    t.wait(50);
+    assert_eq!(left(&t), time - 1050);
 }
 
 #[test]
@@ -372,7 +461,7 @@ fn bots_can_finish_every_hole() {
             });
         }
     });
-    // 兩百多人裡面偶爾有一個一直被撞開，正常；多了就是有球停不下來
+    // 三百多人裡面偶爾有一個一直被撞開，正常；多了就是有球停不下來
     let late = late.into_inner().unwrap();
-    assert!(late.len() <= 3, "時間到了還沒打完：{late:#?}");
+    assert!(late.len() <= 4, "時間到了還沒打完：{late:#?}");
 }

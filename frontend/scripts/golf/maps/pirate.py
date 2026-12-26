@@ -639,21 +639,31 @@ def buttress(h, E, rings):
         on = (v > 3.6) & (tall > 0.015)
         i0, i1 = np.flatnonzero(on)[[0, -1]]
         i1 = min(i1 + 1, len(e) - 1)
-        e, d, v, tall = e[i0:i1 + 1], d[i0:i1 + 1], v[i0:i1 + 1], tall[i0:i1 + 1]
+        # 每一圈再切四份：從滑道底下轉出來的那一段夠細，才會跟著滑道的凹面走
+        at = np.linspace(i0, i1, (i1 - i0) * 4 + 1)
+        lo = np.minimum(at.astype(int), i1 - 1)
+        fine = lambda x: x[lo] + (x[lo + 1] - x[lo]) * (at - lo).reshape(-1, *[1] * (x.ndim - 1))
+        over = fine(rings if e is a else rings[:, ::-1])
+        e, d, tall = fine(e), unit(fine(d)), fine(tall)
         q = np.linspace(0, 1, max(3, int(tall.max() / 0.16) + 2))
         far = 0.085 + 0.10 * smooth(0, 0.25, q) + 0.26 * q**2.2
         g = e[:, None] + d[:, None] * (0.03 + (far[None] - 0.03) * np.clip(tall[:, None] / 0.5, 0.10, 1))[..., None] - Z * (q[None] * (tall[:, None] + 0.10) + 0.035)[..., None]
         g += d[:, None] * (0.055 * kit.N0(g * [1, 1, 0.6], 2.3, 3) * smooth(0.0, 0.35, q)[None] * np.clip(tall[:, None] / 0.4, 0, 1))[..., None]
-        # 靠嘴巴的那一段不能伸進紅地毯
+        # 靠嘴巴的那一段不能伸進紅地毯：往裡縮到滑道底下
         gu, gv = E.back(g[..., 0], g[..., 1])
         near = 1.50 * (1 - smooth(6.2, 6.9, gv))
         gu = np.where(np.abs(gu) < near, np.sign(gu) * near, gu)
         g = np.stack([E.o[0] + gu * E.m[0, 0] + gv * E.m[0, 1], E.o[1] + gu * E.m[1, 0] + gv * E.m[1, 1], g[..., 2]], -1)
+        # 縮進去的地方滑道比邊緣低：頂端要壓在滑道裡面，不然會從滑道中間穿出來，把滑下來的球夾住
+        for i in range(len(e)):
+            wide = ((e[i] - over[i]) * d[i])[:, :2].sum(-1)
+            inn = ((e[i] - g[i]) * d[i])[:, :2].sum(-1)
+            g[i, :, 2] = np.minimum(g[i, :, 2], np.where(inn > 0, np.interp(inn, wide, over[i, :, 2]) - 0.07, 99.0))
         part = surface(g, 'cliff', tint=V(1.35, 1.18, 0.96))
         if (part.n * np.repeat(d, len(q), 0)).sum(-1).mean() < 0:
             part.f, part.n = part.f[:, ::-1], -part.n
         h.show.append(part.on_vertices())
-        rig.skin(h.solid, g, 'curb', (a + b)[i0:i1 + 1] / 2)
+        rig.skin(h.solid, g, 'curb', fine(a + b) / 2)
 
 
 def stalagmite(r, high, seed=0):

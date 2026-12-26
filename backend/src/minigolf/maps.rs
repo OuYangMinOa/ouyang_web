@@ -1,9 +1,18 @@
 //! 地圖：Blender 做好匯出的碰撞檔（`golf/maps/*.bin`），跟前端的 `maps/<名字>/course.bin` 是同一份。
+//! 一張地圖有兩個檔案：前半場九洞，和比較難的後半場（另一個地方）。
 
 use std::sync::{Arc, OnceLock};
 
 use golf::{Course, Hole};
 use serde::{Deserialize, Serialize};
+
+/// 前半場幾洞，第 10 洞開始是後半場（前端的 `types.ts` 也有）
+pub const FRONT: usize = 9;
+
+/// 第 `hole` 洞（從 0 算）在前半場（0）還是後半場（1）
+pub const fn half(hole: usize) -> usize {
+    (hole >= FRONT) as usize
+}
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -17,29 +26,38 @@ pub enum MapId {
 pub struct Map {
     pub name: &'static str,
     pub holes: Vec<Arc<Hole>>,
-    /// 物理程式加上這張地圖檔的指紋，瀏覽器的不一樣就要重新整理
-    pub stamp: u32,
+    /// 前後半場各自的指紋（物理程式加上地圖檔），瀏覽器的不一樣就要重新整理
+    pub stamps: [u32; 2],
+}
+
+/// 地圖檔：（名字, 內容）
+type File = (&'static str, &'static [u8]);
+
+macro_rules! file {
+    ($name:literal) => {
+        ($name, include_bytes!(concat!("../../golf/maps/", $name, ".bin")))
+    };
 }
 
 impl MapId {
     #[cfg(test)]
     pub const ALL: [Self; 4] = [Self::Frost, Self::Lantern, Self::Pirate, Self::Toys];
 
-    fn source(self) -> (&'static str, &'static [u8]) {
+    fn source(self) -> (&'static str, [File; 2]) {
         match self {
-            Self::Frost => ("霜嶺村", include_bytes!("../../golf/maps/frost.bin")),
-            Self::Lantern => ("燈籠山城", include_bytes!("../../golf/maps/lantern.bin")),
-            Self::Pirate => ("海盜灣", include_bytes!("../../golf/maps/pirate.bin")),
-            Self::Toys => ("玩具房", include_bytes!("../../golf/maps/toys.bin")),
+            Self::Frost => ("霜嶺村", [file!("frost"), file!("aurora")]),
+            Self::Lantern => ("燈籠山城", [file!("lantern"), file!("terrace")]),
+            Self::Pirate => ("海盜灣", [file!("pirate"), file!("volcano")]),
+            Self::Toys => ("玩具房", [file!("toys"), file!("kitchen")]),
         }
     }
 
     pub fn map(self) -> &'static Map {
         static LOADED: [OnceLock<Map>; 4] = [const { OnceLock::new() }; 4];
         LOADED[self as usize].get_or_init(|| {
-            let (name, file) = self.source();
-            let holes = Course::parse(file).expect("地圖檔壞了").holes.into_iter().map(Arc::new).collect();
-            Map { name, holes, stamp: golf::stamp(file) }
+            let (name, files) = self.source();
+            let holes = files.iter().flat_map(|(_, file)| Course::parse(file).expect("地圖檔壞了").holes);
+            Map { name, holes: holes.map(Arc::new).collect(), stamps: files.map(|(_, file)| golf::stamp(file)) }
         })
     }
 }
@@ -53,9 +71,10 @@ mod tests {
     fn the_browser_has_the_same_files() {
         let front = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../frontend/src/games/minigolf");
         for id in MapId::ALL {
-            let name = serde_json::to_value(id).unwrap();
-            let path = front.join("maps").join(name.as_str().unwrap()).join("course.bin");
-            assert!(std::fs::read(&path).unwrap() == id.source().1, "{} 跟後端的不一樣", path.display());
+            for (name, file) in id.source().1 {
+                let path = front.join("maps").join(name).join("course.bin");
+                assert!(std::fs::read(&path).unwrap() == file, "{} 跟後端的不一樣", path.display());
+            }
         }
         // 指紋在 wasm 裡是一個 i32 常數（LEB128）
         let mut n = i64::from(golf::VERSION.cast_signed());
@@ -77,6 +96,8 @@ mod tests {
     fn every_hole_makes_sense() {
         for id in MapId::ALL {
             let map = id.map();
+            assert_eq!(Course::parse(id.source().1[0].1).unwrap().holes.len(), FRONT, "{} 的前半場", map.name);
+            assert_eq!(map.holes.len(), FRONT + usize::from(crate::minigolf::BACK), "{} 的後半場", map.name);
             for h in &map.holes {
                 assert!(!h.name.is_empty() && (2..=5).contains(&h.par), "{} {}", map.name, h.name);
                 assert!((h.guide[0] - h.tee).len() < 0.6, "{} 的路線沒有從發球點開始", h.name);
