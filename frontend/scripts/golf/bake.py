@@ -265,7 +265,10 @@ def reveal(k, part, amb, sun, turns=6, least=0.12):
     count, faces = len(q.p), len(q.f)
     usual = np.median(amb.mean(-1))
     floor = usual * 0.03
-    ask = (kit.edges(q).max(1) > least) & (q.layer[q.f[:, 0]] != kit.LAYER['glow']) & (amb[q.f].mean((1, 2)) < usual * 0.4)
+    e, layer = kit.edges(q), q.layer[q.f[:, 0]]
+    # 瀑布的格子本來就密：靠著石頭的地方慢慢變暗就好，切了反而變成一根一根的梳子
+    fine = (layer == kit.LAYER['water']) & (e.min(1) < least)
+    ask = (e.max(1) > least) & (layer != kit.LAYER['glow']) & ~fine & (amb[q.f].mean((1, 2)) < usual * 0.4)
     whose = np.arange(faces)
     for _ in range(turns):
         t = np.flatnonzero(ask)

@@ -1,17 +1,29 @@
-// 鏡頭：繞著球轉、跟著球走、不穿牆；開場從洞口飛回發球點；大廳的背景輪流看幾個好看的角度。
+// 鏡頭：繞著球轉、跟著球走，角度都聽玩家的；擋在中間的牆由 `look.ts` 溶掉，看得到球和前面的路。
+// 開場從洞口飛回發球點；大廳的背景輪流看幾個好看的角度。
 import { CatmullRomCurve3, MathUtils, Vector3, type PerspectiveCamera } from 'three'
 import type { Shot } from './moods'
+import { RADIUS } from './physics'
 
-const { clamp, lerp, smootherstep } = MathUtils
+const { clamp, lerp, smoothstep, smootherstep } = MathUtils
 const UP = new Vector3(0, 1, 0)
 
 export const ZOOM = { min: 1.7, max: 9, start: 3.6 }
-const PITCH = { min: 0.06, max: 1.35 }
-/** 球躲在台階、石邊後面時，最多多抬高幾弧度 */
-const LIFT = 1.1
-/** 離球這麼近的東西擋住才要抬高（再遠的會自己打洞，見 `look.ts`） */
-const SEEN = 2.1
+const PITCH = { min: -0.2, max: 1.35 }
+/** 鏡頭最低離地多高：貼著地板，差不多跟球心一樣高 */
+const LOW = 0.12
+/** 找鏡頭底下的地面：每走幾公尺看一次、一步最多爬多高。石階一階 0.17 公尺，爬得上去；矮牆至少 0.2 公尺，爬不上去 */
+const STEP = 0.1
+const CLIMB = 0.185
+/** 牆外的土坡、平台高幾公尺以內，鏡頭待在它上面；更高的就隔著牆看 */
+const BANK = 1.3
+/** 矮牆：頭上幾公尺以內有東西蓋著就是在它裡面；斜斜穿過去的時候最厚算幾公尺 */
+const LID = 0.6
+const THICK = 1.4
+/** 牆擋在球後面，往前靠會靠到原本距離的幾成以內：乾脆不靠，隔著牆看；讓開到幾成以上才又靠回來 */
+const SQUEEZE = { in: 0.55, out: 0.7 }
 const FOV = 58
+
+type Blocked = (a: Vector3, b: Vector3) => number
 
 export class Rig {
   yaw = 0
@@ -20,17 +32,20 @@ export class Rig {
   /** 鏡頭真的停在多遠（被擋住時比 `dist` 近） */
   private near = ZOOM.start
   private focus = new Vector3()
-  private vel = new Vector3()
   private kick = 0
   private pull = 0
   /** 退遠幾倍（跟著火箭的時候） */
   private back = 1
-  /** 為了看到球，現在多抬高了幾弧度 */
-  private lift = 0
-  /** 高牆就貼在球後面，抬高也看不到：鏡頭留在牆外，隔著牆看 */
+  /** 牆就貼在球後面：鏡頭留在牆外，隔著牆看 */
   private through = false
-  /** 隔著牆看的程度（0～1），給 `look.ts` 開窗用 */
-  wall = 0
+  /** 鏡頭那一側的牆離球幾公尺；沒有是 99 */
+  wall = 99
+  /** 球有沒有被擋住（0～1，開得快、關得慢，球滾過一排柱子時才不會一直開關） */
+  hidden = 0
+  /** 鏡頭底下的地面比球腳下高幾公尺（後面是上坡） */
+  private rise = 0
+  /** 其中走得上去的坡佔多少（不算牆外的平台） */
+  private slope = 0
   /** 開場飛行：0～1，1 是到了 */
   private flight: { path: Vector3[]; look: Vector3[]; time: number; long: number } | null = null
   readonly at = new Vector3()
@@ -48,14 +63,28 @@ export class Rig {
   /** 馬上移到這裡，不要從別的地方滑過來 */
   jump(at: Vector3) {
     this.focus.copy(at)
-    this.vel.set(0, 0, 0)
     this.near = this.dist
-    this.lift = 0
+    this.rise = 0
+    this.slope = 0
   }
 
   /** 打出去的那一下 */
   punch(force: number) {
     this.kick = force
+  }
+
+  /** 多貼近地板（0～1）：1 是鏡頭幾乎跟球一樣高 */
+  private get low(): number {
+    return 1 - smoothstep((this.at.y - this.focus.y) / this.near, 0.02, 0.12)
+  }
+
+  /** 看穿牆的窗，在球的高度有多寬：貼著地板隔著矮牆看時，只從矮牆上緣看得到前面，要開寬一點 */
+  get gap(): number {
+    return 0.42 + this.low * this.hidden * 1.3
+  }
+  /** 窗開多高（0～1）：貼著地板又沒被擋住就不用開，路都在球的旁邊，不在上面 */
+  get tall(): number {
+    return 1 - this.low * (1 - this.hidden)
   }
 
   get flying() {
@@ -68,6 +97,9 @@ export class Rig {
 
   /** 沿著建議路線從洞口倒著飛回發球點。`route`：鏡頭自己的路線（建議路線會穿過柱子的時候用），也是從發球點到洞口 */
   fly(guide: Vector3[], ball: Vector3, secs: number, route: Vector3[] = []) {
+    this.jump(ball)
+    // 載入得慢，快開打了才看到這一洞：直接站在球後面
+    if (secs < 0.8) return this.stop()
     const all = [...guide]
     const line: Vector3[] = []
     // 重新取樣成一公尺一點，順便抹平高低
@@ -100,7 +132,6 @@ export class Rig {
       path.splice(0, path.length, ...own)
     }
     this.flight = { path: smooth(path, 2), look: smooth(look, 2), time: 0, long: secs }
-    this.jump(ball)
   }
 
   stop() {
@@ -109,58 +140,112 @@ export class Rig {
 
   /** 照現在的角度和距離，鏡頭應該在哪、看哪 */
   private pose(focus: Vector3, dist: number, at: Vector3, to: Vector3) {
-    const pitch = Math.min(PITCH.max, this.pitch + this.lift)
-    const c = Math.cos(pitch)
-    at.set(focus.x + Math.sin(this.yaw) * c * dist, focus.y + 0.22 + Math.sin(pitch) * dist, focus.z + Math.cos(this.yaw) * c * dist)
+    const c = Math.cos(this.pitch)
+    at.set(focus.x + Math.sin(this.yaw) * c * dist, focus.y + 0.22 + Math.sin(this.pitch) * dist, focus.z + Math.cos(this.yaw) * c * dist)
     to.set(focus.x, focus.y + 0.16 + dist * 0.085, focus.z)
   }
 
-  /** 從球往鏡頭的方向看，旁邊的台階、石邊擋住了要抬高多少才看得到；怎麼抬都看不到（在洞穴裡）就不抬 */
-  private climb(ball: Vector3, blocked: (a: Vector3, b: Vector3) => number): number {
-    const from = ball.clone().add(new Vector3(0, -0.02, 0))
-    const out = new Vector3()
-    for (let up = 0; up <= LIFT; up += 0.1) {
-      const pitch = Math.min(PITCH.max, this.pitch + up)
-      const c = Math.cos(pitch) * SEEN
-      out.set(from.x + Math.sin(this.yaw) * c, from.y + Math.sin(pitch) * SEEN, from.z + Math.cos(this.yaw) * c)
-      if (blocked(from, out) > 1) return up && up + 0.06
+  /**
+   * 鏡頭底下的地面比球腳下（`floor`）高多少。從球一步一步走過去，走得上去的坡才跟著墊高：
+   * 矮牆和牆的側面太陡，不算，看得穿，鏡頭可以待在裡面；懸空的地方也不算。
+   * `top`：球的高度；`walled`：跟球中間隔著牆
+   */
+  private ground(blocked: Blocked, floor: number, top: number, walled: boolean): number {
+    const { focus, at } = this
+    const a = new Vector3()
+    const b = new Vector3()
+    /** `k`：從球到鏡頭走了幾成。從 `up` 往下找 `long` 公尺，那裡的地面多高 */
+    const find = (k: number, up: number, long: number): number | null => {
+      a.lerpVectors(focus, at, k).setY(up)
+      const hit = blocked(a, b.copy(a).setY(up - long))
+      return hit < 1 ? up - hit * long : null
     }
-    return 0
+    const far = Math.hypot(at.x - focus.x, at.z - focus.z)
+    const n = Math.ceil(far / STEP)
+    let y = find(0, top, 1.5) ?? floor
+    let high = 0
+    for (let i = 1; i <= n; i++) {
+      const land = find(i / n, y + CLIMB, 1 + CLIMB)
+      // 突然矮一截、頭上又有東西：走進矮牆裡面了，不算，照牆前面的高度
+      if ((land === null || land < y - STEP) && find(i / n, y + LID, LID - CLIMB) !== null) continue
+      if (land !== null) y = land
+      high = Math.min(high + STEP * 0.6, land === null ? 0 : y - floor)
+    }
+    this.slope = Math.max(0, high)
+    // 牆外的土坡、平台走不上去，但鏡頭會跑到它裡面：待在它上面。矮牆只有窄窄一條，再往後半公尺就沒有了，不算
+    if (walled) high = Math.max(high, Math.min(...[1, 1 + 0.5 / Math.max(far, 0.5)].map((k) => (find(k, floor + BANK, BANK) ?? floor) - floor)))
+    return Math.max(0, high)
+  }
+
+  /**
+   * 貼著地板時，鏡頭可能正好停在矮牆裡面或緊貼在牆的背後，畫面下緣會看到牆的內部：
+   * 讓到牆的前面，牆太靠近球就再往後退。`room`：鏡頭本來要停在多遠；回傳讓開之後的
+   */
+  private clear(blocked: Blocked, floor: number, room: number): number {
+    const c = Math.cos(this.pitch)
+    const out = new Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw))
+    const at = new Vector3()
+    const to = new Vector3()
+    for (const r of [room, room - 0.3 / c]) {
+      this.pose(this.focus, r, at, to)
+      at.y = Math.max(at.y, floor + this.slope + LOW)
+      // 頭上沒有東西就不在牆裡；前後有一邊是空的，就是在屋簷或橋底下
+      if (blocked(to.copy(at).setY(at.y + LID), at) >= 1) continue
+      const front = blocked(at, to.copy(at).addScaledVector(out, -THICK)) * THICK
+      const back = blocked(at, to.copy(at).addScaledVector(out, THICK)) * THICK
+      if (front >= THICK || back >= THICK) continue
+      const near = r - (front + 0.15) / c
+      return near > this.dist * 0.6 ? near : r + (back + 0.3) / c
+    }
+    return room
   }
 
   /**
    * `target`：跟著誰；`blocked(a, b)`：從 a 看到 b 被擋在幾成的地方（沒擋到大於 1）；
-   * `charge`：正在蓄多大的力；`loose`：跟得很鬆（球在地底下，跟的是它上面的地面）；`back`：退遠幾倍；
-   * `peek`：球慢下來了，躲在東西後面就抬高鏡頭
+   * `charge`：正在蓄多大的力；`loose`：跟得很鬆（球在地底下，跟的是它上面的地面）；`back`：退遠幾倍
    */
-  update(camera: PerspectiveCamera, target: Vector3, dt: number, charge: number, blocked: (a: Vector3, b: Vector3) => number, loose = false, back = 1, peek = false) {
+  update(camera: PerspectiveCamera, target: Vector3, dt: number, charge: number, blocked: Blocked, loose = false, back = 1) {
     // 跟著球：水平緊、上下鬆，球彈跳時畫面才不會跟著抖
     const k = 1 - Math.exp(-dt * (loose ? 5 : 16))
     const ky = 1 - Math.exp(-dt * (loose ? 3 : 9))
     if (this.focus.distanceToSquared(target) > 900) this.jump(target)
-    this.focus.set(lerp(this.focus.x, target.x, k), lerp(this.focus.y, target.y, ky), lerp(this.focus.z, target.z, k))
+    const was = this.focus.clone()
+    this.focus.set(lerp(was.x, target.x, k), lerp(was.y, target.y, ky), lerp(was.z, target.z, k))
     this.pull += (charge - this.pull) * (1 - Math.exp(-dt * 10))
     this.kick *= Math.exp(-dt * 5)
 
     this.back += (back - this.back) * (1 - Math.exp(-dt * 2.6))
     const want = this.dist * (1 + this.pull * 0.1) * this.back
-    const rise = peek ? this.climb(target, blocked) : 0
-    this.lift += (rise - this.lift) * (1 - Math.exp(-dt * (rise > this.lift ? 6 : 2.5)))
+    const floor = this.focus.y - RADIUS
     this.pose(this.focus, want, this.at, this.to)
-    // 牆在中間：往前靠；讓開之後慢慢退回去。擠到球上面就不靠了，改成隔著牆看
+    // 牆在中間：慢慢往前靠一點，讓開之後再慢慢退回去。要靠得太近就不靠了，留在原位隔著牆看。
+    // 矮牆不算：鏡頭貼著地板也當作在它上面，轉視角才不會忽近忽遠
     const eye = new Vector3(this.focus.x, this.focus.y + 0.55, this.focus.z)
-    const hit = blocked(eye, this.at)
+    const over = this.at.clone()
+    over.y = Math.max(over.y, floor + 0.55)
+    const hit = blocked(eye, over)
     let room = hit < 1 ? want * hit * 0.92 : want
-    this.through = room < (this.through ? 1.5 : 1.1)
-    if (this.through) room = Math.min(want, 3)
-    this.wall += (Number(this.through) - this.wall) * (1 - Math.exp(-dt * 9))
-    this.near += (room - this.near) * (1 - Math.exp(-dt * (room < this.near ? 22 : 4)))
+    this.through = room < want * (this.through ? SQUEEZE.out : SQUEEZE.in)
+    if (this.through) room = want
+    room = this.clear(blocked, floor, room)
+    this.near += (room - this.near) * (1 - Math.exp(-dt * 3.5))
     this.pose(this.focus, this.near, this.at, this.to)
-    // 不要鑽到地底下
-    const high = this.at.clone().add(new Vector3(0, 1.6, 0))
-    const low = this.at.clone().add(new Vector3(0, -0.22, 0))
-    const floor = blocked(high, low)
-    if (floor < 1) this.at.y = high.y + (low.y - high.y) * floor + 0.22
+    // 壓到最低就貼著地板；再往下壓，鏡頭留在地板上、往上看
+    const under = floor + LOW - this.at.y
+    if (under > 0) {
+      this.at.y += under
+      this.to.y += under
+    }
+    // 從球往鏡頭看，擋著的牆離球多遠
+    const wall = blocked(this.focus, over.copy(this.at).setY(Math.min(this.at.y, floor + 0.55)))
+    this.wall = wall < 1 ? this.near * wall : 99
+    // 後面是上坡：跟著墊高，不要鑽到地底下。原地轉視角時慢慢升降，球滾得越快跟得越緊
+    const run = Math.hypot(this.focus.x - was.x, this.focus.z - was.z)
+    const rise = (this.ground(blocked, floor, target.y, wall < 1) - this.rise) * (1 - Math.exp(-dt * 12 - run * 4))
+    this.rise += clamp(rise, -dt * 2 - run, dt * 2.6 + run)
+    this.at.y = Math.max(this.at.y, floor + this.rise + LOW)
+    const shut = blocked(this.focus, this.at) < 1 ? 1 : 0
+    this.hidden += (shut - this.hidden) * (1 - Math.exp(-dt * (shut ? 14 : 4)))
 
     let fov = FOV - this.pull * 5 + Math.min(9, this.kick * 0.7)
     const f = this.flight

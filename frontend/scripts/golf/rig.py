@@ -150,8 +150,8 @@ def rod(solid, a, b, r, mat='wood', sides=10):
 
 
 # ── 架子 ──
-def trestle(w, st, every=2.5, thick=0.24, base='#ffffff', size=0.2, inset=0.12, first=0.5, brace=True, low=0.7, sink=0.35):
-    """架高的球道：每隔一段兩根柱子加斜撐，一路立到地上（等地形算好才知道多長）"""
+def trestle(w, st, every=2.5, thick=0.24, base='#ffffff', size=0.2, inset=0.12, first=0.5, brace=True, low=0.7, sink=0.35, over=False):
+    """架高的球道：每隔一段兩根柱子加斜撐，一路立到地上（等地形算好才知道多長）。底下有別的球道就不立；`over`：柱子往外站，做成門架跨過去"""
     def make():
         g = st.rings
         mid = g.mean(1)
@@ -166,6 +166,13 @@ def trestle(w, st, every=2.5, thick=0.24, base='#ffffff', size=0.2, inset=0.12, 
             run = mid[min(k + 1, len(g) - 1)] - mid[max(k - 1, 0)]
             steep = abs(run[2]) / max(np.hypot(*run[:2]), 1e-6)
             top = min(a[2], b[2], g[k][:, 2].min()) - thick - steep * size * 0.6          # 陡的地方橫木要再低一點，不然角會從球道冒出來
+            span = np.hypot(*(b - a)[:2])
+            for _ in range(10 if over else 0):
+                if w.blocked(a, top):
+                    a = a - side * 0.3
+                if w.blocked(b, top):
+                    b = b + side * 0.3
+            astride = np.hypot(*(b - a)[:2]) > span + 0.1
             za, zb = (float(w.height(*e[:2])) for e in (a, b))
             if top - max(za, zb) < low or w.blocked(a, top) or w.blocked(b, top):
                 prev = None
@@ -178,7 +185,10 @@ def trestle(w, st, every=2.5, thick=0.24, base='#ffffff', size=0.2, inset=0.12, 
             parts = [beam(fa, ta, size, size, seed=seed, base=base, up=side), beam(fb, tb, size, size, seed=seed + 1, base=base, up=side),
                      beam(ta - side * 0.26 - V(0, 0, cap * 0.4), tb + side * 0.26 - V(0, 0, cap * 0.4), size * 1.05, size * 0.95, seed=seed + 2, base=base)]
             high = top - max(za, zb)
-            if brace and high > 1.6:
+            if astride:
+                for t, f, o in ((ta, fa, tb), (tb, fb, ta)):
+                    parts.append(beam(t + unit(f - t) * 0.75, t + unit(o - t) * 0.75, 0.08, 0.15, seed=seed + 5, base=base))
+            elif brace and high > 1.6:
                 rows = max(1, int(high / 2.6))
                 for r in range(rows):
                     f0, f1 = 0.08 + 0.86 * r / rows, 0.08 + 0.86 * (r + 1) / rows
@@ -188,10 +198,10 @@ def trestle(w, st, every=2.5, thick=0.24, base='#ffffff', size=0.2, inset=0.12, 
                     parts += [beam(pa + n, pb + n, 0.07, 0.15, seed=seed + 5 + r, base=base), beam(qa - n, qb - n, 0.07, 0.15, seed=seed + 15 + r, base=base)]
                     if r:
                         parts.append(beam(ta + (fa - ta) * f0, tb + (fb - tb) * f0, 0.1, 0.15, seed=seed + 25 + r, base=base))
-            if brace and prev is not None and high > 2.2 and i % 2:
+            if brace and prev is not None and high > 2.2 and i % 2 and not astride:
                 parts += [beam(prev[0] + (prev[2] - prev[0]) * 0.1, ta + (fa - ta) * 0.62, 0.08, 0.14, seed=seed + 40, base=base),
                           beam(prev[1] + (prev[3] - prev[1]) * 0.1, tb + (fb - tb) * 0.62, 0.08, 0.14, seed=seed + 41, base=base)]
-            prev = (ta, tb, fa, fb)
+            prev = None if astride else (ta, tb, fa, fb)
             for p in parts:
                 w.add(p.dust(0.55, 0.75, 1.0, seed) if w.snowy else p)
     w.later.append(make)
@@ -696,3 +706,12 @@ def piles(w, pts, top, size=0.13, base='#8f7a63', deep=2.5, head=0.0, rope=False
             for k in range(3):
                 g.append(tube(np.array([(q[0], q[1], z + head - 0.22 - 0.05 * k), (q[0], q[1], z + head - 0.18 - 0.05 * k)]), r + 0.02, 9, 'cloth', hexa('#c7a878'), caps=None))
         w.add(join(g).on_vertices())
+
+
+def puff(w, at, look='Smoke', way=(0, 0, 0.6), box=(0, 0, 0), wild=0.15, size=0.4, life=2.0, color=('#ffffff',), power=1.0, alpha=0.4, fall=0.0, rate=6.0, clock=None):
+    """一直冒東西的地方（風、蒸氣、火、火花），遊戲會照這個設定放粒子。`clock`：(幾秒一輪, 從哪裡開始, 一輪裡多少時間在冒)，跟機關同一個時鐘"""
+    line = lambda c: [round(float((int(c[i:i + 2], 16) / 255) ** 2.2 * power), 4) for i in (1, 3, 5)]
+    x, y, z = way
+    a, b, c = box
+    w.marks.append(dict(kind='puff', at=at, puff=dict(look=look, way=[round(float(q), 3) for q in (x, z, -y)], wild=wild, box=[round(float(abs(q)), 3) for q in (a, c, b)], size=size, life=life,
+                                                     color=[line(q) for q in color], alpha=alpha, fall=fall, rate=rate, **({'clock': [float(q) for q in clock]} if clock else {}))))

@@ -8,10 +8,10 @@ import { load, save } from '../shared/storage'
 import { useParty } from '../shared/useParty'
 import { GolfGame, type HudFrame, type QualitySetting, type Signal } from './game'
 import { Clock, Instruments, Scorecard, Sign } from './Hud'
-import { mapOf, MAPS } from './maps'
+import { MAPS, placeOf, worldOf } from './maps'
 import { seatName } from './names'
 import { Menu, Pause, Summary } from './Panels'
-import { verdict, type GolfParty, type MapId } from './types'
+import { BACK, FRONT, verdict, type GolfParty, type MapId, type WorldId } from './types'
 import './minigolf.css'
 
 const coarse = () => window.matchMedia('(pointer: coarse)').matches
@@ -27,7 +27,7 @@ function Glyph({ d }: { d: string }) {
     </svg>
   )
 }
-const BACK = 'M15 5l-7 7 7 7'
+const LEFT = 'M15 5l-7 7 7 7'
 const LIST = 'M4 6h16M4 12h16M4 18h16'
 const CARD = 'M5 4h14v16H5zM5 9h14M10 9v11M14.5 9v11'
 
@@ -41,8 +41,8 @@ export default function MiniGolf() {
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [got, setGot] = useState(0)
-  /** 現在畫面上的地圖；換地圖的時候蓋著載入中 */
-  const [shown, setShown] = useState<{ map: MapId; names: string[] } | null>(null)
+  /** 現在畫面上的場景；換場景的時候蓋著載入中 */
+  const [shown, setShown] = useState<{ world: WorldId; names: string[] } | null>(null)
   const [map, setMap] = useState<MapId>(() => MAPS.find((m) => m.id === load<string>('golf:map', 'frost'))?.id ?? 'frost')
   const [touch, setTouch] = useState(coarse)
   const [locked, setLocked] = useState(false)
@@ -65,9 +65,7 @@ export default function MiniGolf() {
 
   const party = useParty<GolfParty>('minigolf', {
     onEvent: (e) => {
-      if (!e) return
-      if (e.type === 'pong') gameRef.current?.onPong(e.t, e.clock)
-      else if (e.seat === view?.you) say(e.why === 'water' ? '掉進水裡，加一桿' : '飛出球道，加一桿')
+      if (e?.type === 'pong') gameRef.current?.onPong(e.t, e.clock)
     },
   })
   const { room } = party
@@ -80,8 +78,11 @@ export default function MiniGolf() {
   // 新的一洞：收掉上一洞的字
   const holeKey = view ? `${view.game}:${view.hole}` : ''
   const [lastHole, setLastHole] = useState(holeKey)
+  /** 上一洞為止的訊息：在計分表旁邊看過了，不用再跳出來一次 */
+  const [read, setRead] = useState(-1)
   if (lastHole !== holeKey) {
     setLastHole(holeKey)
+    setRead(view?.hole ? (party.chat.at(-1)?.id ?? -1) : -1)
     setBig(null)
     setFocus(null)
     setBoard(false)
@@ -113,7 +114,8 @@ export default function MiniGolf() {
         const n = s.seat === me ? (gameRef.current?.strokes(view) ?? 0) : view.seats[s.seat].strokes
         if (s.seat === me) setBig({ id: nextId.current++, title: verdict(Math.max(1, n), par), sub: `${Math.max(1, n)} 桿進洞` })
         else say(`${seatName(party, s.seat)} 進洞了`)
-      } else if (s.type === 'stale') setStale(true)
+      } else if (s.type === 'lost') say(s.into ? `掉進${s.into}裡，放回原位` : '飛出球道，放回原位')
+      else if (s.type === 'stale') setStale(true)
       else if (s.type === 'focus') setFocus(s.seat)
       else if (s.type === 'key') onKey(s.code)
     }
@@ -155,15 +157,18 @@ export default function MiniGolf() {
     if (ready) gameRef.current?.paint(SEAT_COLORS.map((c) => colors[c]))
   }, [ready, colors])
 
-  // 背景（也是等一下要打的）地圖
-  const want = room ? room.options.map : map
+  // 背景（也是等一下要打的）場景
+  const first = view ? view.list[view.hole] : room?.options.holes === BACK ? FRONT : 0
+  const want = worldOf(room ? room.options.map : map, first)
+  /** 從前半場走進後半場的那一洞：先看幾秒新的地方 */
+  const moved = view !== null && view.hole > 0 && first >= FRONT && view.list[view.hole - 1] < FRONT
   useEffect(() => {
     const game = ready ? gameRef.current : null
     if (!game) return
     const tick = window.setInterval(() => setGot(Math.floor(progress() * 100)), 200)
     let old = false
     game.show(want).then(
-      (done) => done && setShown({ map: want, names: game.holeNames() }),
+      (done) => done && setShown({ world: want, names: game.holeNames() }),
       (e: unknown) => {
         console.error(e)
         if (!old) setError('地圖下載不下來，檢查一下網路，再重新整理試試。')
@@ -222,7 +227,7 @@ export default function MiniGolf() {
   }, [party, room])
 
   // 誰在操作滑鼠：打球的時候才接
-  const hands = live && me !== null && !menu && !chat && shown?.map === want
+  const hands = live && me !== null && !menu && !chat && shown?.world === want
   useEffect(() => {
     const game = ready ? gameRef.current : null
     if (!game) return
@@ -315,11 +320,12 @@ export default function MiniGolf() {
   }
 
   const exitLabel = lobby.code ? '回到遊戲室' : '回到小遊戲'
-  const course = view && shown ? shown.names[view.list[view.hole]] : undefined
-  const loading = !error && (!ready || shown?.map !== want)
+  const course = view && shown?.world === want ? shown.names[first % FRONT] : undefined
+  const loading = !error && (!ready || shown?.world !== want)
   const askClick = hands && !loading && !touch && !free && !locked
   const watching = live && view !== null && (me === null || seat?.done === true) && focus !== null && focus !== me
-  const lines = party.chat.slice(-3)
+  // 洞名的牌子也在左下角：牌子還在的時候只留一行
+  const lines = party.chat.filter((l) => l.id > read).slice(view?.stage === 'intro' ? -1 : -3)
 
   return (
     <div className={`gf-root${touch ? ' touch' : ''}`}>
@@ -337,11 +343,11 @@ export default function MiniGolf() {
           aria-label={!party.code ? exitLabel : playing ? '選單' : '離開房間'}
           title={!party.code ? exitLabel : playing ? '選單（Esc）' : '離開房間'}
         >
-          <Glyph d={playing ? LIST : BACK} />
+          <Glyph d={playing ? LIST : LEFT} />
         </button>
         {view && live && <Sign party={party} view={view} name={course ?? ''} />}
         <div className="gf-top-end">
-          {view && <Clock view={view} />}
+          {view && <Clock view={view} at={party.viewAt} />}
           {live && (
             <button type="button" className="gf-icon" onClick={() => setBoard((b) => !b)} aria-pressed={board} aria-label="計分卡" title="計分卡（按住 Tab）">
               <Glyph d={CARD} />
@@ -351,37 +357,38 @@ export default function MiniGolf() {
       </div>
 
       {view && live && !loading && (
-        <Instruments party={party} view={view} touch={touch} register={register} onRail={(p) => gameRef.current?.input.railTo(p)} />
+        <Instruments party={party} view={view} touch={touch} register={register} onRail={(move) => gameRef.current?.input.railBy(move)} />
       )}
 
       {live && view?.stage === 'intro' && course && (
-        <div className="gf-intro" key={holeKey}>
-          <b>{view.list[view.hole] + 1}</b>
+        <div className={`gf-intro${moved ? ' later' : ''}`} key={`hole ${holeKey}`}>
+          <b>{first + 1}</b>
           <strong>{course}</strong>
           <span>標準桿 {view.pars[view.hole]}</span>
         </div>
       )}
+      {live && view?.stage === 'intro' && moved && <Chapter key={`half ${holeKey}`} world={want} from={view.stageMs} />}
       {live && big && (
-        <div className="gf-big" key={big.id} role="status">
+        <div className="gf-big" key={`big ${big.id}`} role="status">
           <strong>{big.title}</strong>
           <span>{big.sub}</span>
         </div>
       )}
       {live && note && (
-        <div className="gf-note" key={note.id} role="status">
+        <div className="gf-note" key={`note ${note.id}`} role="status">
           {note.text}
         </div>
       )}
       {watching && view && (
         <div className="gf-sign gf-watch">
           <button type="button" className="gf-icon" onClick={() => gameRef.current?.cycle(-1)} aria-label="看上一個人">
-            <Glyph d={BACK} />
+            <Glyph d={LEFT} />
           </button>
           <span>
             正在看 <strong>{seatName(party, focus)}</strong>
           </span>
           <button type="button" className="gf-icon flip" onClick={() => gameRef.current?.cycle(1)} aria-label="看下一個人">
-            <Glyph d={BACK} />
+            <Glyph d={LEFT} />
           </button>
         </div>
       )}
@@ -400,7 +407,7 @@ export default function MiniGolf() {
       {askClick && (
         <button type="button" className="gf-click" onClick={() => resume()}>
           <strong>點一下開始打</strong>
-          <span>移動滑鼠瞄準，按住左鍵往後拉，放開打出去</span>
+          <span>移動滑鼠瞄準，按住左鍵往後拉，放開打出去；拉的時候左右移也能調方向</span>
         </button>
       )}
 
@@ -486,7 +493,7 @@ export default function MiniGolf() {
       )}
       {loading && (
         <div className={`gf-loading${shown === null ? '' : ' swap'}`} role="status">
-          <strong>{mapOf(want).name}</strong>
+          <strong>{placeOf(want).name}</strong>
           <span>
             載入中 <b>{got}%</b>
           </span>
@@ -542,6 +549,19 @@ function Stage({
       onPointerUp={(e) => fingers.current.delete(e.pointerId)}
       onPointerCancel={(e) => fingers.current.delete(e.pointerId)}
     />
+  )
+}
+
+/** 走進後半場：新的地方叫什麼。`from`：這一段已經過了幾毫秒（中途重新整理的人） */
+function Chapter({ world, from }: { world: WorldId; from: number }) {
+  const [delay] = useState(from)
+  const { name, line } = placeOf(world)
+  return (
+    <div className="gf-chapter" role="status" style={{ animationDelay: `${-delay}ms` }}>
+      <span>後半場</span>
+      <strong>{name}</strong>
+      <p>{line}</p>
+    </div>
   )
 }
 

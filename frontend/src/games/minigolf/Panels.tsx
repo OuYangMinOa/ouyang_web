@@ -6,7 +6,7 @@ import type { QualitySetting } from './game'
 import { Scorecard } from './Hud'
 import { MAPS, mapOf } from './maps'
 import type { GParty } from './names'
-import type { GolfView, MapId } from './types'
+import { BACK, FAILED, FRONT, type GolfView, type MapId } from './types'
 
 const CARDS = import.meta.glob<string>('./maps/*/card.webp', { eager: true, query: '?url&no-inline', import: 'default' })
 
@@ -43,7 +43,18 @@ export function Options({ party }: { party: GParty }) {
               { value: 'off', label: '直接穿過' },
             ]}
           />
-          <Segmented label="打幾洞" value={o.holes} disabled={disabled} onChange={(holes) => set({ holes })} options={[3, 6, 9].map((n) => ({ value: n, label: `${n} 洞` }))} />
+          <Segmented
+            label="打幾洞"
+            value={o.holes}
+            disabled={disabled}
+            onChange={(holes) => set({ holes })}
+            options={[3, 6, FRONT, FRONT + BACK, BACK].map((n) => ({ value: n, label: n === BACK ? `後 ${n} 洞` : `${n} 洞` }))}
+          />
+          {(o.holes > FRONT || o.holes === BACK) && (
+            <p className="gf-back">
+              {o.holes === BACK ? '只打後半場' : `第 ${FRONT + 1} 洞開始換到`}「{mapOf(o.map).back.name}」，比較難。{mapOf(o.map).back.line}
+            </p>
+          )}
           <Segmented
             label="一洞最多"
             value={o.secs}
@@ -60,13 +71,13 @@ export function Options({ party }: { party: GParty }) {
 export function Controls({ touch }: { touch: boolean }) {
   const rows: [string, string][] = touch
     ? [
-        ['拖畫面', '轉視角，瞄準要打的方向'],
-        ['右邊的力道條', '按住往下拉蓄力，放開就打；推回最上面是取消'],
+        ['拖畫面', '轉視角，瞄準要打的方向；往上拖到底可以貼著地板看'],
+        ['右邊的力道條', '按住往下拉蓄力，左右移調整方向，放開就打；推回最上面是取消'],
         ['兩指縮放', '鏡頭遠近'],
       ]
     : [
-        ['移動滑鼠', '轉視角，瞄準要打的方向'],
-        ['按住左鍵往後拉', '蓄力，放開就打；推回去或按右鍵是取消'],
+        ['移動滑鼠', '轉視角，瞄準要打的方向；往上推到底可以貼著地板看'],
+        ['按住左鍵往後拉', '蓄力，左右移調整方向，放開就打；推回去或按右鍵是取消'],
         ['滾輪', '鏡頭遠近'],
         ['Tab', '看計分卡'],
         ['Enter', '聊天'],
@@ -91,7 +102,7 @@ export function Rules({ touch }: { touch: boolean }) {
       <summary>怎麼玩</summary>
       <Controls touch={touch} />
       <p>大家在同一洞同時打，不用等別人。球停下來才能打下一桿（在冰上或機關旁邊滾很久的話，慢下來就可以打），全部打完桿數最少的贏。</p>
-      <p>掉進水裡或飛出球道加一桿、回到原來的位置。打滿 10 桿或時間到還沒進洞，記 11 桿。</p>
+      <p>飛出球道或掉進水裡會回到原來的位置，不會多加一桿。打滿 {FAILED - 1} 桿或時間到還沒進洞，記 {FAILED} 桿。</p>
     </details>
   )
 }

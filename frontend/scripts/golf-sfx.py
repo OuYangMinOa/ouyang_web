@@ -34,6 +34,8 @@ WOOD = K.OGA + '100-CC0-wood-metal-SFX/'
 WET = K.OGA + '40-cc0-water-splash-slime-sfx/'
 LOOP = K.OGA + '30-cc0-sfx-loops/'
 CAN = K.OGA + 'Micro Pack - Small Can/Small Can - '
+MEOW = K.OGA + 'Micro Pack - Cat Meows/Cat Meows - Food Time '
+KNIFE = K.OGA + 'Micro Pack - Kitchen Knives/Big Knife - '
 RPG = K.OGA + 'kenney_rpgaudio/Audio/'
 STRUCK = K.VCSL + 'Idiophones/Struck Idiophones/'
 TRANH = K.VCSL + 'Chordophones/Zithers/Dan Tranh/'
@@ -44,6 +46,9 @@ STREAM = K.NPS + 'nri/avElement/nri-StreamMUWO.mp3'
 CRICKET = K.NPS + 'nri/avElement/nri-Cricket.mp3'
 OCEAN = K.NPS + 'nri/avElement/nri-OceanOlympicNP.mp3'
 GULL = 'https://www.nps.gov/nps-audiovideo/audiovideo/588a7add-3839-4eb9-86f1-66cfd867224a.mp3'
+DAWN = K.NPS + 'imr/avElement/yell-YELLDawnChorus.mp3'
+MUDPOT = K.NPS + 'imr/avElement/yell-FountainPaintPot.mp3'
+GEYSERS = [K.NPS + f'imr/avElement/yell-{n}.mp3' for n in ('VixenGeyser150313', 'SawmillGeyser2')]
 
 RECIPES = {}
 
@@ -579,6 +584,209 @@ def toys_toot(i, rng):
     """火車的汽笛"""
     x = cut(f"{WHISTLE}Train{('Med', 'Low')[i]}_Short-001.wav")
     return master(room(lp(x, 6500, 1), rng, 0.7, -15, 2600), 1.4, -20, tail=0.6, low=200)
+
+
+# ───────────────────────── 晨霧茶山（燈籠山城的後半場） ─────────────────────────
+
+
+@sound(1, loop=9, stereo=True)
+def terrace_air(i, rng):
+    """清晨的鳥叫，遠遠有水聲"""
+    a, b = cut(DAWN, 4, 14.6), cut(DAWN, 17, 27.6)
+    a, b = (hp(x / K.level(x, 3), 500) for x in (a, b))
+    w = cut(STREAM)
+    w = lp(np.tile(np.concatenate([w, speed(w, 0.9)]), 2)[: len(a)], 1100, 1)
+    w = w / K.level(w, 3)
+    x = loop(np.stack([a + 0.3 * b + 0.30 * w, b + 0.3 * a + 0.30 * w]), 9, 1.4)
+    return calm(x, -29)
+
+
+@sound(2)
+def terrace_tok(i, rng):
+    """竹筒倒完水，翻回來敲在石頭上：「叩——」"""
+    n = int(0.16 * SR)
+    t = np.arange(n) / SR
+    pipe = sum(a * np.sin(2 * np.pi * f * (1, 1.09)[i] * t) * np.exp(-t / d) for f, a, d in ((318, 0.05, 0.05), (655, 0.03, 0.034), (1120, 0.012, 0.018)))
+    pipe[0] += 1
+    x = mix(
+        (damp(speed(snap(cut(STRUCK + 'Woodblock/wood_click_mp.wav')), 0.5), 70), 0, 0),
+        (damp(speed(clave(i), 0.42), 60), 0, -3),
+        (damp(speed(chip(i), 0.5), 14), 0, -8),
+    )
+    x = K.conv(np.concatenate([x, np.zeros(n)]), pipe)
+    return master(room(lp(x, 5200, 1), rng, 1.3, -13, 2200), 1.6, -19, tail=1.0, low=120)
+
+
+@sound(2)
+def terrace_gulp(i, rng):
+    """大鯉魚把球吞下去，沉到水裡"""
+    x = mix(
+        (speed(cut(f'{PLOP}Viscous {i + 1}.wav'), 0.55), 0, 0),
+        (speed(cut(f'{PLOP}Airy {i + 2}.wav'), 0.5), 0.10, -2),
+        (speed(snap(cut(f'{WET}splash_{(5, 11)[i]:02d}.ogg')), 0.75), 0.30, -3),
+        (speed(cut(f'{WET}bubble_01.ogg'), 0.8), 0.62, -7),
+    )
+    return master(x, 1.7, -15, tail=0.7, low=70)
+
+
+# ───────────────────────── 火山島 ─────────────────────────
+
+
+@sound(1, loop=9, stereo=True)
+def volcano_air(i, rng):
+    """遠遠的海浪，底下是岩漿低低地冒泡"""
+    w = cut(OCEAN, 0.6)
+    a = np.concatenate([w, speed(w, 0.92)])[: int(10.6 * SR)]
+    b = np.concatenate([speed(w, 0.88), w])[: int(10.6 * SR)]
+    a, b = (lp(shelf(x / K.level(x, 3), 1600, -8), 3200, 1) for x in (a, b))
+    m = speed(cut(MUDPOT, 1, 9), 0.55)
+    m = lp(np.tile(m / K.level(m, 3), 2), 620, 1)
+    n = len(a)
+    m1, m2 = m[:n], m[int(3.1 * SR): int(3.1 * SR) + n]
+    k = min(len(m1), len(m2), n)
+    x = loop(np.stack([0.55 * a[:k] + 0.2 * b[:k] + 0.9 * m1[:k], 0.55 * b[:k] + 0.2 * a[:k] + 0.9 * m2[:k]]), 9, 1.2)
+    return calm(x, -28)
+
+
+@sound(2)
+def volcano_splash(i, rng):
+    """球掉進岩漿：悶悶地噗一聲，然後滋——地冒煙"""
+    steam = cut(GEYSERS[0], 2.0 + 1.5 * i, 4.4 + 1.5 * i)
+    steam = env(hp(steam / K.level(steam, 3), 1500), (0, -40), (0.06, -4), (0.22, 0), (0.8, -12), (1.8, -44))
+    x = mix((speed(cut(f'{PLOP}Viscous {i + 1}.wav'), 0.42), 0, 0), (lp(speed(snap(cut(f'{WET}splash_{(5, 11)[i]:02d}.ogg')), 0.5), 1500), 0.02, -4), (steam, 0.08, -9))
+    return master(x, 2.0, -15, tail=0.9, low=60)
+
+
+@sound(2)
+def volcano_spout(i, rng):
+    """間歇泉噴出來：轟地一聲，水和蒸氣往上衝"""
+    g = cut(GEYSERS[i], 3.0, 6.0)
+    g = g / K.level(g, 3)
+    rush = env(hp(g, 160), (0, -24), (0.10, 0), (0.9, -4), (2.2, -42))
+    low = env(lp(speed(g, 0.45), 260), (0, -10), (0.05, 0), (0.5, -10), (1.1, -40))
+    fall = speed(snap(cut(f'{WET}splash_{(14, 2)[i]:02d}.ogg')), 0.75)
+    return master(mix((rush, 0, 0), (low, 0, -3), (fall, 1.05, -10)), 2.4, -15, tail=0.9, low=70)
+
+
+@sound(2)
+def volcano_gnash(i, rng):
+    """石像的牙齒合起來：石頭磨一下、咚"""
+    a = damp(speed(stone(i, rng), 0.42), 150)
+    b = damp(speed(stone(i + 1, rng), 0.6), 90)
+    x = mix((lp(a, 2600, 1), 0.05, 0), (lp(b, 3400, 1), 0.0, -6), (lp(speed(thunk(i, rng), 0.6), 900), 0.05, -5))
+    return master(room(x, rng, 1.0, -15, 1600), 1.3, -20, tail=0.8, low=70)
+
+
+@sound(2)
+def volcano_snap(i, rng):
+    """恐龍骨頭的下巴合起來：喀啦"""
+    x = mix(
+        (damp(speed(clave(i), 0.5), 45), 0.05, 0),
+        (damp(speed(snap(cut(STRUCK + 'Woodblock/wood_click_mp.wav')), 0.62), 60), 0.05, -2),
+        (damp(speed(chip(i), 0.62), 18), 0.0, -8), (damp(speed(chip(i + 1), 0.7), 16), 0.10, -9), (damp(speed(chip(i + 2), 0.66), 14), 0.17, -14),
+    )
+    return master(room(lp(x, 5200, 1), rng, 0.9, -16, 2600), 1.1, -20, tail=0.6, low=110)
+
+
+@sound(1)
+def volcano_boom(i, rng):
+    """火山爆發：很低的一聲巨響，岩漿嘩地噴上天，石頭劈哩啪啦掉下來"""
+    a = snap(cut(K.CANNON, 0.1, 2.4))
+    g = cut(GEYSERS[1], 3.0, 7.0)
+    g = env(lp(speed(g / K.level(g, 3), 0.55), 2400, 1), (0, -20), (0.18, 0), (1.6, -5), (4.0, -42))
+    rocks = [(damp(speed(stone(k % 4, rng), 0.7 + 0.12 * (k % 3)), 60), 1.5 + 0.17 * k + 0.09 * (k % 4), -15 - 0.8 * k) for k in range(9)]
+    x = mix((lp(speed(a, 0.55), 1800, 1), 0, 0), (lp(speed(a, 0.8), 3200, 1), 0.28, -6), (g, 0.05, -4), *rocks)
+    return master(room(x, rng, 2.0, -11, 1300), 4.2, -12, tail=1.8, low=36)
+
+
+# ───────────────────────── 大廚房 ─────────────────────────
+
+
+@sound(1, loop=9, stereo=True)
+def kitchen_air(i, rng):
+    """早上的廚房：窗外悶悶的鳥叫，冰箱嗡嗡的，牆上的時鐘一秒一下"""
+    a, b = cut(DAWN, 6, 16.6), cut(DAWN, 20, 30.6)
+    a, b = (lp(hp(x / K.level(x, 3), 600), 3000, 1) for x in (a, b))
+    n = min(len(a), len(b))
+    hum = lp(hp(cut(f'{SFX2}loop_machine_02.ogg'), 60), 260, 1)
+    hum = np.tile(hum / K.level(hum, 1), 1 + n // len(hum))[:n]
+    left, right = a[:n] + 0.3 * b[:n] + 0.28 * hum, 0.5 * b[:n] + 0.3 * a[:n] + 0.28 * hum
+    tick = damp(lp(speed(snap(cut(STRUCK + 'Woodblock/wood_click_mp.wav')), 1.75), 6000, 1), 14)
+    tick = tick / np.abs(tick).max()
+    for k in range(11):
+        at = int((0.3 + k) * SR)
+        t = tick[: max(0, n - at)] * (0.60 + 0.04 * rng.normal())
+        left[at: at + len(t)] += t * 0.35
+        right[at: at + len(t)] += t * 0.8
+    return calm(loop(np.stack([left, right]), 9, 0.6), -31)
+
+
+@sound(1, loop=4)
+def kitchen_stream(i, rng):
+    """平底鍋裡的油滋滋響，偶爾爆一下"""
+    n = int(5.2 * SR)
+    w = cut(STREAM)
+    w = hp(np.tile(np.concatenate([w, speed(w, 1.13)]), 3)[:n], 2600)
+    c = hp(cut(K.CRACKLE, 3, 3 + 5.2)[:n], 1400)
+    k = min(len(w), len(c))
+    c = np.tanh(c / K.level(c, 3) * 0.5) * 2         # 太尖的爆聲壓下來
+    x = lp(0.6 * w[:k] / K.level(w, 3) + 0.8 * c[:k], 9500, 1)
+    return K.steady(loop(x, 4, 0.6), -26)
+
+
+@sound(2)
+def kitchen_chop(i, rng):
+    """菜刀剁在砧板上：刀子「鏘」一下，木板「咚」"""
+    x = mix(
+        (damp(speed(snap(cut(f'{KNIFE}Tap {1 + i}.wav')), (0.92, 0.97)[i]), 130), 0.004, -5),
+        (damp(speed(snap(cut(f'{HIT}impactPlank_medium_00{i}.ogg')), 0.92), 130), 0, 0),
+        (damp(speed(snap(cut(f'{WOOD}wood_hit_0{(5, 7)[i]}.ogg')), 0.7), 110), 0, -2),
+    )
+    return master(room(x, rng, 0.6, -17, 2600), 0.9, -17, tail=0.5, low=70)
+
+
+@sound(2)
+def kitchen_pop(i, rng):
+    """吐司跳起來：機器「喀鏘」彈上來"""
+    a = cut(f'{SHOP}Toaster {(1, 4)[i]}.wav')
+    x = mix(
+        (lp(snap(a[int((0.04, 0.05)[i] * SR):]), 9000, 1), 0, 0),
+        (damp(snap(cut(f'{SFX}spring_0{(1, 2)[i]}.ogg')), 160), 0.01, -9),
+        (damp(speed(snap(cut(f'{HIT}impactTin_medium_00{i}.ogg')), 0.75), 90), 0, -5),
+    )
+    return master(room(x, rng, 0.6, -18, 3200), 1.1, -17, tail=0.6, low=90)
+
+
+@sound(2)
+def kitchen_flip(i, rng):
+    """鍋鏟：刮過鍋底，「呼」地翻起來"""
+    scrape = env(speed(cut(f'{KNIFE}Scrape {(4, 1)[i]}.wav', (0.30, 0.32)[i], (0.72, 0.60)[i]), 0.72), (0, -24), (0.12, 0), (0.34, -8), (0.6, -40))
+    x = mix(
+        (lp(scrape, 6500, 1), 0, -3),
+        (damp(speed(snap(cut(f'{RPG}metalPot{1 + i}.ogg')), 0.8), 170), 0.22, -4),
+        (env(lp(speed(cut(f'{SFX2}air_0{2 + i}.ogg'), 0.8), 4200, 1), (0, -20), (0.12, 0), (0.5, -28)), 0.20, -2),
+    )
+    return master(room(x, rng, 0.6, -18, 2600), 1.1, -20, tail=0.6, low=90)
+
+
+@sound(3)
+def kitchen_meow(i, rng):
+    """窗邊那隻貓"""
+    x = speed(cut(f'{MEOW}{(5, 10, 3)[i]}.wav'), 0.94)
+    return master(room(lp(hp(x, 180), 7000, 1), rng, 0.9, -14, 2600), len(x) / SR + 0.5, -21, tail=0.6, low=160)
+
+
+@sound(1)
+def kitchen_party(i, rng):
+    """生日快樂：好幾個拉炮一起響，彩帶嘩啦啦掉下來，貓也叫一聲"""
+    pop, rain = cut(K.KIT + 'celebration/celebration-popper.wav'), cut(K.KIT + 'celebration/celebration-confetti.wav')
+    pop = snap(pop)
+    x = mix(
+        (pop, 0, 0), (speed(pop, 0.86), 0.17, -2), (speed(pop, 1.14), 0.31, -4), (speed(pop, 0.95), 0.78, -5),
+        (rain / K.level(rain) * K.level(pop), 0.12, -8), (speed(rain, 0.9) / K.level(rain) * K.level(pop), 0.7, -11),
+        (speed(cut(f'{MEOW}10.wav'), 0.94) * K.level(pop), 1.75, -4),
+    )
+    return master(room(x, rng, 1.0, -13, 2600), 3.6, -15, tail=1.2, low=70)
 
 
 # ───────────────────────── 輸出 ─────────────────────────

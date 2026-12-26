@@ -1,10 +1,17 @@
 import type { PartyTypes } from '../shared/useParty'
 
 export type MapId = 'frost' | 'lantern' | 'pirate' | 'toys'
+/** 場景（`maps/` 底下的資料夾）：每張地圖有前後半場兩個 */
+export type WorldId = MapId | 'aurora' | 'terrace' | 'volcano' | 'kitchen'
+
+/** 前半場幾洞，第 10 洞開始是後半場（後端 `minigolf/maps.rs` 的 FRONT） */
+export const FRONT = 9
+/** 後半場幾洞；選項的洞數選這個就是只打後半場 */
+export const BACK = 5
 
 export interface GolfOptions {
   map: MapId
-  /** 打幾洞 */
+  /** 打幾洞；`BACK` 是只打後半場 */
   holes: number
   /** 一洞最多幾秒 */
   secs: number
@@ -62,11 +69,11 @@ export interface GolfParty extends PartyTypes {
     | { type: 'shoot'; id: number; tick: number; yaw: number; power: number }
     | { type: 'ping'; t: number }
     | { type: 'ready' }
-  event: { type: 'pong'; t: number; clock: number } | { type: 'penalty'; seat: number; why: 'water' | 'out' }
+  event: { type: 'pong'; t: number; clock: number }
 }
 
 /** 沒進洞記幾桿 */
-export const FAILED = 11
+export const FAILED = 14
 
 /** 這一洞打得怎樣 */
 export function verdict(strokes: number, par: number): string {
