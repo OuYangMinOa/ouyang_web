@@ -268,11 +268,19 @@ class Hole:
         """架空的球道：底板和側面。`under` 是（材質, 厚度）"""
         layer, thick = under
         g = st.rings
-        lo = g[:, [0, -1]].copy()
+        rim = g[:, [0, -1]].copy()
+        # 歪著的半管：管壁中段比邊緣還外面，側板要讓到它外面，不然會切進管子裡（冰面被擋住光，變成一格一格的黑影）
+        way = rim[:, 1, :2] - rim[:, 0, :2]
+        wide = np.linalg.norm(way, axis=1)
+        way = way / wide[:, None]
+        u = ((g[..., :2] - rim[:, :1, :2]) * way[:, None]).sum(-1)
+        for k, far in enumerate((u.min(1), u.max(1) - wide)):
+            if np.abs(far).max() > 0.003:
+                rim[:, k, :2] += (far + np.sign(far) * 0.012 * smooth(0, 0.01, np.abs(far)))[:, None] * way
+        lo = rim.copy()
         lo[..., 2] = g[..., 2].min(1)[:, None] - thick      # 翹起來的邊下面一樣包到底
-        a, b = g[:, 0], g[:, -1]
         r = len(g)
-        p = np.concatenate([a, lo[:, 0], lo[:, 1], b])
+        p = np.concatenate([rim[:, 0], lo[:, 0], lo[:, 1], rim[:, 1]])
         q = np.arange(r - 1)
         f = np.concatenate([np.column_stack([q + r * k, q + 1 + r * k, q + 1 + r * (k + 1), q + r * (k + 1)]) for k in range(3)])
         part = kit.mesh(p, f, layer, 50)
@@ -282,7 +290,8 @@ class Hole:
         if (((part.p - centre[near] + V(0, 0, thick * 0.4)) * part.n).sum(-1) < 0).mean() > 0.5:
             part.f, part.n = part.f[:, ::-1], -part.n
         self.show.append(part.paint(0.8))
-        self.solid.add(p, f[:, ::-1], 'wood')
+        # 朝外：從外面掉下來的球不會鑽進底板和球道中間。側面裡外都要：貼著半管外緣滾的球靠它擋著
+        self.solid.add(p, np.concatenate([f, f[:r - 1, ::-1], f[2 * (r - 1):, ::-1]]), 'wood')
 
     def skin(self, p, f, mat, lm, chart_id, edge, tint, snow, uv, look=None):
         """球道表面的樣子。`look`：看起來是別種材質（結霜的木槽：滾起來像冰、看起來是木頭）；'none'：自己另外畫"""
@@ -310,8 +319,8 @@ class Hole:
 
     # ── 果嶺、廣場 ──
     def patch(self, shape, z=0.0, mat='turf', gates=(), cup=None, edge='stone', holes=(), fillet=0.5, grid=None, ground=True, tint=None,
-              snow=0.75, reach=1.2, hole_edge=None, yaw=0.0, look=None, clear=0.6):
-        """一塊輪廓（shapely 的形狀）。`gates`：接上來的長條的頭或尾（那一圈點）；`z`：高度，或 (x, y) 的函數；`cup`：洞口 (x, y)；`clear`：接頭兩旁往外多少公尺不能有這一塊的東西"""
+              snow=0.75, reach=1.2, hole_edge=None, yaw=0.0, look=None, clear=0.6, dots=None):
+        """一塊輪廓（shapely 的形狀）。`gates`：接上來的長條的頭或尾（那一圈點）；`z`：高度，或 (x, y) 的函數；`cup`：洞口 (x, y)；`dots`：裡面另外要取的點；`clear`：接頭兩旁往外多少公尺不能有這一塊的東西"""
         import mathutils.geometry as mg
         zf = z if callable(z) else lambda x, y: np.full(np.shape(x), float(z))
         gates = [np.asarray(g, float) for g in gates]
@@ -419,6 +428,11 @@ class Hole:
             gx = gx + (np.arange(gx.shape[0]) % 2)[:, None] * grid / 2
             keep = shapely.contains_xy(body.buffer(-0.45), gx, gy)
             inner += list(zip(gx[keep], gy[keep]))
+        if dots is not None:
+            # 地上有小東西的地方另外指定要取哪些點，格子太粗會變成一個一個尖尖的缺口
+            dots = np.asarray(dots, float)
+            near = shapely.distance(shapely.points(np.array(inner)), shapely.MultiPoint(dots)) < 0.12
+            inner = [q for q, n in zip(inner, near) if not n] + [tuple(q) for q in dots[shapely.contains_xy(body.buffer(-0.12), dots[:, 0], dots[:, 1])]]
         if cup is not None:
             cup = np.asarray(cup, float)
             a = np.arange(28) / 28 * 2 * np.pi

@@ -199,8 +199,8 @@ def timber(hole, path, out, up, ring, high=0.27, thick=0.24, skirt=0.2, snow=0.6
         snowcap(hole, path, out, up, high, thick, seed, snow, 0.07)
 
 
-def ice(hole, path, out, up, ring, high=0.34, thick=0.4, skirt=0.5, tint='#ffffff'):
-    """冰的邊：圓潤的一整條，上面結霜"""
+def ice(hole, path, out, up, ring, high=0.34, thick=0.4, skirt=0.5, tint='#ffffff', ends=False):
+    """冰的邊：圓潤的一整條，上面結霜。`ends`：兩頭的斷面看得到，要封起來"""
     seed = _seed(path)
     hole.curb_solid(path, out, up, ring, high, thick, skirt, 'curb')
     s, at = _walk(path)
@@ -221,6 +221,19 @@ def ice(hole, path, out, up, ring, high=0.34, thick=0.4, skirt=0.5, tint='#fffff
         back = np.tile(prof[:, 0] > 0.8, b - a)
         sub.mix[back] = np.maximum(sub.mix[back], kit.smooth(-0.45, 0.0, kit.N0(sub.p[back] + 31.0, 0.55, 2)))
         hole.show.append(lm(sub, b - a, 1.1))
+    if ends and not ring:
+        for q, way in ((g[0], p[0] - p[1]), (g[-1], p[-1] - p[-2])):
+            hole.show.append(lid(q, way, 'ice', hexa(tint)))
+
+
+def lid(q, way, layer, tint=1.0):
+    """把一個斷面封起來：`q` 是斷面的輪廓，`way` 是朝外的方向"""
+    m = len(q)
+    p = np.vstack([q, q.mean(0)[None]])
+    f = np.column_stack([np.arange(m), np.r_[np.arange(1, m), 0], np.full(m, m)])
+    if (np.cross(p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]]).sum(0) * way).sum() < 0:
+        f = f[:, ::-1]
+    return kit.mesh(p, f, layer, 180.0, tint).on_vertices()
 
 
 def fit(part, p, o, u, high):
