@@ -615,6 +615,17 @@ export const TOOLS: ToolInfo[] = [
     added: '2026-12-22',
   },
   {
+    id: 'fake-ai',
+    name: '假 AI 對話',
+    icon: '🤖',
+    blurb: '長得跟 ChatGPT、Claude、Gemini 一樣的聊天畫面，但 AI 的回覆是你打的。可以重播、存成圖片，或先寫好拿給朋友問',
+    tags: ['ChatGPT', 'Claude', 'Gemini'],
+    category: '惡搞',
+    component: lazyPage(() => import('./fake-ai')),
+    keywords: '假對話 聊天紀錄 截圖 產生器 模擬 gpt openai anthropic google 人工智慧 迷因 梗圖 整人 重播 chatbot 對話框',
+    added: '2026-12-28',
+  },
+  {
     id: 'elder-image',
     name: '長輩圖產生器',
     icon: '🪷',

@@ -1792,6 +1792,190 @@
   color-scheme: dark;
 }
 
+/* ---- 小工具「假 AI 對話」：照三家自己的配色，畫面自己有亮色深色的開關，不跟著網站的主題和風格 ----
+   side 是側邊欄，soft 是圖示和次要的字，faint 是提示和小字，mine 是使用者的泡泡，box 是輸入框（edge 是框線、lift 是影子），
+   home 是首頁的底色（沒寫就跟 bg 一樣），key 是送出鈕，chip 是首頁的按鈕，code、tick 是程式碼區塊和行內程式碼，mark 是標誌，face 是大頭貼，glow 是 Gemini App 的光暈 */
+.bot-sham {
+  --bot-on-key: #ffffff;
+  --bot-on-face: #ffffff;
+  --bot-hover: rgb(0 0 0 / 0.06);
+  --bot-round: #ffffff;
+  --bot-round-edge: rgb(0 0 0 / 0.05);
+  --bot-round-lift: 0 4px 18px rgb(0 0 0 / 0.1);
+  --bot-star-blue: #3186ff;
+  --bot-star-green: #08b962;
+  --bot-star-red: #f94543;
+  --bot-star-yellow: #fabc12;
+  --bot-star-deep: #346bf1;
+  --bot-star-sky: #4e9dff;
+  --bot-glow-1: #a0ecbc;
+  --bot-glow-2: #9ce8d2;
+  --bot-glow-3: #a8d5fd;
+}
+.bot-sham[data-tone='dark'] {
+  --bot-hover: rgb(255 255 255 / 0.1);
+  --bot-round: #1b1c1e;
+  --bot-round-edge: rgb(255 255 255 / 0.12);
+  --bot-round-lift: none;
+  --bot-glow-1: #0d5b3a;
+  --bot-glow-2: #0c4f57;
+  --bot-glow-3: #123f7a;
+}
+.bot-sham[data-brand='gpt'][data-tone='light'] {
+  --bot-bg: #ffffff;
+  --bot-side: #ffffff;
+  --bot-line: #ededed;
+  --bot-text: #0d0d0d;
+  --bot-soft: #5d5d5d;
+  --bot-faint: #8f8f8f;
+  --bot-mine: #f4f4f4;
+  --bot-box: #ffffff;
+  --bot-box-edge: rgb(13 13 13 / 0.2);
+  --bot-box-lift: 0 4px 80px 8px rgb(0 0 0 / 0.04), 0 4px 6px rgb(0 0 0 / 0.04);
+  --bot-key: #0285ff;
+  --bot-chip: transparent;
+  --bot-chip-edge: #e5e5e5;
+  --bot-code: #f9f9f9;
+  --bot-code-edge: transparent;
+  --bot-tick: #ececec;
+  --bot-tick-text: #0d0d0d;
+  --bot-link: #2964aa;
+  --bot-mark: #0d0d0d;
+  --bot-face: #1ba088;
+}
+.bot-sham[data-brand='gpt'][data-tone='dark'] {
+  --bot-bg: #212121;
+  --bot-side: #212121;
+  --bot-line: #2f2f2f;
+  --bot-text: #f3f3f3;
+  --bot-soft: #cdcdcd;
+  --bot-faint: #afafaf;
+  --bot-mine: #303030;
+  --bot-box: #303030;
+  --bot-box-edge: rgb(255 255 255 / 0.05);
+  --bot-box-lift: none;
+  --bot-key: #0285ff;
+  --bot-chip: transparent;
+  --bot-chip-edge: #414141;
+  --bot-code: #171717;
+  --bot-code-edge: transparent;
+  --bot-tick: #424242;
+  --bot-tick-text: #f3f3f3;
+  --bot-link: #7ab7ff;
+  --bot-mark: #f3f3f3;
+  --bot-face: #1ba088;
+}
+.bot-sham[data-brand='claude'][data-tone='light'] {
+  --bot-bg: #f9f9f7;
+  --bot-side: #f8f8f6;
+  --bot-line: #dededb;
+  --bot-text: #1f1f1e;
+  --bot-soft: #5f5e5a;
+  --bot-faint: #7b7a75;
+  --bot-mine: #efeeeb;
+  --bot-box: #ffffff;
+  --bot-box-edge: rgb(31 30 29 / 0.16);
+  --bot-box-lift: 0 4px 20px rgb(0 0 0 / 0.04);
+  --bot-key: #c6613f;
+  --bot-chip: transparent;
+  --bot-chip-edge: rgb(31 30 29 / 0.16);
+  --bot-code: #ffffff;
+  --bot-code-edge: rgb(31 30 29 / 0.12);
+  --bot-tick: #f1f0ed;
+  --bot-tick-text: #8a2423;
+  --bot-link: #1f1f1e;
+  --bot-mark: #d97757;
+  --bot-face: #373735;
+  --bot-on-face: #f9f9f7;
+}
+.bot-sham[data-brand='claude'][data-tone='dark'] {
+  --bot-bg: #191919;
+  --bot-side: #1f1f1f;
+  --bot-line: #2e2e2d;
+  --bot-text: #f5f4f0;
+  --bot-soft: #b4b3ad;
+  --bot-faint: #8c8b86;
+  --bot-mine: #2c2c2b;
+  --bot-box: #303030;
+  --bot-box-edge: #3e3e3d;
+  --bot-box-lift: none;
+  --bot-key: #c6613f;
+  --bot-chip: transparent;
+  --bot-chip-edge: #3e3e3d;
+  --bot-code: #222221;
+  --bot-code-edge: #353534;
+  --bot-tick: #2c2c2b;
+  --bot-tick-text: #f0a39b;
+  --bot-link: #f5f4f0;
+  --bot-mark: #d97757;
+  --bot-face: #e4e3dd;
+  --bot-on-face: #262625;
+}
+.bot-sham[data-brand='gemini'][data-tone='light'] {
+  --bot-bg: #ffffff;
+  --bot-side: #f0f4f9;
+  --bot-line: transparent;
+  --bot-text: #1f1f1f;
+  --bot-soft: #444746;
+  --bot-faint: #5f6368;
+  --bot-mine: #e9eef6;
+  --bot-box: #ffffff;
+  --bot-box-edge: #dde3ea;
+  --bot-box-lift: 0 2px 10px -2px rgb(0 0 0 / 0.14);
+  --bot-key: #d3e3fd;
+  --bot-on-key: #0b57d0;
+  --bot-chip: #f0f4f9;
+  --bot-chip-edge: transparent;
+  --bot-code: #f0f4f9;
+  --bot-code-edge: transparent;
+  --bot-tick: #e9eef6;
+  --bot-tick-text: #1f1f1f;
+  --bot-link: #0b57d0;
+  --bot-mark: #3186ff;
+  --bot-face: #0b57d0;
+}
+.bot-sham[data-brand='gemini'][data-tone='dark'] {
+  --bot-bg: #131314;
+  --bot-home: #000000;
+  --bot-side: #1e1f20;
+  --bot-line: transparent;
+  --bot-text: #e3e3e3;
+  --bot-soft: #c4c7c5;
+  --bot-faint: #a2a9b0;
+  --bot-mine: #282a2c;
+  --bot-box: #1e1f20;
+  --bot-box-edge: transparent;
+  --bot-box-lift: none;
+  --bot-key: #1f3760;
+  --bot-on-key: #a8c7fa;
+  --bot-chip: #0e0e10;
+  --bot-chip-edge: transparent;
+  --bot-code: #1e1f20;
+  --bot-code-edge: transparent;
+  --bot-tick: #282a2c;
+  --bot-tick-text: #e3e3e3;
+  --bot-link: #a8c7fa;
+  --bot-mark: #3186ff;
+  --bot-face: #35548f;
+}
+/* 手機的 App 有幾個顏色跟網頁不一樣 */
+.bot-sham[data-form='phone']:is([data-brand='gpt'], [data-brand='gemini'])[data-tone='dark'] {
+  --bot-bg: #000000;
+}
+.bot-sham[data-form='phone'][data-tone='light'] {
+  --bot-box-edge: rgb(0 0 0 / 0.06);
+  --bot-box-lift: 0 4px 22px rgb(0 0 0 / 0.1);
+}
+.bot-sham[data-form='phone'][data-brand='gemini'][data-tone='light'] {
+  --bot-mine: #f0f1f3;
+  --bot-key: #9fcdfb;
+  --bot-on-key: #0d1b2a;
+}
+.bot-sham[data-form='phone'][data-brand='gemini'][data-tone='dark'] {
+  --bot-box: #131415;
+  --bot-box-edge: #2c2d2f;
+}
+
 body {
   margin: 0;
   background: var(--bg);
