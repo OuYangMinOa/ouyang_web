@@ -18,7 +18,10 @@ export function MapPick({ value, onChange, disabled }: { value: MapId; onChange:
         {MAPS.map((m) => (
           <button key={m.id} type="button" role="radio" aria-checked={m.id === value} className={`gf-map${m.id === value ? ' on' : ''}`} disabled={disabled} onClick={() => onChange(m.id)}>
             <img src={CARDS[`./maps/${m.id}/card.webp`]} alt="" width={560} height={350} />
-            <strong>{m.name}</strong>
+            <strong>
+              {m.name}
+              {m.hard && <em>較難</em>}
+            </strong>
           </button>
         ))}
       </div>
@@ -52,7 +55,7 @@ export function Options({ party }: { party: GParty }) {
           />
           {(o.holes > FRONT || o.holes === BACK) && (
             <p className="gf-back">
-              {o.holes === BACK ? '只打後半場' : `第 ${FRONT + 1} 洞開始換到`}「{mapOf(o.map).back.name}」，比較難。{mapOf(o.map).back.line}
+              {o.holes === BACK ? '只打後半場' : `第 ${FRONT + 1} 洞開始換到`}「{mapOf(o.map).back.name}」，{mapOf(o.map).hard ? '又更難' : '比較難'}。{mapOf(o.map).back.line}
             </p>
           )}
           <Segmented

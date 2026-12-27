@@ -385,6 +385,17 @@ impl Sim {
         }
     }
 
+    /// 現在往哪邊掉：重力加上球所在的重力區（鏡頭要知道哪一邊是下面）
+    pub fn pull(&self, seat: usize) -> V3 {
+        let (p, t) = (self.balls[seat].pos, f64::from(self.tick) * DT);
+        let zones = self.hole.zones.iter().filter(|z| z.on(t) && z.holds(p));
+        zones.fold(v3(0.0, -GRAVITY, 0.0), |sum, z| match z.kind {
+            ZoneKind::Field => sum + z.push,
+            ZoneKind::Well => sum + z.pull(p),
+            _ => sum,
+        })
+    }
+
     /// 停在不會動的地方（不是停在車上、也不在風裡）
     pub fn settled(&self, seat: usize) -> bool {
         let b = &self.balls[seat];
@@ -515,7 +526,11 @@ impl Sim {
         }
         if b.rest == REST {
             self.say(What::Rest, seat, b.on, 0.0, b.pos);
-        } else if b.rest < REST && b.dwell >= STUCK_FOR && b.out == 0 {
+        } else if b.rest < REST
+            && b.dwell >= STUCK_FOR
+            && b.out == 0
+            && !hole.zones.iter().any(|z| z.fickle() && z.holds(b.pos))
+        {
             if b.dwell == STUCK_FOR {
                 if firm {
                     b.settle();
@@ -526,7 +541,8 @@ impl Sim {
             b.vel = V3::ZERO;
         }
         let speed = b.vel.len();
-        let quick = if b.slow < SLOW_FOR { speed > SLOW || b.on == AIR } else { speed > 2.0 * SLOW };
+        // 倒掛在天花板上的不算慢：等它自己掉下來再打
+        let quick = if b.slow < SLOW_FOR { speed > SLOW || b.on == AIR || b.up.y < 0.0 } else { speed > 2.0 * SLOW };
         b.slow = if b.timer < WAITED || b.out > 0 || quick { 0 } else { (b.slow + 1).min(SLOW_FOR) };
         let p = b.pos;
         let gone = p.x < hole.lo.x
@@ -776,6 +792,8 @@ impl Sim {
                         }
                     }
                 }
+                ZoneKind::Field => *force += z.push,
+                ZoneKind::Well => *force += z.pull(b.pos),
                 ZoneKind::Carry => {
                     if b.skip as usize != i + 1 {
                         b.phase = Phase::Ride;
@@ -853,7 +871,7 @@ fn inside(p: V3, lo: V3, hi: V3) -> bool {
 
 /// 停在這裡的球不會被機關或風碰到
 fn calm(hole: &Hole, p: V3) -> bool {
-    !hole.movers.iter().any(|m| inside(p, m.lo, m.hi)) && !hole.zones.iter().any(|z| z.holds(p))
+    !hole.movers.iter().any(|m| inside(p, m.lo, m.hi)) && !hole.zones.iter().any(|z| z.stirs() && z.holds(p))
 }
 
 /// 有沒有機關剛掃過、或是馬上要掃過放在 `p` 的球（第 `t` 秒的前半秒到後一秒多）

@@ -743,8 +743,21 @@ button.gf-map img {
   object-fit: cover;
 }
 button.gf-map strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   padding: 7px 11px 8px;
   font-size: 15px;
+}
+button.gf-map em {
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1.4;
+  opacity: 0.75;
 }
 button.gf-map.on {
   border-color: var(--golf-sign);
@@ -1042,6 +1055,10 @@ button.gf-map:disabled:not(.on) {
   }
   .gf-side .gf-panel {
     width: 100%;
+  }
+  /* 六張地圖疊三排：照片扁一點，「自己打」才不用往下捲 */
+  button.gf-map img {
+    aspect-ratio: 2 / 1;
   }
   .gf-keys > div {
     grid-template-columns: 7em 1fr;

@@ -22,8 +22,11 @@ const THICK = 1.4
 /** 牆擋在球後面，往前靠會靠到原本距離的幾成以內：乾脆不靠，隔著牆看；讓開到幾成以上才又靠回來 */
 const SQUEEZE = { in: 0.55, out: 0.7 }
 const FOV = 58
+/** 球在天花板上滾：鏡頭降到球下面往上看，仰角是平常俯角的幾成、至少多斜；`pace`：翻多快 */
+const BELOW = { tilt: 0.55, least: 0.12, pace: 4.5 }
 
 type Blocked = (a: Vector3, b: Vector3) => number
+const CLEAR: Blocked = () => 2
 
 export class Rig {
   yaw = 0
@@ -46,6 +49,9 @@ export class Rig {
   private rise = 0
   /** 其中走得上去的坡佔多少（不算牆外的平台） */
   private slope = 0
+  /** 重力反過來：鏡頭翻到球的下面幾成 */
+  private flip = 0
+  private turn = 0
   /** 開場飛行：0～1，1 是到了 */
   private flight: { path: Vector3[]; look: Vector3[]; time: number; long: number } | null = null
   readonly at = new Vector3()
@@ -66,6 +72,8 @@ export class Rig {
     this.near = this.dist
     this.rise = 0
     this.slope = 0
+    this.flip = 0
+    this.turn = 0
   }
 
   /** 打出去的那一下 */
@@ -85,6 +93,11 @@ export class Rig {
   /** 窗開多高（0～1）：貼著地板又沒被擋住就不用開，路都在球的旁邊，不在上面 */
   get tall(): number {
     return 1 - this.low * (1 - this.hidden)
+  }
+
+  /** 正從下面看著天花板上的球：不用在牆上開窗 */
+  get below(): boolean {
+    return this.flip > 0.02
   }
 
   get flying() {
@@ -202,9 +215,10 @@ export class Rig {
 
   /**
    * `target`：跟著誰；`blocked(a, b)`：從 a 看到 b 被擋在幾成的地方（沒擋到大於 1）；
-   * `charge`：正在蓄多大的力；`loose`：跟得很鬆（球在地底下，跟的是它上面的地面）；`back`：退遠幾倍
+   * `charge`：正在蓄多大的力；`loose`：跟得很鬆（球在地底下，跟的是它上面的地面）；`back`：退遠幾倍；
+   * `rises`：重力反過來，球往天花板掉
    */
-  update(camera: PerspectiveCamera, target: Vector3, dt: number, charge: number, blocked: Blocked, loose = false, back = 1) {
+  update(camera: PerspectiveCamera, target: Vector3, dt: number, charge: number, blocked: Blocked, { loose = false, back = 1, rises = false } = {}) {
     // 跟著球：水平緊、上下鬆，球彈跳時畫面才不會跟著抖
     const k = 1 - Math.exp(-dt * (loose ? 5 : 16))
     const ky = 1 - Math.exp(-dt * (loose ? 3 : 9))
@@ -214,6 +228,15 @@ export class Rig {
     this.pull += (charge - this.pull) * (1 - Math.exp(-dt * 10))
     this.kick *= Math.exp(-dt * 5)
 
+    // 一開始慢慢翻：球往上（往下）掉了一段，鏡頭才到另一邊
+    const goal = rises ? 1 : 0
+    const push = (this.turn + BELOW.pace * (this.flip - goal)) * dt
+    const calm = Math.exp(-BELOW.pace * dt)
+    this.flip = goal + (this.flip - goal + push) * calm
+    this.turn = (this.turn - BELOW.pace * push) * calm
+    // 翻過來的時候天花板就在球和鏡頭中間，不能當成牆
+    const real = blocked
+    if (this.below) blocked = CLEAR
     this.back += (back - this.back) * (1 - Math.exp(-dt * 2.6))
     const want = this.dist * (1 + this.pull * 0.1) * this.back
     const floor = this.focus.y - RADIUS
@@ -244,6 +267,16 @@ export class Rig {
     const rise = (this.ground(blocked, floor, target.y, wall < 1) - this.rise) * (1 - Math.exp(-dt * 12 - run * 4))
     this.rise += clamp(rise, -dt * 2 - run, dt * 2.6 + run)
     this.at.y = Math.max(this.at.y, floor + this.rise + LOW)
+    if (this.flip > 0.001) {
+      const k = smoothstep(this.flip, 0, 1)
+      this.at.y = lerp(this.at.y, this.focus.y - 0.22 - Math.max(BELOW.least, Math.sin(this.pitch) * BELOW.tilt) * this.near, k)
+      this.to.y = lerp(this.to.y, this.focus.y - 0.1, k)
+      // 翻上翻下的途中也待在天花板底下，不要穿到屋頂上面
+      const low = this.at.clone().setY(this.focus.y + 0.1 - k)
+      const high = this.at.clone().setY(this.at.y + 0.3)
+      const lid = high.y > low.y ? real(low, high) : 2
+      if (lid < 1) this.at.y = Math.max(low.y, lerp(low.y, high.y, lid) - 0.3)
+    }
     const shut = blocked(this.focus, this.at) < 1 ? 1 : 0
     this.hidden += (shut - this.hidden) * (1 - Math.exp(-dt * (shut ? 14 : 4)))
 

@@ -27,6 +27,10 @@ pub enum MoverKind {
     Slide,
     /// 沿著一圈軌道跑，朝著前進的方向
     Track,
+    /// 在兩個角度之間來回轉，兩頭可以停一下（會轉的樓梯、門）
+    Gate,
+    /// 繞著軸轉圈，自己不跟著轉（摩天輪的車廂）。`from`：從軸心到它
+    Wheel,
 }
 
 /// 會動的東西。位置只看時間，所以每個人看到的都一樣
@@ -76,24 +80,44 @@ fn fract(x: f64) -> f64 {
 impl Mover {
     /// 測試用：先停一下，再滑到 `to`，停一下又回來
     pub fn sliding(to: V3, period: f64, hold: f64, mesh: Mesh) -> Self {
-        let mut m = Self {
-            kind: MoverKind::Slide,
+        Self::test(MoverKind::Slide, V3::ZERO, to, period, 1.0 - hold, 0.0, hold, mesh)
+    }
+
+    /// 測試用：先停一下，再繞著 y 軸轉 `amount`，停一下又回來
+    pub fn turning(amount: f64, period: f64, hold: f64, mesh: Mesh) -> Self {
+        Self::test(MoverKind::Gate, V3::ZERO, V3::ZERO, period, 1.0 - hold, amount, hold, mesh)
+    }
+
+    /// 測試用：繞著原點、軸是 z，從 `from` 開始轉圈
+    pub fn circling(from: V3, period: f64, mesh: Mesh) -> Self {
+        Self { axis: v3(0.0, 0.0, 1.0), ..Self::test(MoverKind::Wheel, from, V3::ZERO, period, 0.0, 0.0, 0.0, mesh) }
+            .swept()
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn test(kind: MoverKind, from: V3, to: V3, period: f64, phase: f64, amount: f64, hold: f64, mesh: Mesh) -> Self {
+        Self {
+            kind,
             axis: v3(0.0, 1.0, 0.0),
             origin: V3::ZERO,
-            from: V3::ZERO,
+            from,
             to,
             period,
-            phase: 1.0 - hold,
-            amount: 0.0,
+            phase,
+            amount,
             hold,
             track: Vec::new(),
             along: Vec::new(),
             mesh,
             lo: V3::ZERO,
             hi: V3::ZERO,
-        };
-        m.sweep();
-        m
+        }
+        .swept()
+    }
+
+    fn swept(mut self) -> Self {
+        self.sweep();
+        self
     }
 }
 
@@ -115,21 +139,9 @@ impl Mover {
                 pose.turn = Turn::about(self.axis, self.amount * k * k * (3.0 - 2.0 * k));
             }
             MoverKind::Swing => pose.turn = Turn::about(self.axis, self.amount * sincos(fract(u) * TAU).0),
-            MoverKind::Slide => {
-                // 一個來回：過去、停、回來、停
-                let f = fract(u);
-                let go = 0.5 - self.hold;
-                let k = if f < go {
-                    f / go
-                } else if f < 0.5 {
-                    1.0
-                } else if f < 0.5 + go {
-                    1.0 - (f - 0.5) / go
-                } else {
-                    0.0
-                };
-                pose.shift = self.from.lerp(self.to, k * k * (3.0 - 2.0 * k));
-            }
+            MoverKind::Slide => pose.shift = self.from.lerp(self.to, self.there(u)),
+            MoverKind::Gate => pose.turn = Turn::about(self.axis, self.amount * self.there(u)),
+            MoverKind::Wheel => pose.shift = Turn::about(self.axis, fract(u) * TAU).apply(self.from) - self.from,
             MoverKind::Track => {
                 let all = self.along[self.along.len() - 1];
                 let s = fract(u) * all;
@@ -149,6 +161,22 @@ impl Mover {
             }
         }
         pose
+    }
+
+    /// 一個來回：過去、停、回來、停。現在離起點幾成（0～1）
+    fn there(&self, u: f64) -> f64 {
+        let f = fract(u);
+        let go = 0.5 - self.hold;
+        let k = if f < go {
+            f / go
+        } else if f < 0.5 {
+            1.0
+        } else if f < 0.5 + go {
+            1.0 - (f - 0.5) / go
+        } else {
+            0.0
+        };
+        k * k * (3.0 - 2.0 * k)
     }
 
     fn spot(&self, s: f64) -> V3 {
@@ -191,6 +219,10 @@ pub enum ZoneKind {
     Kill,
     /// 輸送帶：慢慢被帶到這個速度
     Belt,
+    /// 重力場：多一份固定的力（往上就是低重力）。停好的球不會被弄醒
+    Field,
+    /// 引力井：往中心拉，越靠近越強，到範圍的邊上剛好沒有。`limit` 是中心的力。停好的球不會被弄醒
+    Well,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,6 +251,35 @@ pub struct Zone {
     along: Vec<f64>,
 }
 
+#[cfg(test)]
+impl Zone {
+    /// 測試用：以 `centre` 為中心、半徑 `r` 的一團重力
+    pub fn gravity(kind: ZoneKind, centre: V3, r: f64, push: V3, limit: f64) -> Self {
+        Self {
+            kind,
+            shape: Shape::Ball,
+            centre,
+            half: v3(r, r, r),
+            turn: (0.0, 1.0),
+            push,
+            limit,
+            period: 0.0,
+            duty: 1.0,
+            phase: 0.0,
+            speed: 0.0,
+            wait: 0.0,
+            exit: V3::ZERO,
+            path: Vec::new(),
+            along: Vec::new(),
+        }
+    }
+
+    /// 測試用：每 `period` 秒只開前面 `duty` 成
+    pub fn every(self, period: f64, duty: f64) -> Self {
+        Self { period, duty, ..self }
+    }
+}
+
 impl Zone {
     pub fn holds(&self, p: V3) -> bool {
         let d = p - self.centre;
@@ -236,6 +297,27 @@ impl Zone {
     /// 現在有沒有開著（一陣一陣的風）
     pub fn on(&self, t: f64) -> bool {
         self.period == 0.0 || fract(t / self.period + self.phase) < self.duty
+    }
+
+    /// 會讓停好的球動起來：一直都在的重力停得住就是停得住，忽強忽弱的不算
+    pub fn stirs(&self) -> bool {
+        !matches!(self.kind, ZoneKind::Field | ZoneKind::Well) || self.fickle()
+    }
+
+    /// 忽強忽弱的重力：被它壓在天花板上不動的球不算停好，重力一變就會掉下來
+    pub fn fickle(&self) -> bool {
+        matches!(self.kind, ZoneKind::Field | ZoneKind::Well) && self.period != 0.0
+    }
+
+    /// 引力井在 `p` 拉多大力、往哪裡
+    pub fn pull(&self, p: V3) -> V3 {
+        let to = self.centre - p;
+        let far = to.len();
+        let near = 1.0 - far / self.half.x;
+        if far < 1e-6 || near <= 0.0 {
+            return V3::ZERO;
+        }
+        to * (self.limit * near * near / far)
     }
 
     /// 進去 `t` 秒後在路線的哪裡；走完了是 None
@@ -380,6 +462,8 @@ impl Reader<'_> {
             1 => MoverKind::Swing,
             2 => MoverKind::Slide,
             3 => MoverKind::Track,
+            4 => MoverKind::Gate,
+            5 => MoverKind::Wheel,
             _ => return None,
         };
         let (axis, origin, from, to) = (self.v()?.unit(), self.v()?, self.v()?, self.v()?);
@@ -416,6 +500,8 @@ impl Reader<'_> {
             1 => ZoneKind::Carry,
             2 => ZoneKind::Kill,
             3 => ZoneKind::Belt,
+            4 => ZoneKind::Field,
+            5 => ZoneKind::Well,
             _ => return None,
         };
         let shape = match self.u8()? {

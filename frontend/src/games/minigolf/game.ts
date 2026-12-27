@@ -117,6 +117,8 @@ export class GolfGame {
   private rider: Rider = { at: new Vector3(), vel: new Vector3() }
   /** 固定拍子的聲音各響到第幾下 */
   private beats = new Map<Mark, number>()
+  /** 哪一顆球正在哪個線圈裡面：衝過去只響一次 */
+  private readonly passed = new Set<number>()
   /** 這一洞剩幾秒 */
   private left = 99
   private spare = { a: new Vector3(), b: new Vector3(), c: new Vector3(), m: new Matrix4() }
@@ -189,6 +191,7 @@ export class GolfGame {
       const pad = marks.find((m) => m.kind === 'rocket' || m.kind === 'carp')
       this.rocket = pad ? (pad.kind === 'carp' ? new Carp(pad) : new Rocket(pad)) : null
       this.beats.clear()
+      this.passed.clear()
       this.blast = this.gush = null
       this.opened = ''
       this.scene = { n: 0, time: 0 }
@@ -482,6 +485,10 @@ export class GolfGame {
           break
         case What.Enter:
           if (this.rocket && e.other === this.rocket.zone && this.index(v) === this.rocket.hole) this.sounds.extra(this.rocket.sound, 1, at)
+          for (const m of this.view.world!.head.marks) {
+            if (m.kind === 'pipe' && at.distanceTo(this.spare.b.set(...m.at)) < 0.5) this.sounds.note(m.size ?? 0, me ? 1 : 0.6, at)
+          }
+          if (this.view.mood.warp) this.warp(at, this.view.mood.warp, now)
           break
         case What.Cup: {
           const top = at.clone().setY(at.y + 0.3)
@@ -504,7 +511,7 @@ export class GolfGame {
           break
         }
         case What.Out:
-          if (me) this.signal({ type: 'lost', into: null })
+          if (me) this.signal({ type: 'lost', into: this.view.mood.beyond ?? null })
           break
         case What.Splash:
           if (me) this.signal({ type: 'lost', into: this.view.mood.pool?.name ?? '水' })
@@ -518,8 +525,9 @@ export class GolfGame {
         case What.Leave:
           this.physics.velocity(e.seat, this.spare.b)
           if (me) this.rig.punch(Math.min(9, this.spare.b.length() * 1.6))
-          // 慢慢滾出來的不用冒煙
-          if (this.spare.b.length() > 4) this.erupt(at, this.spare.b.clone(), now)
+          // 星門只閃光；水管、大砲會冒煙，慢慢滾出來的不用
+          if (this.view.mood.warp) this.warp(at, this.view.mood.warp, now)
+          else if (this.spare.b.length() > 4) this.erupt(at, this.spare.b.clone(), now)
           break
         case What.Clack:
           this.fx.burst(Look.Star, at, 3, { up: 0.5, out: 0.7, size: 0.22, life: 0.25, color: new Color(1, 1, 0.9), fall: 0 }, now)
@@ -591,6 +599,37 @@ export class GolfGame {
       return
     }
     this.fx.burst(Look.Puff, at, 14, { up: 0.6, out: 0.7, size: 0.36, life: 0.8, color: new Color(0.85, 0.85, 0.86), alpha: 0.8, fall: -0.3, way: way.multiplyScalar(0.35) }, now)
+  }
+
+  /** 進出星門：閃一下，亮晶晶的碎片往四面八方飛 */
+  private warp(at: Vector3, color: Color[], now: number) {
+    this.fx.burst(Look.Star, at, 4, { up: 0.2, out: 0.3, size: 1.5, life: 0.32, color, fall: 0 }, now)
+    this.fx.burst(Look.Drop, at, 26, { up: 1.5, out: 2.4, size: 0.05, life: 0.7, color, alpha: 0.95, fall: 0.5 }, now)
+    this.fx.burst(Look.Puff, at, 8, { up: 0.4, out: 0.9, size: 0.5, life: 0.6, color, alpha: 0.22, fall: 0 }, now)
+  }
+
+  /** 電磁砲：球衝過一個線圈就閃一下、滋一聲，一個比一個高；衝出砲口的時候放電 */
+  private coils(now: number) {
+    const { a, b } = this.spare
+    this.view.world!.head.marks.forEach((m, n) => {
+      if (m.kind !== 'coil' && m.kind !== 'zap') return
+      const last = m.kind === 'zap'
+      b.set(...m.at)
+      this.balls.forEach((_, i) => {
+        const key = n * 8 + i
+        const far = this.physics.phase(i) === Phase.Live ? this.physics.position(i, a).distanceTo(b) : Infinity
+        if (far > 1.2) this.passed.delete(key)
+        if (far > 0.72 || this.passed.has(key) || this.physics.velocity(i, a).length() < 1.5) return
+        this.passed.add(key)
+        const gain = i === this.state?.you ? 1 : 0.6
+        const blue = [new Color(0.5, 1.5, 2.2), new Color(1.6, 1.9, 2.2)]
+        this.fx.burst(Look.Star, b, last ? 7 : 3, { up: 0.3, out: 0.8, size: last ? 1.7 : 0.9, life: last ? 0.28 : 0.2, color: blue, fall: 0 }, now)
+        if (!last) return this.sounds.note(m.size ?? 0, 0.8 * gain, b, 'coil')
+        this.fx.burst(Look.Drop, b, 30, { up: 1.2, out: 1.6, size: 0.05, life: 0.6, color: blue, alpha: 0.95, fall: 1.5, way: a.clone().multiplyScalar(0.55) }, now)
+        this.sounds.extra('zap', gain, b)
+        if (i === this.state?.you) this.rig.punch(6)
+      })
+    })
   }
 
   /** 火山爆發：岩漿從湖裡噴上天，一塊一塊掉下來 */
@@ -763,8 +802,9 @@ export class GolfGame {
       }
       // 坐在火箭裡、被鯉魚含著、被雪怪吞下去：退遠一點看清楚，也不管牆
       const aboard = ride === 'far' || (rocket !== null && this.inRocket(v, this.focusSeat) && rocket.carries(this.rider))
-      this.rig.update(this.view.camera, target, dt, power ?? 0, aboard ? () => 2 : (x, y) => p.ray(x, y), under, aboard ? 2.7 : 1)
-      u.focus.value.set(this.seen.x, this.seen.y, this.seen.z, this.rig.flying || under || aboard ? 0 : this.rig.gap)
+      const rises = phase === Phase.Live && !gone && p.rises(this.focusSeat)
+      this.rig.update(this.view.camera, target, dt, power ?? 0, aboard ? () => 2 : (x, y) => p.ray(x, y), { loose: under, back: aboard ? 2.7 : 1, rises })
+      u.focus.value.set(this.seen.x, this.seen.y, this.seen.z, this.rig.flying || this.rig.below || under || aboard ? 0 : this.rig.gap)
       u.wall.value = this.rig.wall
       u.pane.value.set(this.rig.hidden, this.rig.tall)
       const my = me === null ? null : this.balls[me]
@@ -782,6 +822,7 @@ export class GolfGame {
     this.flag.light(LIGHT)
     this.flag.update(a.set(...cup), near, dt)
     this.drift(time, dt)
+    this.coils(time)
     this.sounds.listen(this.view.camera)
     this.countdown(v, now)
     this.view.render(time, ball ? ball.at : a, 8)

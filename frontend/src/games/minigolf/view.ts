@@ -31,9 +31,16 @@ uniform float cloud;
 uniform float time;
 uniform sampler2D far;
 uniform float hasFar;
-/** 0 是白天；1 是晚上：有星星、月亮和極光 */
+/** 0 是白天；1 是晚上：有星星和月亮 */
 uniform float night;
+/** 極光多亮；veil 是切成幾片 */
+uniform float veils;
 uniform int veil;
+/** 月亮多大（半徑幾弧度），0 沒有 */
+uniform float moon;
+/** 在太空：沒有空氣，星星一直到腳底下。orb 是天上那個大東西：1 地球、2 黑洞 */
+uniform int orb;
+uniform vec3 orbWay;
 out vec4 outColor;
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
@@ -46,6 +53,39 @@ float fbm(vec2 p) {
   float s = 0.0, a = 0.5;
   for (int i = 0; i < 5; i++) { s += a * noise(p); p = p * 2.03 + 11.7; a *= 0.5; }
   return s;
+}
+
+float hash3(vec3 p) { p = fract(p * vec3(0.1031, 0.1130, 0.1377)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+float noise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  vec2 e = vec2(0.0, 1.0);
+  return mix(mix(mix(hash3(i), hash3(i + e.yxx), f.x), mix(hash3(i + e.xyx), hash3(i + e.yyx), f.x), f.y),
+             mix(mix(hash3(i + e.xxy), hash3(i + e.yxy), f.x), mix(hash3(i + e.xyy), hash3(i + e.yyy), f.x), f.y), f.z);
+}
+float fbm3(vec3 p) {
+  float s = 0.0, a = 0.5;
+  for (int i = 0; i < 5; i++) { s += a * noise3(p); p = p * 2.03 + 7.1; a *= 0.5; }
+  return s;
+}
+
+/** 太空裡的銀河：一條亮帶中間夾著暗的塵埃，加上一層更細的星星；黑洞那邊還有一點彩色的星雲 */
+vec3 galaxy(vec3 d) {
+  vec3 way = normalize(vec3(0.42, 0.55, -0.72));
+  float off = dot(d, way);
+  float wool = fbm3(d * 3.2 + 4.0);
+  float band = exp(-pow((off + (wool - 0.5) * 0.35) * 3.1, 2.0));
+  float dust = smoothstep(0.42, 0.66, fbm3(d * 5.5 + 11.0)) * exp(-off * off * 30.0);
+  vec3 c = mix(vec3(0.16, 0.19, 0.30), vec3(0.34, 0.25, 0.20), smoothstep(0.35, 0.75, wool)) * band * (0.25 + wool) * (orb == 2 ? 0.42 : 0.20) * (1.0 - 0.85 * dust);
+  if (orb == 2) {
+    float a = fbm3(d * 1.7 + 21.0), b = fbm3(d * 2.6 + 40.0 + a);
+    c += vec3(0.30, 0.07, 0.36) * pow(smoothstep(0.42, 0.86, a), 1.5) * 0.40 + vec3(0.03, 0.17, 0.26) * pow(smoothstep(0.44, 0.84, b), 1.5) * 0.42;
+  }
+  vec3 q = d * 290.0;
+  vec3 cell = floor(q);
+  float r = hash3(cell);
+  c += step(0.978 - 0.03 * band, r) * (1.0 - smoothstep(0.0, 0.42, length(q - cell - 0.5))) * mix(vec3(0.7, 0.8, 1.1), vec3(1.1, 0.9, 0.75), fract(r * 77.0)) * (0.20 + 0.75 * fract(r * 311.0));
+  return c;
 }
 
 /** 極光：幾道彎彎曲曲的光幕。從低到高切成很多片，看這個方向在每一片打到哪裡、離光幕多近 */
@@ -76,7 +116,7 @@ vec3 curtains(vec3 d) {
   return sum * step1 * 5.2 * smoothstep(0.015, 0.17, d.y);
 }
 
-/** 星星、銀河、月亮 */
+/** 星星、銀河 */
 vec3 dark(vec3 d) {
   vec3 q = d * 150.0;
   vec3 cell = floor(q);
@@ -89,7 +129,104 @@ vec3 dark(vec3 d) {
   float dust = fbm(d.xz * 5.0 + d.y * 3.0);
   vec3 c = star * mix(vec3(0.72, 0.84, 1.15), vec3(1.15, 0.95, 0.74), fract(r * 91.7)) * (1.0 + band);
   c += vec3(0.055, 0.065, 0.115) * band * smoothstep(0.28, 0.72, dust);
-  return c * smoothstep(0.0, 0.2, d.y);
+  if (orb > 0) c += galaxy(d);
+  else c *= smoothstep(0.0, 0.2, d.y);
+  return c;
+}
+
+/** 地球：陸地、海、雲、一圈薄薄的大氣。a 是蓋住後面多少（顏色已經乘過了） */
+vec4 earth(vec3 d) {
+  const float size = 0.165;
+  if (dot(d, orbWay) < 0.9) return vec4(0.0);
+  vec3 x = normalize(cross(vec3(0.0, 1.0, 0.0), orbWay)), y = cross(orbWay, x);
+  vec2 q = vec2(dot(d, x), dot(d, y)) / size;
+  float r = length(q);
+  vec3 side = normalize(q.x * x + q.y * y + 1e-5);
+  float day = smoothstep(-0.55, 0.9, dot(side, sunWay));
+  vec3 air = vec3(0.22, 0.50, 1.0) * day;
+  vec3 halo = air * (exp(min(1.0 - r, 0.0) * 34.0) * 0.9 + exp(min(1.0 - r, 0.0) * 9.0) * 0.10);
+  if (r >= 1.0) return vec4(halo, 0.0);
+  float z = sqrt(1.0 - r * r);
+  vec3 n = q.x * x + q.y * y - z * orbWay;
+  float lit = smoothstep(-0.12, 0.5, dot(n, sunWay));
+  // 慢慢轉；地軸歪一點
+  float a = 1.1 + time * 0.006;
+  vec3 g = vec3(q.x, q.y * 0.92 - z * 0.39, z * 0.92 + q.y * 0.39);
+  g = vec3(g.x * cos(a) + g.z * sin(a), g.y, g.z * cos(a) - g.x * sin(a));
+  float high = fbm3(g * 1.9 + 3.1);
+  float land = smoothstep(0.505, 0.535, high);
+  float dry = smoothstep(0.38, 0.62, fbm3(g * 3.1 + 9.0) + 0.20 * (1.0 - abs(g.y) * 2.2));
+  vec3 ground = mix(vec3(0.05, 0.16, 0.045), vec3(0.40, 0.29, 0.15), dry);
+  ground = mix(ground, vec3(0.75, 0.80, 0.84), smoothstep(0.76, 0.88, abs(g.y) + 0.12 * (high - 0.5)));
+  vec3 sea = mix(vec3(0.010, 0.045, 0.16), vec3(0.02, 0.16, 0.30), smoothstep(0.44, 0.52, high));
+  vec3 c = mix(sea, ground, land);
+  c += (1.0 - land) * vec3(1.0, 0.92, 0.75) * pow(max(dot(reflect(d, n), sunWay), 0.0), 26.0) * 0.55;
+  vec3 w = g * vec3(2.3, 3.6, 2.3) + time * 0.002;
+  float wool = smoothstep(0.47, 0.74, fbm3(w + 1.6 * fbm3(w * 0.7 + 5.0)));
+  c = mix(c, vec3(0.92, 0.95, 1.0), wool * 0.92);
+  c = c * lit * 1.55 + vec3(0.003, 0.005, 0.010);
+  c += air * pow(1.0 - z, 2.4) * 0.95 + vec3(0.10, 0.22, 0.5) * lit * (1.0 - z) * 0.35;
+  float solid = 1.0 - smoothstep(0.985, 1.0, r);
+  return vec4(mix(halo, c, solid), solid);
+}
+
+/** 黑洞：光走過旁邊會被拉彎，盤子的背面也就看得到，像一圈拱在上面。d 出來的時候是光原本的方向 */
+vec4 hole(inout vec3 d) {
+  const float away = 24.0, inner = 2.7, outer = 10.5;
+  float m = dot(d, orbWay);
+  if (m < 0.80) return vec4(0.0);
+  // 盤子歪一點，看得到一整圈
+  vec3 x = normalize(cross(vec3(0.0, 1.0, 0.0), orbWay)), y = cross(orbWay, x);
+  vec3 up = normalize(y * 0.972 - orbWay * 0.235 + x * 0.16);
+  vec3 u = normalize(cross(up, orbWay)), v = cross(up, u);
+  // 從離黑洞 13 倍遠的地方開始算，前面是直的
+  vec3 p = -orbWay * away;
+  float near = m * away, miss = sqrt(max(away * away - near * near, 0.0));
+  if (miss > 13.0) return vec4(0.0);
+  p += d * (near - sqrt(169.0 - miss * miss));
+  vec3 old = d;
+  vec3 turn = cross(p, d);
+  float bend = dot(turn, turn);
+  vec4 sum = vec4(0.0);
+  float side = dot(p, up);
+  p += d * hash(gl_FragCoord.xy * 0.71) * 0.05;
+  for (int i = 0; i < 96; i++) {
+    float r = length(p);
+    if (r < 1.0) { sum.a = 1.0; break; }
+    if (r > 13.6 && dot(p, d) > 0.0) break;
+    float h = clamp(r * 0.13, 0.07, 0.75);
+    d = normalize(d - 1.5 * bend * p / (r * r * r * r * r) * h);
+    vec3 q = p + d * h;
+    float now = dot(q, up);
+    if (now * side < 0.0) {
+      vec3 at = mix(p, q, side / (side - now));
+      float ring = length(at);
+      if (ring > inner && ring < outer) {
+        float k = (ring - inner) / (outer - inner);
+        // 越裡面轉越快：花紋順著轉的方向拉長
+        float a = atan(dot(at, v), dot(at, u));
+        float spin = time * 1.7 / pow(ring, 1.5) * 6.0;
+        vec2 w = vec2(cos(a - spin), sin(a - spin)) * 2.2;
+        float grain = 0.45 + 0.9 * noise(vec2(ring * 3.4, 3.0) + w) * noise(vec2(ring * 9.0, 1.0) + w * 1.6) * 1.9;
+        // 朝我們轉過來的那一邊比較亮、比較白
+        vec3 go = normalize(cross(up, at));
+        float beam = pow(1.0 / (1.0 + 0.62 * dot(go, d) / sqrt(ring * 0.5)), 3.0);
+        float heat = pow(1.0 - k, 2.1) * beam * grain;
+        vec3 tone = mix(vec3(1.0, 0.24, 0.05), vec3(1.0, 0.66, 0.30), smoothstep(0.08, 0.55, heat));
+        tone = mix(tone, vec3(1.0, 0.93, 0.82), smoothstep(0.5, 1.5, heat));
+        float thick = smoothstep(0.0, 0.05, k) * (1.0 - smoothstep(0.35, 1.0, k)) * clamp(0.35 + grain * 0.55, 0.0, 0.96);
+        sum.rgb += (1.0 - sum.a) * tone * heat * 2.1 * thick;
+        sum.a += (1.0 - sum.a) * thick * 0.82;
+      }
+    }
+    side = now;
+    p = q;
+    if (sum.a > 0.99) break;
+  }
+  // 圓錐邊緣慢慢變回直的，星星才不會斷一圈
+  d = normalize(mix(d, old, smoothstep(9.0, 13.0, miss)));
+  sum.rgb += vec3(1.0, 0.42, 0.14) * exp(-miss * 0.36) * 0.16 * (1.0 - sum.a);
+  return sum;
 }
 
 void main() {
@@ -98,31 +235,39 @@ void main() {
   float s = max(dot(d, sunWay), 0.0);
   vec3 c = mix(horizon, zenith, 1.0 - exp(-h * 3.4));
   c = mix(c, toward, pow(s, 5.0) * 0.55 * (1.0 - h * 0.7));
-  vec3 veils = vec3(0.0);
+  if (orb > 0) {
+    vec4 big = orb == 1 ? earth(d) : hole(d);
+    s = max(dot(d, sunWay), 0.0);
+    c += dark(d) * night;
+    // 沒有空氣，太陽就是一個很亮的小圓盤
+    c += sunColor * (smoothstep(0.99955, 0.9997, s) * 16.0 + pow(s, 700.0) * 1.1 + pow(s, 60.0) * 0.05);
+    outColor = vec4(c * (1.0 - big.a) + big.rgb, 1.0);
+    return;
+  }
   if (night > 0.0) {
-    veils = curtains(d) * night;
-    c += dark(d) * night * (1.0 - smoothstep(0.1, 1.2, veils.g));
+    vec3 glow = veils > 0.0 ? curtains(d) * veils : vec3(0.0);
+    c += dark(d) * night * (1.0 - smoothstep(0.1, 1.2, glow.g)) + glow;
+    if (moon > 0.0) {
+      // 月亮：圓圓的一面，有幾塊暗的
+      vec3 a = normalize(cross(sunWay, vec3(0.0, 1.0, 0.0)));
+      vec2 q = vec2(dot(d, a), dot(d, cross(a, sunWay))) / moon;
+      float disc = (1.0 - smoothstep(0.94, 1.03, length(q))) * step(0.0, dot(d, sunWay));
+      float spots = smoothstep(0.42, 0.72, fbm(q * 1.5 + 4.0));
+      c = mix(c, vec3(1.9, 1.95, 1.85) * (1.0 - 0.34 * spots) * (1.0 - 0.22 * dot(q, q)), disc);
+      c += vec3(0.30, 0.42, 0.62) * (pow(s, 13.0 / moon) * 0.55 + pow(s, 26.0) * 0.12);
+    }
   }
   if (cloud > 0.0 && d.y > 0.02) {
     vec2 q = d.xz / (d.y + 0.16) * 1.15 + time * 0.003;
     float n = fbm(q + fbm(q * 1.7) * 0.55);
     float m = smoothstep(1.02 - cloud, 1.24 - cloud * 0.72, n) * smoothstep(0.02, 0.2, d.y);
     float lit = smoothstep(0.25, 0.9, fbm(q + sunWay.xz * 0.16) * 0.7 + 0.35);
-    vec3 cc = mix(mix(horizon, zenith, 0.35) * 0.92, toward * 1.06 + 0.12, 1.0 - lit * 0.62);
-    c = mix(c, cc, m * 0.92);
+    vec3 cc = mix(mix(horizon, zenith, 0.35) * 0.92, toward * 1.06 + 0.12 * (1.0 - night), 1.0 - lit * 0.62);
+    // 晚上的雲：靠近月亮的地方透光、鑲一圈銀邊
+    cc += night * vec3(0.55, 0.62, 0.80) * pow(s, 9.0) * (0.10 + 0.75 * m * (1.0 - m) * 2.0);
+    c = mix(c, cc, m * mix(0.92, 0.80, night));
   }
-  c += veils;
-  if (night > 0.0) {
-    // 月亮：圓圓的一面，有幾塊暗的
-    vec3 a = normalize(cross(sunWay, vec3(0.0, 1.0, 0.0)));
-    vec2 q = vec2(dot(d, a), dot(d, cross(a, sunWay))) / 0.034;
-    float disc = (1.0 - smoothstep(0.94, 1.03, length(q))) * step(0.0, dot(d, sunWay));
-    float spots = smoothstep(0.42, 0.72, fbm(q * 1.5 + 4.0));
-    c = mix(c, vec3(1.9, 1.95, 1.85) * (1.0 - 0.34 * spots) * (1.0 - 0.22 * dot(q, q)), disc);
-    c += vec3(0.30, 0.42, 0.62) * (pow(s, 380.0) * 0.55 + pow(s, 26.0) * 0.12);
-  } else {
-    c += sunColor * (pow(s, 900.0) * 9.0 + pow(s, 60.0) * 0.10);
-  }
+  if (night <= 0.0) c += sunColor * (pow(s, 900.0) * 9.0 + pow(s, 60.0) * 0.10);
   if (hasFar > 0.0) {
     // 遠山：Blender 算的一圈，透明的地方是天空
     float u = atan(d.x, -d.z) / 6.2831853 + 0.5;
@@ -174,7 +319,7 @@ export class View {
         depthWrite: false,
         uniforms: {
           sunWay: u.sunWay, sunColor: u.sunColor, time: u.time, zenith: { value: new Color() }, horizon: { value: new Color() }, toward: { value: new Color() }, cloud: { value: 0 },
-          far: { value: null }, hasFar: { value: 0 }, night: { value: 0 }, veil: { value: LEVELS[quality].veil },
+          far: { value: null }, hasFar: { value: 0 }, night: { value: 0 }, veils: { value: 0 }, veil: { value: LEVELS[quality].veil }, moon: { value: 0 }, orb: { value: 0 }, orbWay: { value: new Vector3(0, 1, 0) },
         },
         vertexShader: 'out vec3 vWay; void main() { vWay = position; vec4 p = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.0); gl_Position = p.xyww; }',
         fragmentShader: SKY,
@@ -260,6 +405,10 @@ export class View {
     s.toward.value.copy(mood.toward)
     s.cloud.value = mood.cloud
     s.night.value = mood.night ?? 0
+    s.veils.value = mood.veils ?? 0
+    s.moon.value = mood.moon ?? 0
+    s.orb.value = mood.orb ? { earth: 1, hole: 2 }[mood.orb.kind] : 0
+    if (mood.orb) s.orbWay.value.set(...mood.orb.way).normalize()
     this.post.grade(mood.grade)
 
     const look = makeLook(u, 'mapped')

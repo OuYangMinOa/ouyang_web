@@ -41,6 +41,14 @@ STRUCK = K.VCSL + 'Idiophones/Struck Idiophones/'
 TRANH = K.VCSL + 'Chordophones/Zithers/Dan Tranh/'
 WHISTLE = K.VCSL + 'Aerophones/Edge-blown Aerophones/Train Whistle, Toy/Main_'
 MISC2 = K.VSCO + 'Miscellania Raw/Misc 2/'
+SCIFI = K.OGA + '50-cc0-sci-fi-sfx/'
+BEING = K.OGA + '80-CC0-creature-SFX/'
+OLD = K.OGA + '80-CC0-RPG-SFX/'
+SMOL = K.OGA + 'bb - Smol Mechanisms (May 2021)/'
+SLIDE = K.OGA + 'bb - Slide Whistle (Aug 2021)/'
+FANS = K.OGA + 'bb - Fans and Drones (Jul 2021)/'
+SWISH = K.OGA + 'Micro Pack - Organic Wooshes/'
+PIPES = K.VCSL + 'Aerophones/Edge-blown Aerophones/'
 
 STREAM = K.NPS + 'nri/avElement/nri-StreamMUWO.mp3'
 CRICKET = K.NPS + 'nri/avElement/nri-Cricket.mp3'
@@ -48,6 +56,8 @@ OCEAN = K.NPS + 'nri/avElement/nri-OceanOlympicNP.mp3'
 GULL = 'https://www.nps.gov/nps-audiovideo/audiovideo/588a7add-3839-4eb9-86f1-66cfd867224a.mp3'
 DAWN = K.NPS + 'imr/avElement/yell-YELLDawnChorus.mp3'
 MUDPOT = K.NPS + 'imr/avElement/yell-FountainPaintPot.mp3'
+OWL = K.NPS + 'nri/avElement/nri-SpottedOwlYOSE.mp3'
+WOLF = K.NPS + 'nri/avElement/nri-WolfDENA.mp3'
 GEYSERS = [K.NPS + f'imr/avElement/yell-{n}.mp3' for n in ('VixenGeyser150313', 'SawmillGeyser2')]
 
 RECIPES = {}
@@ -339,59 +349,90 @@ TUNED = {
     'harp': (K.VCSL + 'Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_{}_v3_RR1.wav', 'C2 D2 E2 A#2 C3 D3 A#3 C4 D4 C5 D5'),
     'marimba': (STRUCK + 'Marimba/Marimba_hit_Outrigger_{}_med_01.wav', 'C2 G2 B2 F3 C4 G4 B4 F5 C6'),
     'bells': (STRUCK + 'Tubular Bells 2/TB_hit_{}_v4_1.wav', 'C4 E4 F4 G4 A4 B4 C5 D5 F5'),
+    'flute8': (PIPES + "Renaissance Organ/8'/RenOrgan_8foot_Room_{}_rr1.wav", 'C2 D2 E2 F#2 G#2 A#2 C3 D3 E3 F#3 G#3 A#3 C4 D4 E4 F#4 G#4 A#4 C5 D5 E5'),
+    'flute4': (PIPES + "Renaissance Organ/4'/RenOrgan_4foot_Room_{}_rr1.wav", 'C2 D2 E2 F#2 G#2 A#2 C3 D3 E3 F#3 G#3 A#3 C4 D4 E4 F#4 G#4 A#4 C5 D5 E5'),
+    'pipe': (PIPES + 'Pipe Organ/Loud/Rode_Man3Open_{}.wav', 'A1 C2 D#2 F#2 A2 C3 D#3 F#3 A3 C4 D#4 F#4 A4 C5 D#5 F#5 A5 C6'),
+    'bowed': (STRUCK + 'Vibraphone/Bowed/Vibes_bowed_{}_rr1_Main.wav', 'A2 E3 G3 D4 A4 E5'),
+    'fm': (K.VCSL + 'Electrophones/TX81Z/FM Piano/FMPiano_{}_vl2.wav', 'C2 E2 G#2 C3 E3 G#3 C4 E4 G#4 C5 E5 G#5 C6 E6 G#6 C7'),
 }
+# 好幾種樂器一起彈：(樂器, 高幾個半音, 幾分貝)。電鋼琴的檔名就是實際的音高，比別的多加一個八度才對得齊
+LAYERS = {
+    'fair': (('flute8', 0, 0), ('flute4', 0, -7), ('glock', 12, -8)),
+    'crypt': (('pipe', 0, 0), ('pipe', -12, -5)),
+    'orbit': (('fm', 12, 0), ('bowed', 0, -13)),
+    'void': (('fm', 12, 0), ('fm', 0, -5), ('bowed', 0, -8)),
+}
+# 按著才有聲音的樂器，彈到下一個音為止；數字是慢慢出聲要幾秒
+HELD = {'flute8': 0.012, 'flute4': 0.012, 'pipe': 0.02, 'fair': 0, 'crypt': 0}
+
+
+def up(name, k):
+    """往上 k 個半音是哪個音"""
+    p = pitch(name) + k
+    return list(STEPS)[p % 12] + str(p // 12)
 
 
 def note(kind, name, sec=2.0):
     """彈一個音：拿最接近的錄音變速到那個音高"""
+    if kind in LAYERS:
+        return mix(*[(note(k, up(name, step), sec), 0, db) for k, step, db in LAYERS[kind]])
     path, have = TUNED[kind]
     want = pitch(name)
     best = min(have.split(), key=lambda h: abs(pitch(h) - want))
     x = cut(path.format(best))
     x = snap(speed(x, 2 ** ((want - pitch(best)) / 12)))[: int(sec * SR)]
     n = min(len(x), int(0.25 * sec * SR))
+    if kind in HELD:
+        rise = int(HELD[kind] * SR)
+        x[:rise] *= np.linspace(0, 1, rise)
+        x *= 10 ** (-7 * np.arange(len(x)) / SR / 20)       # 慢慢鬆開，不要一直一樣大聲
+        n = min(n, int(0.06 * SR))
     x[len(x) - n:] *= np.cos(np.linspace(0, np.pi / 2, n)) ** 2
     return x
 
 
-def tune(kind, notes, *extra, sec=2.2, loud=-17.0, wet=-13):
+def tune(kind, notes, *extra, sec=2.2, loud=-17.0, wet=-13, hall=1.1):
     """一小段旋律：(音, 第幾秒, 幾分貝)"""
-    x = mix(*[(note(kind, n, sec), at, db) for n, at, db in notes], *extra)
-    x = room(x, np.random.default_rng(5), 1.1, wet, 3800)
+
+    def lasts(at):
+        later = [t for _, t, _ in notes if t > at + 0.05]
+        return min(later) - at + 0.03 if later and kind in HELD else sec
+
+    x = mix(*[(note(kind, n, lasts(at)), at, db) for n, at, db in notes], *extra)
+    x = room(x, np.random.default_rng(5), hall, wet, 3800)
     return master(x, max(at for _, at, _ in notes) + sec, loud, tail=0.9, low=90)
 
 
-def jingles(where, kind, home, shake=None):
-    """一張地圖的五段短旋律。`home`：主音（音名）"""
-    names = list(STEPS)
-
-    def up(k):
-        p = pitch(home) + k
-        return names[p % 12] + str(p // 12)
+def jingles(where, kind, home, shake=None, steps=(0, 4, 7, 12, 16, 19, 24), sad=(5, 3, -2), **echo):
+    """一張地圖的六段短旋律。`home`：主音（音名）；`steps`：用哪幾個音（比主音高幾個半音），預設是大三和弦"""
+    s0, s1, s2, s3, s4, s5, s6 = steps
 
     def more(at, db):
         return [(shake(), at, db)] if shake else []
 
+    def play(notes, *extra, **k):
+        return tune(kind, [(up(home, n), at, db) for n, at, db in notes], *extra, **k, **echo)
+
     def start(i, rng):
-        return tune(kind, [(up(7), 0, -3), (up(12), 0.16, 0)], sec=1.6, loud=-20)
+        return play([(7, 0, -3), (12, 0.16, 0)], sec=1.6, loud=-20)
 
     def win(i, rng):
-        return tune(kind, [(up(0), 0, -3), (up(4), 0.11, -2), (up(7), 0.22, -1), (up(12), 0.36, 0)], *more(0.36, -9), sec=2.0)
+        return play([(s0, 0, -3), (s1, 0.11, -2), (s2, 0.22, -1), (s3, 0.36, 0)], *more(0.36, -9), sec=2.0)
 
     def done(i, rng):
-        return tune(kind, [(up(7), 0, -2), (up(4), 0.17, -3), (up(0), 0.34, -1)], sec=1.7, loud=-19)
+        return play([(s2, 0, -2), (s1, 0.17, -3), (s0, 0.34, -1)], sec=1.7, loud=-19)
 
     def fail(i, rng):
-        return tune(kind, [(up(5), 0, -2), (up(3), 0.22, -2), (up(-2), 0.46, 0)], sec=1.8, loud=-19)
+        return play([(sad[0], 0, -2), (sad[1], 0.22, -2), (sad[2], 0.46, 0)], sec=1.8, loud=-19)
 
     def ace(i, rng):
-        run = [(up(k), 0.085 * n, -4 + 0.4 * n) for n, k in enumerate((0, 4, 7, 12, 16, 19))]
-        end = [(up(12), 0.68, -2), (up(16), 0.68, -3), (up(19), 0.68, -3), (up(24), 0.70, 0)]
-        return tune(kind, run + end, *more(0.02, -8), *more(0.7, -6), sec=2.6)
+        run = [(k, 0.085 * n, -4 + 0.4 * n) for n, k in enumerate((s0, s1, s2, s3, s4, s5))]
+        end = [(s3, 0.68, -2), (s4, 0.68, -3), (s5, 0.68, -3), (s6, 0.70, 0)]
+        return play(run + end, *more(0.02, -8), *more(0.7, -6), sec=2.6)
 
     def final(i, rng):
-        line = [(up(0), 0, 0), (up(7), 0, -3), (up(12), 0.26, -1), (up(7), 0.52, -3), (up(16), 0.78, 0), (up(12), 1.04, -2), (up(19), 1.3, 0), (up(24), 1.82, 0), (up(12), 1.82, -2), (up(4), 1.82, -4)]
-        return tune(kind, line, *more(1.82, -7), sec=2.8)
+        line = [(s0, 0, 0), (s2, 0, -3), (s3, 0.26, -1), (s2, 0.52, -3), (s4, 0.78, 0), (s3, 1.04, -2), (s5, 1.3, 0), (s6, 1.82, 0), (s3, 1.82, -2), (s1, 1.82, -4)]
+        return play(line, *more(1.82, -7), sec=2.8)
 
     for make in (start, win, done, fail, ace, final):
         RECIPES[f'{where}_{make.__name__}-1'] = (make, 0, {})
@@ -401,6 +442,10 @@ jingles('frost', 'chime', 'C4', lambda: speed(cut(MISC2 + 'sleighbell1_shake1.wa
 jingles('lantern', 'tranh', 'D#3', lambda: cut(STRUCK + 'Hand Bells, Nepalese/HB_2.wav')[: int(2.4 * SR)])
 jingles('pirate', 'marimba', 'C4', lambda: cut(MISC2 + 'tamb2_rollFast.wav')[: int(1.2 * SR)])
 jingles('toys', 'glock', 'C5', lambda: cut(STRUCK + 'Mark Trees/Legacy/windchimes_fastAsc1.wav')[: int(1.8 * SR)])
+jingles('park', 'fair', 'F3', lambda: cut(MISC2 + 'tamb2_rollFast.wav')[: int(1.0 * SR)])
+jingles('manor', 'crypt', 'D3', None, (0, 3, 7, 12, 15, 19, 24), (3, 2, 1), wet=-9, hall=2.0)
+jingles('moon', 'orbit', 'A3', None, (0, 7, 14, 16, 19, 21, 24), wet=-10, hall=1.8)
+jingles('abyss', 'void', 'E3', None, (0, 7, 10, 12, 15, 22, 24), (5, 3, 0), wet=-7, hall=2.4)
 
 
 @sound(1)
@@ -787,6 +832,493 @@ def kitchen_party(i, rng):
         (speed(cut(f'{MEOW}10.wav'), 0.94) * K.level(pop), 1.75, -4),
     )
     return master(room(x, rng, 1.0, -13, 2600), 3.6, -15, tail=1.2, low=70)
+
+
+# ───────────────────────── 遊樂園 ─────────────────────────
+
+
+def bed(sec, *layers):
+    """環境音的底：好幾段錄音各自調好大小聲，左右聲道錯開。每一層是（左, 右, 幾分貝）"""
+    n = int(sec * SR)
+    left, right = np.zeros(n), np.zeros(n)
+    for a, b, db in layers:
+        g = 10 ** (db / 20)
+        for side, x in ((left, a), (right, b)):
+            x = np.tile(x, 1 + n // len(x))[:n]
+            side += g * x / K.level(x, 3)
+    return left, right
+
+
+def put(track, x, at, gain):
+    """把一聲放進聲道的第幾秒"""
+    i = int(at * SR)
+    x = x[: max(0, len(track) - i)]
+    track[i: i + len(x)] += x * gain
+
+
+@sound(1, loop=9, stereo=True)
+def park_air(i, rng):
+    """晴天的遊樂園：鳥叫、微風，遠遠有遊樂設施低低的轉動聲"""
+    a, b = (lp(hp(cut(DAWN, t, t + 10.6), 500), 5200, 1) for t in (8, 21))
+    w1, w2 = (lp(cut(K.WIND, t, t + 10.6), 700, 1) for t in (337, 226))
+    hum = lp(hp(cut(f'{SFX2}loop_machine_02.ogg'), 70), 330, 1)
+    left, right = bed(10.6, (a, b, 0), (b, a, -9), (w1, w2, -8), (hum, speed(hum, 0.94), -15))
+    return calm(loop(np.stack([left, right]), 9, 1.4), -30)
+
+
+@sound(1)
+def park_carousel(i, rng):
+    """旋轉木馬的風琴：八小節的華爾滋，一輪剛好十二秒"""
+    beat = 0.5
+    tune_ = 'A3 C4 F4|E4:1.5 D4:.5 C4|A#3 D4 G4|F4:1.5 E4:.5 D4|C4 F4 A4|A#4:1.5 A4:.5 G4|F4 E4 G4|F4:2 .'
+    bass = 'F2 D2 G2 C2 F2 A#2 C2 F2'.split()
+    chords = 'A3+C4 A3+D4 A#3+D4 A#3+E4 A3+C4 A#3+D4 A#3+E4 A3+C4'.split()
+    layers = []
+    for bar, (line, low, pair) in enumerate(zip(tune_.split('|'), bass, chords)):
+        at = bar * 3 * beat
+        layers.append((note('flute8', low, beat * 0.9), at, -4))
+        for k in (1, 2):
+            layers += [(note('flute8', n, beat * 0.42), at + k * beat, -11) for n in pair.split('+')]
+        for part in line.split():
+            name, _, long = part.partition(':')
+            long = float(long or 1)
+            if name != '.':
+                layers += [(note('flute8', name, long * beat * 0.95), at, -3), (note('flute4', name, long * beat * 0.95), at, -8), (note('glock', up(name, 12), 0.9), at, -9)]
+            at += long * beat
+    x = mix(*layers)
+    t = np.arange(len(x)) / SR
+    x = lp(x * (1 + 0.10 * np.sin(2 * np.pi * 5.6 * t)), 5200, 1)
+    return master(room(x, rng, 0.9, -13, 2600), 12.25, -21, tail=0.25, low=90)
+
+
+@sound(1)
+def park_gate(i, rng):
+    """小丑張開嘴巴：棘輪喀啦喀啦往上，滑哨跟著揚起來"""
+    a = env(lp(speed(cut(STRUCK + 'Ratchet/Ratchet1_Crank_rr1_Mid.wav'), 0.9), 7000, 1), (0, -6), (0.1, 0), (0.75, -2), (0.95, -40))
+    b = speed(cut(SLIDE + 'Quick Rise.wav'), 0.9)
+    return master(mix((a, 0, 0), (lp(b, 4000, 1), 0.08, -8)), 1.0, -19, tail=0.25, low=150)
+
+
+@sound(2)
+def park_bite(i, rng):
+    """小丑咬下來：木頭牙齒「啪」一聲"""
+    x = mix(
+        (damp(speed(snap(cut(f'{STRUCK}Slapstick/slapstick_rr{1 + i}.wav')), 0.8), 60), 0, -3),
+        (damp(speed(snap(cut(f'{WOOD}wood_slam_0{(1, 3)[i]}.ogg')), 1.15), 110), 0, 0),
+        (damp(speed(clave(i), 0.7), 40), 0.02, -7),
+    )
+    return master(lp(x, 7000, 1), 0.5, -17, tail=0.2, low=90)
+
+
+@sound(1)
+def park_claw(i, rng):
+    """夾娃娃機：爪子「喀」地合起來，馬達嗡嗡地把它拉上去"""
+    clicks = [(speed(snap(cut(f'{RPG}metalLatch.ogg')), 0.9 + 0.08 * k), 0.06 * k, -2 * k) for k in range(3)]
+    whirr = cut(SMOL + 'Cable Coiler 3.wav')
+    whirr = np.concatenate([speed(whirr, r) for r in (0.62, 0.66)])
+    whirr = env(lp(whirr, 3600, 1), (0, -30), (0.12, 0), (1.5, -1), (2.0, -30))
+    hum = np.tile(cut(f'{SFX2}loop_machine_02.ogg'), 2)
+    hum = env(lp(speed(hum, 1.5), 1500, 1), (0, -30), (0.15, 0), (1.5, 0), (1.9, -36))
+    return master(mix(*clicks, (whirr, 0.28, -7), (hum, 0.28, -4)), 2.3, -20, tail=0.4, low=90)
+
+
+@sound(4)
+def park_mole(i, rng):
+    """地鼠冒出來：「啵」一聲，吱地叫一下"""
+    a = snap(speed(cut(f'{PLOP}Airy {1 + i % 3}.wav'), (1.5, 1.7, 1.35, 1.6)[i]))
+    b = snap(speed(cut(f"{BEING}cute_0{(7, 1, 6, 4)[i]}.ogg"), (1.7, 1.75, 1.8, 1.25)[i]))
+    return master(mix((damp(a, 160), 0, 0), (lp(damp(b, 130), 5000, 1), 0.09, -7)), 0.42, -19, tail=0.18, low=180)
+
+
+@sound(3)
+def park_swing(i, rng):
+    """空中飛人盪過去：一陣風，繩子嘎吱一聲"""
+    a = speed(cut(f'{SWISH}Swish {(1, 3, 5)[i]}.wav'), 0.42)
+    rope = speed(cut(f'{RPG}creak{1 + i}.ogg'), 0.8)
+    return master(mix((lp(a, 2600, 1), 0, 0), (lp(rope, 3000, 1), 0.05, -9)), 0.95, -21, tail=0.4, low=120)
+
+
+@sound(3)
+def park_gallop(i, rng):
+    """馬蹄踩在木屑上：喀噠噠"""
+    layers = []
+    for k, (at, db) in enumerate(((0, -3), (0.115, -5), (0.225, 0))):
+        r = rng.uniform(0.94, 1.06)
+        layers += [
+            (damp(speed(clave(k + i, 1 + (k + i) % 3), 0.36 * r), 34), at, db - 2),
+            (damp(speed(snap(cut(f'{HIT}impactSoft_medium_00{(k + i) % 5}.ogg')), 1.2 * r), 60), at, db),
+        ]
+    return master(lp(mix(*layers), 3200, 1), 0.5, -20, tail=0.15, low=90)
+
+
+@sound(2)
+def park_switch(i, rng):
+    """轉轍器扳過去：鐵桿「喀——鏘」"""
+    a = damp(speed(snap(cut(K.KIT + 'mechanical/mechanical-ratchet-heavy.wav')), 0.8), 200)
+    b = speed(snap(cut(f'{WOOD}metal_slam_01.ogg')), (0.9, 0.84)[i])
+    ring = damp(speed(snap(cut(f'{STRUCK}Anvil/Anvil_Hit{(3, 1)[i]}_v2_rr1_Mid.wav')), 0.5), 260)
+    return master(room(mix((a, 0, -5), (b, 0.16, 0), (lp(ring, 4200, 1), 0.16, -10)), rng, 0.6, -17, 2600), 1.0, -17, tail=0.5, low=70)
+
+
+@sound(2)
+def park_bell(i, rng):
+    """大力士：打到頂端的大鈴「噹——」"""
+    x = mix(
+        (speed(snap(cut(TUNED['bells'][0].format(('C5', 'D5')[i]))), 0.94), 0, 0),
+        (damp(speed(snap(cut(f'{STRUCK}Anvil/Anvil_Hit{(2, 1)[i]}_v2_rr1_Mid.wav')), 0.7), 300), 0, -4),
+        (damp(speed(snap(cut(f'{HIT}impactBell_heavy_00{i}.ogg')), 1.1), 500), 0, -6),
+    )
+    return master(room(x, rng, 1.0, -14, 4200), 2.8, -15, tail=1.4, low=130)
+
+
+@sound(1, loop=4)
+def park_train(i, rng):
+    """雲霄飛車上坡的鏈條：止退齒喀、喀、喀"""
+    n = int(5.2 * SR)
+    hum = lp(np.tile(cut(f'{SFX2}loop_machine_02.ogg'), 4), 700, 1)[:n]
+    x = 0.10 * hum / K.level(hum, 1)
+    for k in range(int(5.2 / 0.25)):
+        r = rng.uniform(0.96, 1.04) * (1.0, 0.93)[k % 2]
+        c = mix((damp(speed(snap(cut(K.KIT + 'mechanical/mechanical-ratchet-heavy.wav')), 0.9 * r), 60), 0, 0), (damp(speed(snap(cut(f'{RPG}metalLatch.ogg')), 0.6 * r), 45), 0, -5))
+        put(x, c / np.abs(c).max(), 0.02 + k * 0.25, 0.30 * (1.0, 0.8)[k % 2])
+    return K.steady(loop(lp(x, 5200, 1), 4, 0.02), -25)
+
+
+# ───────────────────────── 幽靈古堡 ─────────────────────────
+
+
+@sound(1, loop=9, stereo=True)
+def manor_air(i, rng):
+    """夜裡的風呼呼地吹，貓頭鷹叫了幾聲，更遠的地方有狼"""
+    w1, w2 = (lp(shelf(cut(K.WIND, t, t + 10.6), 250, -2), 900, 1) for t in (226, 337))
+    c1, c2 = (lp(hp(cut(CRICKET, t, t + 10.6), 1500), 6000, 1) for t in (6, 13))
+    left, right = bed(10.6, (w1, w2, 0), (w2, w1, -8), (c1, c2, -17))
+    far = lambda x, dark: room(lp(hp(x, 250), dark, 1), rng, 2.2, -2, 1300)
+    owl = far(cut(OWL, 0.2, 5.0), 1500)
+    wolf = far(cut(WOLF, 0.2, 4.6), 1100)
+    put(left, owl / K.level(owl), 1.7, 0.62)
+    put(right, owl / K.level(owl), 1.71, 0.24)
+    put(right, wolf / K.level(wolf), 5.3, 0.20)
+    put(left, wolf / K.level(wolf), 5.32, 0.09)
+    return calm(loop(np.stack([left, right]), 9, 1.4), -28)
+
+
+def rusty(rng, sec, count, low, high):
+    """生鏽的鉸鏈：一長串嘎吱聲"""
+    layers = []
+    for k in range(count):
+        r = rng.uniform(low, high)
+        layers.append((snap(speed(cut(f'{RPG}creak{1 + k % 3}.ogg'), r)), sec * k / count + rng.uniform(0, 0.05), -4 * rng.random()))
+    return mix(*layers)
+
+
+@sound(2)
+def manor_gate(i, rng):
+    """鐵門慢慢打開：鉸鏈嘎——地響"""
+    x = mix((lp(rusty(rng, 1.0, 4, 0.55, 0.75), 4200, 1), 0, 0), (lp(speed(snap(cut(f'{WOOD}metal_open_01.ogg')), 0.7), 3800, 1), 0, -5))
+    return master(room(x, rng, 1.3, -11, 2200), 2.0, -19, tail=0.9, low=110)
+
+
+@sound(2)
+def manor_clang(i, rng):
+    """鐵門關上：鏘"""
+    x = mix(
+        (speed(snap(cut(f'{WOOD}metal_slam_01.ogg')), (0.75, 0.8)[i]), 0, 0),
+        (damp(speed(snap(cut(f'{STRUCK}Brake Drum/BrakeDrum1_Hammer_v2_rr1_Mid.wav')), (0.42, 0.45)[i]), 420), 0, -5),
+        (damp(speed(snap(cut(f'{OLD}chain_0{1 + i}.ogg')), 0.8), 200), 0.05, -12),
+    )
+    return master(room(lp(x, 5200, 1), rng, 1.5, -11, 2000), 1.9, -18, tail=1.0, low=70)
+
+
+@sound(2)
+def manor_ghost(i, rng):
+    """鬼飄過去：「嗚——」地拉長，音高彎上去又掉下來"""
+    n = int(2.4 * SR)
+    t = np.arange(n) / SR
+    x = cut(STRUCK + 'Vibraphone/Bowed/Vibes_bowed_A4_rr1_Main.wav', 2.2, 9.0)
+    rate = (0.62, 0.55)[i] * 2 ** ((3.2 * np.sin(np.pi * np.minimum(1, t / 1.9)) + 0.45 * np.sin(2 * np.pi * 5.2 * t)) / 12)
+    at = np.cumsum(rate)
+    x = np.interp(at, np.arange(len(x)), x)
+    air = lp(hp(cut(K.WIND, 337, 339.4), 400), 1600, 1)[:n]
+    x = mix((x, 0, 0), (air, 0, -12))
+    x = env(x, (0, -40), (0.45, 0), (1.3, 0), (2.35, -40))
+    return master(room(x, rng, 1.8, -7, 2400), 3.0, -21, tail=1.0, low=150)
+
+
+@sound(2)
+def manor_stairs(i, rng):
+    """樓梯自己轉過去：石頭磨石頭，最後「咚」一聲卡進去"""
+    drag = cut(K.VSCO + 'Miscellania Raw/Misc 1/brick_scrape2.wav')
+    drag = np.concatenate([speed(drag, r) for r in (0.8, 0.9)])
+    drag = env(lp(hp(drag, 90), 1800, 1), (0, -24), (0.2, 0), (1.35, -1), (1.7, -36))
+    x = mix((drag, 0, 0), (lp(rusty(rng, 1.2, 4, 0.45, 0.6), 2600, 1), 0.1, -7), (speed(snap(cut(f'{WOOD}wood_slam_03.ogg')), 0.62), 1.52, 1), (lp(speed(stone(i, rng), 0.45), 2000, 1), 1.52, -4))
+    return master(room(x, rng, 1.4, -11, 1700), 2.6, -17, tail=0.9, low=60)
+
+
+@sound(3)
+def manor_axe(i, rng):
+    """大斧頭盪過去：低低的一陣風，刀刃嗡地一聲"""
+    a = speed(cut(f'{SWISH}Swish {(2, 4, 6)[i]}.wav'), 0.36)
+    ring = damp(speed(cut(f'{KNIFE}Tap {1 + i % 2}.wav'), 0.72), 330)
+    return master(room(mix((lp(a, 2200, 1), 0, 0), (lp(ring, 5200, 1), 0.10, -13)), rng, 0.9, -15, 1800), 1.25, -20, tail=0.6, low=80)
+
+
+@sound(2)
+def manor_shelf(i, rng):
+    """會轉的書櫃：木頭嘎吱嘎吱，書跟著晃"""
+    x = mix(
+        (lp(rusty(rng, 1.1, 5, 0.6, 0.85), 2800, 1), 0, 0),
+        (lp(damp(speed(snap(cut(f'{RPG}bookPlace{1 + i}.ogg')), 0.8), 200), 2400), 0.55, -4),
+        (lp(np.tile(speed(cut(f'{LOOP}rolling.ogg'), 0.6), 3)[: int(1.4 * SR)], 500, 1), 0, -8),
+    )
+    return master(room(x, rng, 0.8, -15, 2200), 1.7, -21, tail=0.6, low=80)
+
+
+@sound(2)
+def manor_book(i, rng):
+    """會飛的書：書頁像翅膀一樣拍"""
+    layers = []
+    for k in range(7):
+        at = 0.27 * k + rng.uniform(0, 0.03)
+        flap = env(snap(speed(cut(f'{RPG}cloth{1 + (k + i) % 4}.ogg'), rng.uniform(1.0, 1.15))), (0, -6), (0.05, 0), (0.2, -26))
+        page = env(snap(speed(cut(f'{RPG}bookFlip{1 + (k + i) % 3}.ogg'), rng.uniform(0.75, 0.9))), (0, 0), (0.16, -24))
+        fade = -abs(k - 2.5) * 1.6
+        layers += [(hp(flap, 120), at, fade), (lp(page, 5200, 1), at + 0.02, fade - 6)]
+    return master(room(mix(*layers), rng, 0.9, -15, 2400), 2.3, -20, tail=0.6, low=110)
+
+
+@sound(2)
+def manor_lid(i, rng):
+    """風琴管的蓋子掀開：金屬「喀」，一股氣衝出來"""
+    air = env(lp(hp(speed(cut(f'{SFX2}air_0{2 + i}.ogg'), 0.8), 300), 4200, 1), (0, -10), (0.08, 0), (0.45, -24))
+    x = mix((damp(speed(snap(cut(f'{RPG}metalPot{1 + i}.ogg')), 1.05), 160), 0, 0), (damp(speed(snap(cut(f'{RPG}metalLatch.ogg')), 0.8), 60), 0, -3), (air, 0.04, -5))
+    return master(room(x, rng, 1.2, -13, 2600), 1.3, -20, tail=0.7, low=110)
+
+
+@sound(1)
+def manor_note(i, rng):
+    """教堂風琴的一根音管（最低的那個音，其他的在遊戲裡變速）"""
+    x = mix((note('pipe', 'D3', 1.5), 0, 0), (note('pipe', 'D2', 1.5), 0, -4), (note('pipe', 'A3', 1.5), 0, -9))
+    return master(room(env(x, (0, 0), (0.9, 0), (1.5, -14)), rng, 2.0, -9, 2800), 2.8, -16, tail=1.2, low=70)
+
+
+@sound(3)
+def manor_chain(i, rng):
+    """吊燈盪過去：鐵鍊叮叮噹噹"""
+    chain = speed(cut(f'{OLD}chain_0{1 + i}.ogg'), (0.62, 0.6, 0.7)[i])
+    x = mix((lp(chain, 6000, 1), 0, 0), (lp(speed(cut(f'{RPG}creak{1 + i}.ogg'), 0.6), 2400, 1), 0.06, -4))
+    return master(room(x, rng, 1.0, -14, 2400), 1.3, -21, tail=0.6, low=120)
+
+
+@sound(2)
+def manor_broom(i, rng):
+    """魔法掃帚飛過去：呼——"""
+    a = speed(cut(f'{SWISH}Twirl Smol {(1, 4)[i]}.wav'), 0.6)
+    b = env(lp(hp(speed(cut(f'{SFX2}air_0{2 + i}.ogg'), 0.5), 250), 3600, 1), (0, -26), (0.4, 0), (1.1, -28))
+    spark = env(hp(cut(STRUCK + 'Mark Trees/Legacy/windchimes_fastAsc1.wav')[: int(1.3 * SR)], 1500), (0, -10), (0.5, 0), (1.3, -30))
+    return master(room(mix((lp(a, 4200, 1), 0, -2), (b, 0, 0), (spark, 0.05, -15)), rng, 1.0, -14, 2800), 1.7, -20, tail=0.7, low=120)
+
+
+@sound(3)
+def manor_bubble(i, rng):
+    """大鍋冒泡：濃濃的湯「咕嘟」一聲"""
+    x = mix(
+        (speed(cut(f'{WET}bubble_0{1 + i % 2}.ogg'), (0.42, 0.5, 0.36)[i]), 0, 0),
+        (speed(cut(f'{PLOP}Viscous {1 + i}.wav'), (0.5, 0.45, 0.55)[i]), 0.12, 0),
+        (speed(cut(f'{PLOP}Airy {1 + i}.wav'), 0.6), 0.34, -5),
+    )
+    return master(lp(x, 3200, 1), 1.2, -18, tail=0.4, low=70)
+
+
+@sound(1, loop=4)
+def manor_stream(i, rng):
+    """大鍋：底下的柴火劈啪，湯咕嚕咕嚕地滾"""
+    n = int(5.2 * SR)
+    boil = np.tile(speed(cut(f'{LOOP}water_boiling.ogg'), 0.72), 2)[:n]
+    fire = cut(K.CRACKLE, 3, 3 + 5.2)[:n]
+    fire = np.tanh(fire / K.level(fire, 3) * 0.6) * 1.6
+    k = min(len(boil), len(fire))
+    return K.steady(loop(lp(boil[:k] / K.level(boil, 3) + 0.42 * fire[:k], 5200, 1), 4, 0.6), -24)
+
+
+# ───────────────────────── 月球基地 ─────────────────────────
+
+
+@sound(1, loop=9, stereo=True)
+def moon_air(i, rng):
+    """太空衣裡面：通風的嗡嗡聲，很輕的長音，無線電偶爾沙一下"""
+    vent = lp(hp(cut(FANS + 'Air Vent.wav', 0.5, 11.4), 70), 480, 1)
+    vent2 = lp(hp(cut(FANS + 'Furnace Fan.wav', 0.5, 11.4), 70), 480, 1)
+    n = int(10.6 * SR)
+
+    def swell(name, a, b):
+        """一個慢慢浮出來又退掉的長音，剛好九秒一輪"""
+        x = note('bowed', name, 10.6)
+        x = np.pad(x, (0, max(0, n - len(x))))[:n]
+        t = np.arange(n) / SR
+        return lp(x, 2600, 1) / K.level(x, 1) * (a + b * np.cos(2 * np.pi * t / 9))
+
+    pad1, pad2 = swell('A2', 0.55, 0.35) + 0.6 * swell('E3', 0.5, -0.4), swell('E3', 0.5, -0.4) + 0.5 * swell('G3', 0.4, 0.3)
+    left, right = bed(10.6, (vent, vent2, 0), (pad1, pad2, -6))
+    radio = lp(hp(cut(K.KIT + 'digital/digital-radio.wav'), 500), 3000, 1)
+    radio = env(radio, (0, -20), (0.1, 0), (0.7, -6), (1.2, -40))
+    put(right, radio / K.level(radio), 6.2, 0.10)
+    put(left, radio / K.level(radio), 6.2, 0.04)
+    return calm(loop(np.stack([left, right]), 9, 1.5), -32)
+
+
+@sound(2)
+def moon_pound(i, rng):
+    """月兔搗麻糬：木槌「咚」地敲下去，麻糬黏答答地噗一聲，風箱跟著噴氣"""
+    x = mix(
+        (damp(speed(snap(cut(K.GIANT + f'EthnicLargeMallet_hit_{("f", "ff")[i]}_1.wav')), 1.15), 260), 0, 0),
+        (damp(speed(snap(cut(f'{WOOD}wood_hit_0{(1, 4)[i]}.ogg')), 0.7), 110), 0, -2),
+        (env(lp(speed(cut(f'{PLOP}Viscous {1 + i}.wav'), 0.8), 4200, 1), (0, 0), (0.35, -4), (0.7, -30)), 0.03, -8),
+        (env(lp(speed(cut(f'{SFX2}air_0{2 + i}.ogg'), 0.8), 3200, 1), (0, -6), (0.06, 0), (0.45, -30)), 0.06, -9),
+    )
+    return master(x, 0.95, -15, tail=0.45, low=55)
+
+
+@sound(2)
+def moon_airlock(i, rng):
+    """氣密門：「嘶——」地洩氣，門板滑開，喀一聲到底"""
+    hiss = cut(GEYSERS[i], 3.0, 4.6)
+    hiss = env(hp(hiss, 1500), (0, -14), (0.05, 0), (0.5, -8), (1.35, -38))
+    slide = env(lp(np.tile(speed(cut(f'{SFX2}loop_machine_02.ogg'), 1.25), 2)[: int(1.45 * SR)], 1400, 1), (0, -30), (0.15, 0), (1.25, 0), (1.45, -40))
+    x = mix(
+        (damp(speed(snap(cut(f'{WOOD}metal_slam_01.ogg')), 0.8), 200), 0, -2),
+        (hiss, 0.02, -3), (slide, 0.05, -5),
+        (damp(speed(snap(cut(K.KIT + 'mechanical/mechanical-latch-heavy.wav')), 0.7), 120), 1.42, -3),
+    )
+    return master(room(lp(x, 9000, 1), rng, 0.6, -17, 3000), 2.0, -18, tail=0.5, low=70)
+
+
+@sound(1)
+def moon_lift(i, rng):
+    """太空電梯：喀一聲鎖好，馬達越轉越快、到頂再慢下來，叮"""
+    n = int(4.9 * SR)
+    a = np.tile(cut(f'{SCIFI}loop_machine_02.ogg'), 4)
+    t = np.arange(n) / SR
+    rate = 0.75 + 0.6 * np.sin(np.pi * np.clip(t / 4.6, 0, 1)) ** 1.5
+    a = np.interp(np.cumsum(rate), np.arange(len(a)), lp(a, 9000))
+    a = env(lp(a, 2400, 1), (0, -34), (0.5, -4), (2.0, 0), (4.0, -4), (4.7, -44))
+    wind = env(lp(hp(cut(K.WIND, 337, 341.9), 250), 1800, 1)[:n], (0, -40), (1.6, 0), (3.0, 0), (4.6, -40))
+    ding = damp(speed(snap(cut(f'{STRUCK}Glockenspiel/glock_medium_C6_01.wav')), 1.0), 420)
+    x = mix((damp(speed(snap(cut(f'{WOOD}metal_slam_01.ogg')), 0.9), 160), 0, -3), (a, 0.05, 0), (wind, 0.05, -9), (ding, 4.62, -7), (speed(ding, 0.75), 4.80, -8))
+    return master(x, 5.9, -20, tail=0.8, low=70)
+
+
+@sound(2)
+def moon_zap(i, rng):
+    """電磁砲：電弧「啪滋」，砲管嗡地一震，球被甩出去"""
+    arc = hp(speed(snap(cut(K.MISC + f'zap{(3, 8)[i]}.wav')), 0.85), 300)
+    low = speed(snap(cut(K.KIT + 'booms-and-bass/boom-hit-strong.wav')), 1.35)
+    ring = damp(speed(snap(cut(f'{STRUCK}Brake Drum/BrakeDrum1_Hammer_v2_rr1_Mid.wav')), 0.6), 380)
+    fly = env(bend(lp(cut(f'{SFX2}air_0{2 + i}.ogg'), 5200, 1), 1.0, 0.45), (0, -6), (0.08, 0), (0.7, -30))
+    x = mix((env(arc, (0, 0), (0.3, -8), (0.9, -34)), 0, 0), (low, 0, 0), (lp(ring, 4200, 1), 0, -9), (fly, 0.02, -4))
+    return master(room(lp(x, 8500, 1), rng, 1.1, -15, 2600), 1.7, -15.5, tail=0.9, low=50)
+
+
+@sound(2)
+def moon_coil(i, rng):
+    """球衝過電磁砲的一個線圈：「滋」一下（遊戲裡一個比一個高）"""
+    arc = damp(hp(speed(snap(cut(K.MISC + f'zap{(4, 3)[i]}.wav')), 1.1), 500), 45)
+    ping = damp(speed(snap(cut(f'{STRUCK}Glockenspiel/glock_medium_C6_01.wav')), 0.5), 110)
+    return master(lp(mix((arc, 0, 0), (ping, 0, -3)), 8000, 1), 0.3, -19, tail=0.15, low=180)
+
+
+# ───────────────────────── 黑洞邊緣 ─────────────────────────
+
+
+@sound(1, loop=9, stereo=True)
+def abyss_air(i, rng):
+    """黑洞旁邊：低沉的轟鳴慢慢起伏，玻璃一樣的長音飄在上面"""
+    n = int(10.6 * SR)
+    deep = lp(np.tile(cut(f'{LOOP}ambient_01.ogg'), 2), 420, 1)[:n]
+    wide = lp(np.tile(speed(cut(f'{LOOP}ambient_03.ogg'), 0.7), 2), 900, 1)[:n]
+    t = np.arange(n) / SR
+
+    def glass(name, at):
+        x = note('bowed', name, 10.6)
+        x = np.pad(x, (0, max(0, n - len(x))))[:n]
+        return lp(x, 3200, 1) / K.level(x, 1) * (0.5 + 0.5 * np.cos(2 * np.pi * (t - at) / 9)) ** 1.5
+
+    one, two = glass('E3', 1.5) + 0.7 * glass('F#3', 6.0), 0.8 * glass('B2', 4.0) + 0.6 * glass('D4', 7.5)
+    wave = 1 + 0.35 * np.cos(2 * np.pi * t / 4.5)
+    left, right = bed(10.6, (deep * wave, deep[::-1] * wave[::-1], 0), (wide, wide[::-1], -7), (one + 0.4 * two, two + 0.4 * one, -7))
+    return calm(loop(np.stack([left, right]), 9, 1.5), -30)
+
+
+def drop(rng, turn):
+    """重力翻面：低音往下沉（`turn` = 1）或往上抬（-1），空氣跟著被抽走"""
+    low = snap(cut(K.KIT + 'booms-and-bass/bass-sub-drop-medium.wav'))[: int(1.3 * SR)]
+    ring = cut(K.VSCO + 'Miscellania Raw/Misc 1/vibraring1.wav')[: int(1.4 * SR)]
+    air = cut(f'{SFX2}air_02.ogg')
+    if turn > 0:
+        low, ring, air = bend(low, 1.7, 0.9), bend(ring, 1.3, 0.55), bend(air, 0.9, 0.4)
+        low, air = env(low, (0, 0), (0.7, -6), (1.2, -40)), env(air, (0, -8), (0.12, 0), (0.95, -36))
+    else:
+        low, ring, air = bend(low[::-1], 0.9, 1.9), bend(ring, 0.6, 1.5), bend(air[::-1], 0.4, 0.9)
+        low, air = env(low, (0, -20), (0.45, 0), (0.7, -4), (1.1, -40)), env(air, (0, -30), (0.6, 0), (1.0, -36))
+        ring = env(ring, (0, -6), (0.6, 0), (1.1, -30))
+    x = mix((low, 0, 0), (lp(ring, 5000, 1), 0, -6), (lp(hp(air, 200), 5200, 1), 0, -5))
+    return master(room(x, rng, 1.4, -10, 2600), 1.9, -17, tail=0.9, low=45)
+
+
+@sound(1)
+def abyss_rise(i, rng):
+    """重力往上翻：球要掉到天花板上了"""
+    return drop(rng, -1)
+
+
+@sound(1)
+def abyss_fall(i, rng):
+    """重力翻回來"""
+    return drop(rng, 1)
+
+
+@sound(2)
+def abyss_enter(i, rng):
+    """滾進星門、掉進黑洞：聲音被吸進去，越來越高、越來越細"""
+    a = cut(K.KIT + 'appear-and-vanish/appear-dissolve.wav')
+    b = cut(f'{SCIFI}teleport_02.ogg')
+    c = note('bowed', ('B3', 'E4')[i], 1.6)
+    a = env(lp(bend(a, 0.9, 2.0), 7500, 1), (0, -4), (0.2, 0), (0.75, -34))
+    b = env(bend(b, 1.3, 3.0), (0, 0), (0.55, 0), (0.8, -34))
+    x = mix((a, 0, -3), (b, 0, 0), (env(bend(c, 0.7, 2.1), (0, -4), (0.4, 0), (0.75, -36)), 0, -3))
+    return master(room(x, rng, 1.4, -10, 3200), 1.4, -17, tail=0.8, low=70)
+
+
+@sound(2)
+def abyss_leave(i, rng):
+    """從星門出來：「啵」地彈回這個世界，尾巴亮晶晶的"""
+    a = cut(K.KIT + 'appear-and-vanish/appear-materialise.wav')
+    low = snap(cut(K.KIT + 'booms-and-bass/boom-hit-soft.wav'))
+    pop = speed(snap(cut(f'{PLOP}Airy {1 + i}.wav')), 0.8)
+    shine = env(hp(cut(STRUCK + 'Mark Trees/Legacy/windchimes_fastAsc1.wav')[: int(1.2 * SR)], 1500), (0, 0), (1.2, -30))
+    x = mix((lp(bend(a[::-1], 1.2, 0.8), 7000, 1), 0, -5), (speed(low, 1.4), 0, 0), (pop, 0, -2), (shine, 0.04, -12))
+    return master(room(x, rng, 1.4, -10, 3400), 1.6, -16, tail=0.9, low=55)
+
+
+@sound(2)
+def abyss_out(i, rng):
+    """掉進太空：越掉越遠，聲音一路往下滑"""
+    ring = cut(K.VSCO + f'Miscellania Raw/Misc 1/vibraring{1 + i}.wav')
+    air = cut(f'{SFX2}air_0{2 + i}.ogg')
+    x = mix((env(lp(bend(ring, 1.15, 0.35), 3600, 1), (0, -8), (0.12, 0), (1.5, -34)), 0, 0), (env(lp(bend(air, 0.9, 0.3), 3800, 1), (0, -8), (0.2, 0), (1.2, -36)), 0, -2))
+    return master(room(x, rng, 1.8, -7, 2200), 2.2, -19, tail=1.2, low=70)
+
+
+@sound(1, loop=4)
+def abyss_motor(i, rng):
+    """黑洞的吸積盤：低沉的漩渦一圈一圈地轉"""
+    n = int(5.2 * SR)
+    t = np.arange(n) / SR
+    wind = np.tile(speed(cut(K.WIND, 226, 231.5), 0.6), 1)[:n]
+    deep = np.tile(speed(cut(f'{SCIFI}loop_ambient_01.ogg'), 0.7), 2)[:n]
+    whirl = 1 + 0.55 * np.cos(2 * np.pi * t / 2)                 # 四秒剛好轉兩圈
+    x = lp(hp(wind, 60), 520, 1) / K.level(wind, 3) * whirl + 0.6 * lp(deep, 600, 1) / K.level(deep, 3)
+    return K.steady(loop(x, 4, 0.8), -23)
 
 
 # ───────────────────────── 輸出 ─────────────────────────
