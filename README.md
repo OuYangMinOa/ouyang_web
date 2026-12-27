@@ -1656,6 +1656,10 @@ DELETE /api/calendar/events/{id}
   - `orca/`：Orca（`--orca-*`），工作樹和機器人在 `data.ts`，每個對話都是上面那種終端機。
   - `dashboard/`：三頁戰情室（`--dash-*`）。一張圖是一個造圖函式：拿亂數、記住自己的資料，回傳每一格怎麼畫（`plot.ts`）。地球的陸地從 Natural Earth 轉來（公有領域，`land.ts`）。
   - 後三個固定是深色，程式碼上色共用 `--code-*`。最外層要有 `busy-sham`，網站自己的按鈕和標題樣式才不會漏進去；自己有 ✕ 的畫面，把 class 設成 `sham-exit`，右上角網站的那顆就會收起來。
+- **假 AI 對話**（`tools/fake-ai/`）：ChatGPT、Claude、Gemini 的聊天畫面，各有電腦和手機兩種版面。三家的字和節奏在 `brands.ts`、`play.ts`。
+  - 假畫面（`Stage.tsx`）放在 shadow DOM 裡，網站的樣式和六種風格都漏不進去。樣式只有 `stage.css` 一份，顏色是 `index.css` 的 `--bot-*`（從外面繼承進去），亮色深色由畫面自己的開關決定。
+  - 存圖片（`shot.ts`）是複製一份假畫面、整段攤開，連樣式和字型包進 SVG 再畫到畫布上，所以跟畫面一樣。放大要用 CSS 的 `zoom`：Safari 裡用 viewBox 放大，內容不會跟著變大；用 drawImage 放大，影子會跑掉。圖示的線寬要寫百分比：寫數字的話，Safari 在 `zoom` 底下會多放大一次。
+  - 圖示：Lucide（ISC）、Phosphor（MIT）、Material Symbols（Apache 2.0），標誌來自 Simple Icons（CC0）和 LobeHub Icons（MIT）。標誌是各公司的商標，只用在這個畫面。
 - **成品圖**（長輩圖、春聯、告示牌、印章、店名招牌…）：圖上的顏色是成品的一部分，寫死色碼，跟網站主題無關。印章產生器不刻像機關、公司、銀行的章。
 - **交換禮物抽籤、時光膠囊**：內容整包放在連結的 `#` 後面，伺服器收不到也沒有備份，連結不見就沒了。只是攪亂，**不是加密**。
 - **圖片藏密**：通關密語用 PBKDF2 算出金鑰，AES-GCM 加密後藏在每個顏色的最後一個位元。圖片被重新壓縮就毀了，要用檔案傳。
