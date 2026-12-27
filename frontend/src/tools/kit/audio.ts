@@ -1,4 +1,5 @@
-// 小工具的音效都用 Web Audio 即時合成，不放音檔（跟小遊戲的配樂、計時器的鈴聲一樣）
+// 小工具的音效用 Web Audio 即時合成，不放音檔（跟小遊戲的配樂、計時器的鈴聲一樣）；
+// 只有壁爐、老電視、煎培根是用錄音做的（`scene/sound.ts`），也接在這裡的總輸出後面
 
 let ctx: AudioContext | null = null
 let master: GainNode | null = null

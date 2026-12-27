@@ -1,0 +1,127 @@
+/* 寫實場景的舞台（Stage.tsx） */
+.scene-stage {
+  aspect-ratio: 16 / 10;
+  max-height: 76vh;
+  background: #050403;
+}
+.scene-screen,
+.scene-host {
+  position: absolute;
+  inset: 0;
+}
+canvas.scene-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* 手機上下滑還是捲頁面；抓著東西的時候由程式擋掉 */
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.scene-cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  /* 場景自己是暗的，不管網站是亮色還是深色，字都用淡色 */
+  background: #0b0807;
+  color: #f1e6d8;
+  text-align: center;
+}
+.scene-cover progress {
+  width: min(240px, 70%);
+  height: 6px;
+  accent-color: var(--accent);
+}
+
+/* 右下角的全螢幕、全螢幕時浮在畫面上的操作 */
+button.scene-corner,
+.scene-bar button,
+.scene-full button.kit-full-close {
+  border: 1px solid rgb(255 255 255 / 0.28);
+  background: rgb(20 14 10 / 0.62);
+  box-shadow: none;
+  color: #fff6ea;
+  backdrop-filter: blur(6px);
+}
+button.scene-corner {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 14px;
+}
+button.scene-corner:hover,
+.scene-bar button:hover:not(:disabled),
+.scene-full button.kit-full-close:hover {
+  background: rgb(58 42 30 / 0.8);
+}
+.scene-controls,
+.scene-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.scene-controls button {
+  min-height: 44px;
+}
+.kit-full.scene-full {
+  background: #050403;
+}
+.scene-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  justify-content: center;
+  padding: 24px 12px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+.scene-bar button {
+  min-height: 44px;
+  border-radius: 999px;
+}
+.scene-fade {
+  transition: opacity 0.6s;
+}
+.scene-full.idle {
+  cursor: none;
+}
+.scene-full.idle .scene-fade {
+  opacity: 0;
+}
+.scene-full.idle .scene-fade:focus-within,
+.scene-full.idle .scene-fade:focus-visible {
+  opacity: 1;
+}
+/* 直的手機：畫面高一點，主角才夠大 */
+@media (max-width: 600px) {
+  .scene-stage {
+    aspect-ratio: 4 / 5;
+  }
+  .scene-controls > button {
+    flex: 1 1 auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scene-fade {
+    transition: none;
+  }
+}
+
+.scene-sleep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.scene-sleep strong {
+  color: var(--text-h);
+  font-variant-numeric: tabular-nums;
+}

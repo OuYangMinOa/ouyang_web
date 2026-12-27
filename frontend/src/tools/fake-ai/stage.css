@@ -1,0 +1,1498 @@
+/* 假的聊天畫面。用 ?inline 讀成字串放進 shadow DOM，存圖片時原封不動再放一份（shot.ts），
+   所以這裡不能用 :host、vh、container query，最外層一律是 .screen。
+   大小照三家的網頁和 iPhone 的 App 量的，顏色在 index.css 的 --bot-* */
+.screen {
+  all: initial;
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bot-bg);
+  color: var(--bot-text);
+  transition: background-color 0.3s;
+  overflow-wrap: anywhere;
+  text-size-adjust: 100%;
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+/* 歸零用 :where，優先權是零，後面隨便一個 class 都蓋得過去 */
+:where(.screen button, .screen textarea) {
+  all: unset;
+}
+:where(.screen button) {
+  cursor: pointer;
+}
+.screen[data-home] {
+  background: var(--bot-home, var(--bot-bg));
+}
+.screen *,
+.screen ::before,
+.screen ::after {
+  box-sizing: border-box;
+}
+.screen :is(button, textarea):focus-visible {
+  outline: 2px solid var(--bot-link);
+  outline-offset: 1px;
+}
+.screen textarea:focus-visible {
+  outline: none;
+}
+:where(.screen :is(p, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote, hr, table)) {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+}
+.screen [hidden] {
+  display: none;
+}
+
+/* ---- 字 ---- 中文照各個系統自己的黑體；手機的畫面學 iPhone，不是蘋果的裝置就拿最像的 Inter 和思源黑體 */
+.screen {
+  --cjk: 'PingFang TC', 'Microsoft JhengHei UI', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
+  --code: ui-monospace, SFMono-Regular, Menlo, Consolas, 'JetBrains Mono', var(--cjk);
+}
+.screen[data-form='phone'] {
+  --cjk: 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei UI', sans-serif;
+}
+.screen[data-brand='gpt'] {
+  --ui: -apple-system, 'Segoe UI', Helvetica, Arial, var(--cjk);
+  --say: var(--ui);
+}
+.screen[data-brand='gpt'][data-form='phone'] {
+  --ui: -apple-system, 'Inter', var(--cjk);
+}
+.screen[data-brand='claude'] {
+  --ui: 'Instrument Sans', -apple-system, 'Segoe UI', var(--cjk);
+  --say: 'Source Serif 4', Georgia, var(--cjk);
+}
+.screen[data-brand='gemini'] {
+  --ui: 'Google Sans', -apple-system, 'Segoe UI', var(--cjk);
+  --say: var(--ui);
+}
+.screen,
+:where(.screen textarea) {
+  font: 400 16px/1.5 var(--ui);
+}
+
+/* ---- 圖示 ---- */
+.icon,
+.logo {
+  display: block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+/* 線的粗細用百分比，是畫框（24 格）的幾分之幾：7.08% 就是 1.7 格。
+   寫 1.7 的話，存圖片放大時 Safari 會把它多放大一次，線條全部糊在一起 */
+.icon.line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 7.08%;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.star-blue {
+  fill: var(--bot-star-blue);
+}
+.star-green {
+  stop-color: var(--bot-star-green);
+}
+.star-red {
+  stop-color: var(--bot-star-red);
+}
+.star-yellow {
+  stop-color: var(--bot-star-yellow);
+}
+.star-deep {
+  stop-color: var(--bot-star-deep);
+}
+.star-sky {
+  stop-color: var(--bot-star-sky);
+}
+.icon.drawn {
+  stroke-width: 6.75%;
+}
+.ic {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+button.ic:hover {
+  background: var(--bot-hover);
+}
+.gap {
+  flex: 1;
+}
+
+/* ---- 左邊收起來的側邊欄 ---- */
+.rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  width: 52px;
+  padding: 8px 0 14px;
+  border-right: 1px solid var(--bot-line);
+  background: var(--bot-side);
+}
+.rail .ic:first-child {
+  margin-bottom: 14px;
+}
+[data-brand='gpt'] .rail .logo {
+  color: var(--bot-mark);
+}
+[data-brand='gpt'] .rail .icon,
+[data-brand='gpt'] .top > .ic .icon {
+  width: 18px;
+  height: 18px;
+  stroke-width: 7.5%;
+}
+[data-brand='gpt'] .rail .face {
+  width: 24px;
+  height: 24px;
+  margin: 0 0 6px 3px;
+}
+[data-brand='claude'] .rail {
+  width: 49px;
+  gap: 1px;
+  padding-top: 4px;
+  padding-left: 2px;
+}
+[data-brand='claude'] .rail .ic {
+  width: 32px;
+  height: 32px;
+}
+[data-brand='claude'] .rail .ic:first-child {
+  margin-bottom: 22px;
+  color: var(--bot-soft);
+}
+[data-brand='claude'] .rail .new {
+  width: 24px;
+  height: 24px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  background: var(--bot-hover);
+}
+[data-brand='claude'] .rail .new .icon {
+  width: 14px;
+  height: 14px;
+}
+[data-brand='gemini'] .rail {
+  width: 72px;
+  color: var(--bot-soft);
+}
+[data-brand='gemini'] .rail .ic {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+[data-brand='gemini'] .rail .ic:first-child {
+  margin-bottom: 22px;
+}
+.face {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--bot-face);
+  color: var(--bot-on-face);
+  font-size: 10.5px;
+  line-height: 1;
+}
+[data-brand='claude'] .face {
+  width: 36px;
+  height: 36px;
+  margin-left: -2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+/* Google 帳號外面那一圈四色 */
+[data-brand='gemini'] .face {
+  width: 38px;
+  height: 38px;
+  padding: 2px;
+  background: conic-gradient(
+    var(--bot-star-red) 0 12%,
+    var(--bot-star-blue) 0 45%,
+    var(--bot-star-green) 0 68%,
+    var(--bot-star-yellow) 0 88%,
+    var(--bot-star-red) 0
+  );
+}
+[data-brand='gemini'] .face span {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border: 2px solid var(--bot-bg);
+  border-radius: 50%;
+  background: var(--bot-face);
+  font-size: 12.5px;
+}
+
+/* ---- 上面那一條 ---- */
+.main {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 52px;
+  padding: 0 10px 0 18px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.brand .icon {
+  width: 17px;
+  height: 17px;
+  color: var(--bot-faint);
+}
+.share {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 10px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.share .icon {
+  width: 18px;
+  height: 18px;
+}
+.name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+.name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.name .icon {
+  width: 13px;
+  height: 13px;
+  color: var(--bot-soft);
+}
+[data-brand='claude'] .top {
+  height: 48px;
+  padding: 0 12px 0 16px;
+}
+[data-brand='claude'] .share {
+  height: 32px;
+  border: 1px solid var(--bot-chip-edge);
+  border-radius: 8px;
+  font-weight: 500;
+}
+[data-brand='claude'] .share .icon {
+  display: none;
+}
+[data-brand='gemini'] .top {
+  height: 72px;
+  padding: 0 16px;
+}
+[data-brand='gemini'] .brand {
+  color: var(--bot-text);
+  font-size: 21px;
+  font-weight: 400;
+}
+[data-brand='gemini']:not([data-form='phone']) .name {
+  position: absolute;
+  left: 50%;
+  max-width: 44%;
+  translate: -50% 0;
+  color: var(--bot-soft);
+  font-size: 16px;
+  font-weight: 400;
+}
+[data-brand='gemini'] .name .icon {
+  width: 20px;
+  height: 20px;
+}
+.plan {
+  margin-right: 6px;
+  padding: 1px 9px;
+  border-radius: 8px;
+  background: var(--bot-side);
+  color: var(--bot-soft);
+  font-size: 13.5px;
+  line-height: 24px;
+}
+
+/* ---- 首頁 ---- */
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bot-hover) transparent;
+}
+/* 捲到輸入框後面的字淡掉，不是直直切一刀 */
+.screen:not([data-home], .shot) .scroll {
+  mask: linear-gradient(to top, transparent, var(--bot-text) 22px);
+  -webkit-mask: linear-gradient(to top, transparent, var(--bot-text) 22px);
+}
+[data-home] .scroll {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  flex-grow: 0.69;
+  padding: 0 20px 40px;
+}
+[data-brand='claude'][data-home] .scroll {
+  flex-grow: 0.86;
+  padding-bottom: 36px;
+}
+[data-brand='gemini'][data-home] .scroll {
+  flex-grow: 0.95;
+  padding-bottom: 24px;
+}
+.screen[data-home]:not([data-form='phone']) .main::after {
+  content: '';
+  flex: 1;
+}
+.hello {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+[data-brand='gpt'] .hello {
+  font-size: 28px;
+  line-height: 36px;
+}
+[data-brand='claude'] .hello {
+  gap: 12px;
+  font-family: var(--say);
+  font-size: 40px;
+  font-weight: 330;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+[data-brand='claude'] .hello .logo {
+  width: 34px;
+  height: 34px;
+  color: var(--bot-mark);
+}
+[data-brand='gemini'] .hello {
+  gap: 26px;
+  align-self: flex-end;
+  width: 100%;
+  max-width: 760px;
+  justify-content: flex-start;
+  padding-left: 16px;
+  font-size: 44px;
+  font-weight: 400;
+  line-height: 1.2;
+}
+[data-brand='gemini'] .hello .logo {
+  width: 40px;
+  height: 40px;
+}
+.ideas {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  padding: 23px 20px 0;
+}
+.ideas span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  padding: 0 17px;
+  border: 1px solid var(--bot-chip-edge);
+  border-radius: 20px;
+  background: var(--bot-chip);
+  color: var(--bot-soft);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.ideas .icon {
+  width: 17px;
+  height: 17px;
+}
+[data-brand='claude'] .ideas {
+  gap: 8px;
+  padding-top: 16px;
+}
+[data-brand='claude'] .ideas span {
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px 0 8px;
+  border-radius: 8px;
+  color: var(--bot-text);
+}
+[data-brand='claude'] .ideas .icon {
+  width: 19px;
+  height: 19px;
+  color: var(--bot-faint);
+}
+[data-brand='gemini'] .ideas {
+  gap: 8px;
+  padding-top: 24px;
+}
+[data-brand='gemini'] .ideas span {
+  height: 54px;
+  padding: 0 17px;
+  border-radius: 27px;
+  color: var(--bot-text);
+  font-size: 16px;
+}
+
+/* ---- 對話 ---- */
+.thread {
+  max-width: 816px;
+  margin: 0 auto;
+  padding: 4px 24px 32px;
+}
+.mine {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 26px;
+}
+.mine:first-child {
+  margin-top: 12px;
+}
+.bubble {
+  max-width: 70%;
+  padding: 6px 16px;
+  border-radius: 18px;
+  background: var(--bot-mine);
+  line-height: 24px;
+  white-space: pre-wrap;
+}
+.bubble[data-tall] {
+  padding-block: 12px;
+}
+.pic {
+  display: block;
+  max-width: min(320px, 70%);
+  max-height: 340px;
+  border-radius: 18px;
+}
+.reply {
+  margin-top: 26px;
+}
+.say {
+  min-width: 0;
+}
+.say .pic {
+  max-width: min(480px, 100%);
+  max-height: 480px;
+  margin-bottom: 14px;
+  border-radius: 16px;
+}
+[data-brand='claude'] .thread {
+  padding-top: 8px;
+}
+[data-brand='claude'] .bubble,
+[data-brand='claude'] .bubble[data-tall] {
+  max-width: 85%;
+  padding: 10px 16px;
+  border-radius: 14px;
+  line-height: 1.5;
+}
+[data-brand='claude'] .mine .pic {
+  max-width: 180px;
+  max-height: 180px;
+  border: 1px solid var(--bot-chip-edge);
+  border-radius: 12px;
+}
+[data-brand='claude'] .say {
+  padding-left: 8px;
+}
+[data-brand='gemini'] .thread {
+  max-width: 808px;
+  padding-top: 12px;
+}
+[data-brand='gemini'] .bubble,
+[data-brand='gemini'] .bubble[data-tall] {
+  max-width: 60%;
+  padding: 12px 16px;
+  border-radius: 24px 4px 24px 24px;
+  line-height: 28px;
+}
+[data-brand='gemini'] .mine .pic {
+  max-width: 220px;
+  max-height: 260px;
+}
+[data-brand='gemini'] .reply {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 28px;
+}
+.who {
+  width: 24px;
+  height: 24px;
+  margin-top: 2px;
+}
+
+/* ---- 回覆裡的字 ---- */
+.md {
+  font-family: var(--say);
+  line-height: 1.75;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md p {
+  margin: 0 0 16px;
+}
+.md :is(strong, b) {
+  font-weight: 600;
+}
+.md em {
+  font-style: italic;
+}
+.md :is(h1, h2, h3, h4, h5, h6) {
+  margin: 26px 0 10px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.md h1 {
+  font-size: 24px;
+}
+.md h2 {
+  font-size: 21px;
+}
+.md :is(ul, ol) {
+  margin: 0 0 16px;
+  padding-left: 26px;
+}
+.md li {
+  margin: 7px 0;
+}
+.md li::marker {
+  color: var(--bot-faint);
+}
+.md li > :is(ul, ol) {
+  margin: 4px 0;
+}
+.md li > p {
+  margin: 0 0 8px;
+}
+.md hr {
+  height: 1px;
+  margin: 28px 0;
+  border: 0;
+  background: var(--bot-chip-edge);
+}
+.md blockquote {
+  margin: 0 0 16px;
+  padding: 2px 0 2px 16px;
+  border-left: 4px solid var(--bot-chip-edge);
+}
+.md blockquote > :last-child {
+  margin-bottom: 0;
+}
+.md a {
+  color: var(--bot-link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.md code {
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--bot-tick);
+  color: var(--bot-tick-text);
+  font: 0.875em/1.5 var(--code);
+}
+.md del {
+  text-decoration: line-through;
+}
+.md input {
+  margin: 0 6px 0 0;
+  accent-color: var(--bot-link);
+}
+.code {
+  overflow: hidden;
+  margin: 0 0 16px;
+  border: 1px solid var(--bot-code-edge);
+  border-radius: 16px;
+  background: var(--bot-code);
+}
+.code-top {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 14px 0 16px;
+  color: var(--bot-soft);
+  font: 12.5px/20px var(--ui);
+}
+.code-copy {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.code-copy .icon {
+  width: 15px;
+  height: 15px;
+}
+.code pre {
+  overflow-x: auto;
+  padding: 10px 16px 16px;
+  white-space: pre;
+  scrollbar-width: thin;
+}
+.code pre code {
+  padding: 0;
+  background: none;
+  color: var(--bot-text);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.table {
+  overflow-x: auto;
+  margin: 0 0 16px;
+}
+.md table {
+  width: 100%;
+  /* 不用 collapse：半透明的線在 Safari 會被上下兩格各畫一次，變得比較深 */
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+.md :is(th, td) {
+  padding: 9px 14px 9px 0;
+  border-bottom: 1px solid var(--bot-chip-edge);
+  text-align: left;
+  vertical-align: top;
+}
+.md th {
+  font-weight: 600;
+}
+[data-brand='claude'] .md {
+  line-height: 1.7;
+}
+[data-brand='claude'] .code {
+  border-radius: 10px;
+}
+[data-brand='claude'] .md code {
+  border-radius: 6px;
+}
+[data-brand='gemini'] .md table {
+  border: solid var(--bot-tick);
+  border-width: 1px 0 0 1px;
+}
+[data-brand='gemini'] .md :is(th, td) {
+  padding: 10px 14px;
+  border: solid var(--bot-tick);
+  border-width: 0 1px 1px 0;
+}
+[data-brand='gemini'] .code-top span:first-child {
+  text-transform: capitalize;
+}
+
+/* 新冒出來的字淡入：ChatGPT 很快，Gemini 一整句慢慢浮出來 */
+@keyframes fresh {
+  from {
+    opacity: 0;
+  }
+}
+.writing .fresh {
+  animation: fresh 0.22s ease-out both;
+}
+[data-brand='claude'] .writing .fresh {
+  animation-duration: 0.14s;
+}
+[data-brand='gemini'] .writing .fresh {
+  animation-duration: 0.6s;
+}
+
+/* ---- 回覆下面那一排 ---- */
+.acts {
+  display: flex;
+  align-items: center;
+  margin: 8px 0 0 -7px;
+  color: var(--bot-soft);
+}
+.acts > * {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+.acts > button:hover {
+  background: var(--bot-hover);
+}
+.acts .icon {
+  width: 18px;
+  height: 18px;
+}
+.acts .on {
+  color: var(--bot-text);
+}
+.acts .on .line {
+  fill: currentColor;
+}
+.mine .acts {
+  margin: -4px 0 -10px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.mine:is(:hover, :focus-within) .acts {
+  opacity: 1;
+}
+@media (hover: none) {
+  .mine .acts {
+    opacity: 0.55;
+  }
+}
+[data-brand='gemini'] .say .acts {
+  margin: 10px 0 0 -9px;
+}
+[data-brand='gemini'] .say .acts > * {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+}
+[data-brand='gemini'] .acts .icon {
+  width: 20px;
+  height: 20px;
+}
+
+/* ---- 在想 ---- */
+@keyframes breathe {
+  50% {
+    scale: 1.28;
+  }
+}
+@keyframes sweep {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -60% 0;
+  }
+}
+@keyframes bloom {
+  0%,
+  100% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  35% {
+    rotate: 34deg;
+    scale: 0.82;
+  }
+  70% {
+    rotate: 72deg;
+    scale: 1.08;
+  }
+}
+@keyframes spin {
+  to {
+    rotate: 360deg;
+  }
+}
+@keyframes twinkle {
+  50% {
+    scale: 0.72;
+    rotate: 180deg;
+  }
+  to {
+    rotate: 180deg;
+  }
+}
+.dot {
+  display: block;
+  width: 13px;
+  height: 13px;
+  margin: 8px 0 8px 2px;
+  border-radius: 50%;
+  background: var(--bot-text);
+  animation: breathe 1.25s ease-in-out infinite;
+}
+.shine {
+  background: linear-gradient(100deg, var(--bot-faint) 38%, var(--bot-text) 50%, var(--bot-faint) 62%) 130% 0 / 220% 100% no-repeat;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: sweep 1.9s linear infinite;
+}
+.spark {
+  width: 28px;
+  height: 28px;
+  margin: 18px 0 2px 8px;
+  color: var(--bot-mark);
+}
+.say .spark {
+  margin-left: 0;
+}
+.spark.on {
+  animation: bloom 1.5s ease-in-out infinite;
+}
+.orbit {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.orbit .logo {
+  width: 18px;
+  height: 18px;
+  animation: twinkle 1.8s ease-in-out infinite;
+}
+.orbit::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  background: conic-gradient(transparent 20%, var(--bot-star-blue));
+  mask: radial-gradient(closest-side, transparent calc(100% - 2.5px), var(--bot-star-blue) calc(100% - 2px));
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 2.5px), var(--bot-star-blue) calc(100% - 2px));
+  animation: spin 1s linear infinite;
+}
+.thought {
+  margin-bottom: 12px;
+  color: var(--bot-soft);
+}
+.thought-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  min-height: 28px;
+}
+.thought-head .icon {
+  width: 15px;
+  height: 15px;
+  rotate: -90deg;
+}
+[data-open] > .thought-head .icon {
+  rotate: 0deg;
+}
+.thought-text {
+  margin: 6px 0 16px;
+  padding: 2px 0 2px 16px;
+  border-left: 2px solid var(--bot-chip-edge);
+  font-size: 14.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+[data-brand='claude'] .thought {
+  font-size: 14px;
+}
+[data-brand='claude'] .thought-text {
+  font-size: 14px;
+}
+[data-brand='gemini'] .thought-head {
+  gap: 10px;
+  color: var(--bot-text);
+  font-size: 16px;
+  font-weight: 500;
+}
+[data-brand='gemini'] .thought-head .icon {
+  width: 22px;
+  height: 22px;
+  rotate: 0deg;
+}
+[data-brand='gemini'] [data-open] > .thought-head .icon {
+  rotate: 180deg;
+}
+[data-brand='gemini'] .thought-text {
+  border-left-width: 1px;
+  border-color: var(--bot-faint);
+  font-style: italic;
+}
+
+/* ---- 輸入框 ---- */
+.dock {
+  position: relative;
+  flex: none;
+  width: 100%;
+  max-width: 816px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+.box {
+  position: relative;
+  display: grid;
+  grid-template:
+    'pic pic pic pic pic' auto
+    'add ask model mic go' auto / auto minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  border: 1px solid var(--bot-box-edge);
+  background: var(--bot-box);
+  background-clip: padding-box;
+  box-shadow: var(--bot-box-lift);
+  cursor: text;
+}
+.ask {
+  grid-area: ask;
+  display: block;
+  width: 100%;
+  max-height: 200px;
+  overflow: hidden auto;
+  line-height: 24px;
+  white-space: pre-wrap;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bot-hover) transparent;
+  resize: none;
+}
+.ask::placeholder {
+  color: var(--bot-faint);
+  opacity: 1;
+}
+/* 存圖片時輸入框換成這個 */
+.ask.empty {
+  color: var(--bot-faint);
+}
+.box > :is(.add, .mic, .go) {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+.add {
+  grid-area: add;
+}
+button.add:hover {
+  background: var(--bot-hover);
+}
+.mic {
+  grid-area: mic;
+}
+.model {
+  display: flex;
+  grid-area: model;
+  align-items: center;
+  gap: 5px;
+  color: var(--bot-soft);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.box > .model {
+  padding: 0 8px;
+}
+.model i {
+  color: var(--bot-faint);
+  font-style: normal;
+}
+.model .icon {
+  width: 14px;
+  height: 14px;
+}
+.go {
+  grid-area: go;
+}
+.go:is(.send, .stop),
+[data-brand='gpt'] .go {
+  background: var(--bot-key);
+  color: var(--bot-on-key);
+}
+.square {
+  width: 11px;
+  height: 11px;
+  border-radius: 2.5px;
+  background: currentColor;
+}
+.attached {
+  position: relative;
+  grid-area: pic;
+  width: fit-content;
+  padding: 10px 10px 2px;
+}
+.attached img {
+  display: block;
+  max-width: 160px;
+  height: 92px;
+  border-radius: 14px;
+  object-fit: cover;
+}
+.attached button {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--bot-text);
+  color: var(--bot-bg);
+}
+.attached .icon {
+  width: 14px;
+  height: 14px;
+  stroke-width: 10%;
+}
+.fine {
+  padding: 8px 12px;
+  color: var(--bot-soft);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+}
+
+[data-brand='gpt'] .box {
+  min-height: 52px;
+  padding: 7px 8px;
+  border-radius: 28px;
+}
+[data-brand='gpt'] .ask {
+  padding: 0 4px 0 6px;
+}
+[data-brand='gpt'] .box[data-tall] {
+  grid-template:
+    'pic pic pic pic pic' auto
+    'ask ask ask ask ask' auto
+    'add . model mic go' auto / auto minmax(0, 1fr) auto auto auto;
+}
+[data-brand='gpt'] .box[data-tall] .ask {
+  padding: 8px 10px 10px;
+}
+[data-brand='gpt'] .go .voice {
+  stroke-width: 10.83%;
+}
+[data-brand='gpt'] .go.send .icon {
+  stroke-width: 9.58%;
+}
+
+[data-brand='claude'] .box {
+  grid-template:
+    'pic pic pic pic pic' auto
+    'ask ask ask ask ask' auto
+    'add . model mic go' auto / auto minmax(0, 1fr) auto auto auto;
+  padding: 8px 10px 9px;
+  border-radius: 20px;
+}
+[data-brand='claude'] .ask {
+  min-height: 40px;
+  padding: 8px 10px;
+}
+[data-brand='claude'][data-home]:not([data-form='phone']) .ask {
+  min-height: 72px;
+  padding-top: 11px;
+}
+[data-brand='claude'] .box > :is(.add, .mic, .go) {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+[data-brand='claude'] .box > .model {
+  color: var(--bot-text);
+}
+[data-brand='claude'] .go.stop {
+  border: 1px solid var(--bot-chip-edge);
+  background: transparent;
+  color: var(--bot-text);
+}
+[data-brand='claude'] .go .voice {
+  stroke-width: 6.25%;
+}
+[data-brand='claude'] .fine {
+  color: var(--bot-faint);
+}
+[data-brand='claude'][data-home]:not([data-form='phone']) .dock {
+  max-width: 723px;
+}
+
+[data-brand='gemini'] .box {
+  grid-template:
+    'pic pic pic pic pic pic' auto
+    'ask ask ask ask ask ask' auto
+    'add tools . model mic go' auto / auto auto minmax(0, 1fr) auto auto auto;
+  padding: 14px 12px 10px;
+  border-radius: 32px;
+}
+[data-brand='gemini'] .ask {
+  min-height: 52px;
+  padding: 4px 11px 10px;
+}
+[data-brand='gemini'] .box > :is(.add, .mic, .go) {
+  width: 40px;
+  height: 40px;
+  color: var(--bot-soft);
+}
+[data-brand='gemini'] .box > :is(.add, .mic) .icon {
+  width: 22px;
+  height: 22px;
+}
+.tools {
+  display: flex;
+  grid-area: tools;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  color: var(--bot-soft);
+  font-size: 14.5px;
+}
+[data-brand='gemini'] .box > .model {
+  padding: 0 10px;
+  font-size: 14.5px;
+}
+[data-brand='gemini'] .model .icon {
+  width: 20px;
+  height: 20px;
+}
+/* 打了字之後，麥克風的位置換成送出 */
+[data-brand='gemini']:not([data-form='phone']) .box .go.voice,
+[data-brand='gemini'] .box:has(.go:not(.voice)) .mic {
+  display: none;
+}
+[data-brand='gemini'] .box > .go:is(.send, .stop) {
+  color: var(--bot-on-key);
+}
+[data-brand='gemini'] .fine {
+  padding: 14px 12px;
+}
+
+/* ---- 換你當 AI ---- 這條不是模仿的一部分，用網站自己的顏色，存圖片時會拿掉 */
+.turn {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 24px);
+  padding: 3px 4px 3px 14px;
+  border-radius: 22px;
+  background: var(--accent);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.22);
+  color: var(--on-accent);
+  font-size: 14px;
+  line-height: 1.35;
+  white-space: nowrap;
+  translate: -50% 0;
+}
+.turn b {
+  font-weight: 700;
+}
+.turn button {
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: 19px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.turn button:hover {
+  background: rgb(255 255 255 / 0.18);
+}
+
+.screen[data-yours] .thread {
+  padding-bottom: 66px;
+}
+
+/* ---- 手機的 App ---- */
+.status {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  padding: 8px 26px 0 38px;
+  font-size: 16.5px;
+  font-weight: 600;
+}
+.signs {
+  width: 74px;
+  height: 13.3px;
+  fill: currentColor;
+}
+[data-form='phone'] .top {
+  position: relative;
+  gap: 12px;
+  height: 60px;
+  padding: 0 14px;
+}
+/* 真的手機全螢幕時避開瀏海和下面的橫條 */
+[data-bare] .main {
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+}
+.round,
+.pair {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  border: 1px solid var(--bot-round-edge);
+  border-radius: 22px;
+  background: var(--bot-round);
+  box-shadow: var(--bot-round-lift);
+}
+.round {
+  width: 44px;
+}
+.pair {
+  padding: 0 3px;
+}
+[data-form='phone'] .top .icon.line {
+  width: 22px;
+  height: 22px;
+}
+[data-form='phone'] .top > :last-child {
+  margin-left: auto;
+}
+[data-form='phone'] .brand {
+  font-size: 17px;
+  font-weight: 600;
+}
+[data-form='phone'] .brand .icon.line {
+  width: 16px;
+  height: 16px;
+}
+[data-form='phone'][data-brand='gemini'] .brand {
+  color: var(--bot-text);
+  font-size: 15.5px;
+  font-weight: 400;
+}
+[data-form='phone'] .brand .model {
+  gap: 3px;
+  color: inherit;
+  font-size: inherit;
+}
+[data-form='phone'] .top .name {
+  flex: 1;
+  justify-content: center;
+  font-size: 16px;
+}
+[data-form='phone'] .thread {
+  padding: 6px 18px 24px;
+}
+[data-form='phone'][data-home] .scroll {
+  align-items: center;
+  flex-grow: 1;
+  padding: 0 34px;
+}
+[data-form='phone'] .hello {
+  flex-direction: column;
+  gap: 16px;
+  align-self: center;
+  justify-content: center;
+  padding: 0;
+  font-size: 27px;
+  line-height: 1.35;
+}
+[data-form='phone'] .hello .logo {
+  width: 36px;
+  height: 36px;
+}
+[data-form='phone'][data-brand='gpt'] .hello {
+  font-weight: 600;
+  font-size: 24px;
+}
+[data-form='phone'][data-brand='claude'] .hello {
+  font-size: 31px;
+}
+[data-form='phone'] :is(.bubble, .bubble[data-tall]) {
+  max-width: 80%;
+  padding: 10px 16px;
+  border-radius: 22px;
+  font-size: 16.5px;
+  line-height: 24px;
+}
+[data-form='phone'] .md {
+  font-size: 16.5px;
+  line-height: 1.62;
+}
+/* 手指要按得到 */
+[data-form='phone'] .acts > * {
+  width: 38px;
+  height: 40px;
+}
+[data-form='phone'] .say .acts {
+  margin: 4px 0 0 -10px;
+}
+[data-form='phone'] .mine .acts {
+  margin: -6px -8px -18px 0;
+}
+[data-form='phone'][data-brand='gemini'] .reply:not(.waiting) {
+  display: block;
+}
+[data-form='phone'][data-brand='gemini'] .reply:not(.waiting) .who {
+  display: none;
+}
+[data-form='phone'] .dock {
+  padding: 0 14px 18px;
+}
+[data-form='phone'] .ask {
+  font-size: 17px;
+}
+[data-form='phone'][data-brand='gpt'] .box {
+  min-height: 50px;
+  margin-left: 58px;
+  padding: 6px;
+  border-radius: 25px;
+}
+[data-form='phone'][data-brand='gpt'] .ask {
+  padding-left: 10px;
+}
+/* ChatGPT 的 App 把加號放在輸入框外面，自己一顆 */
+[data-form='phone'][data-brand='gpt'] .box > .add {
+  position: absolute;
+  grid-area: auto;
+  bottom: 0;
+  left: -59px;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--bot-box-edge);
+  background: var(--bot-box);
+  box-shadow: var(--bot-box-lift);
+}
+[data-form='phone'][data-brand='gpt'] .box[data-tall] {
+  grid-template:
+    'pic pic pic' auto
+    'ask ask ask' auto
+    '. mic go' auto / minmax(0, 1fr) auto auto;
+}
+[data-form='phone'][data-brand='claude'] .box {
+  border-radius: 26px;
+}
+[data-form='phone'][data-brand='claude'] .box > :is(.add, .mic, .go) {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+[data-form='phone'][data-brand='claude'] .fine {
+  padding-bottom: 0;
+}
+[data-form='phone'][data-brand='gemini'] .box {
+  grid-template:
+    'pic pic pic pic' auto
+    'add ask mic go' auto / auto minmax(0, 1fr) auto auto;
+  margin: 0 8px;
+  padding: 12px;
+  border-radius: 33px;
+}
+[data-form='phone'][data-brand='gemini'] .ask {
+  min-height: 0;
+  padding: 0 8px 0 4px;
+  font-size: 18.5px;
+}
+[data-form='phone'][data-brand='gemini'] .say .acts > * {
+  width: 44px;
+  height: 40px;
+}
+[data-form='phone'][data-brand='gemini'] .say .acts {
+  margin: 6px 0 0 -12px;
+}
+[data-form='phone'][data-brand='gemini'] .tools {
+  display: none;
+}
+[data-form='phone'][data-brand='gemini'] .box > .go {
+  background: var(--bot-key);
+  color: var(--bot-on-key);
+}
+[data-form='phone'][data-brand='gemini'] .box > .go.stop {
+  background: var(--bot-hover);
+  color: var(--bot-text);
+}
+[data-form='phone'][data-brand='gemini'] .say .fine {
+  padding: 12px 0 0;
+  color: var(--bot-faint);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: left;
+}
+.fine u {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+/* Gemini 的 App：首頁下面是藍色的光，在想和回答的時候整片暈開、慢慢飄 */
+.glow {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  background: radial-gradient(120% 62% at 50% 100%, var(--bot-glow-3) 0 42%, transparent 100%);
+  opacity: 0;
+  transition: opacity 0.8s;
+}
+.glow::after {
+  content: '';
+  position: absolute;
+  inset: -12%;
+  background:
+    radial-gradient(62% 34% at 84% 26%, var(--bot-glow-1), transparent),
+    radial-gradient(70% 34% at 96% 46%, var(--bot-glow-2), transparent),
+    radial-gradient(80% 34% at 30% 52%, var(--bot-glow-3), transparent);
+  opacity: 0;
+  transition: opacity 0.8s;
+  animation: drift 7s ease-in-out infinite alternate;
+}
+[data-home] .glow {
+  opacity: 0.9;
+}
+[data-busy] .glow {
+  background: none;
+  opacity: 0.85;
+}
+[data-busy] .glow::after {
+  opacity: 1;
+}
+@keyframes drift {
+  from {
+    transform: translate(3%, -3%) rotate(-3deg);
+  }
+  to {
+    transform: translate(-6%, 5%) rotate(5deg) scale(1.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glow::after,
+  .dot,
+  .shine,
+  .spark.on,
+  .orbit .logo,
+  .orbit::before {
+    animation: none;
+  }
+}
+
+/* ---- 存圖片 ---- 整段對話攤開，不要捲軸，停在演完的樣子 */
+.screen.shot {
+  height: auto;
+}
+.shot .scroll {
+  overflow: visible;
+}
+.shot :is(.code pre, .table) {
+  overflow: hidden;
+}
+.shot * {
+  animation: none !important;
+  transition: none !important;
+}
