@@ -92,6 +92,12 @@ export class Sounds {
     return FILES[`./sfx/${mine}-1.mp3`] ? mine : `${this.home}_${name}`
   }
 
+  /** 場景有自己的這種聲音就用自己的，沒有就用共用的 */
+  private or(name: string, common: string): string {
+    const mine = this.own(name)
+    return this.takes.has(mine) ? mine : common
+  }
+
   /** 一直響的聲音：場景有自己的就用自己的（平底鍋是滋滋聲，不是流水），沒有就用共用的 */
   private looped(kind: string): string {
     const mine = this.own(kind)
@@ -285,7 +291,7 @@ export class Sounds {
         break
       case What.Kick:
         // 琴鍵的音高要看是哪一格，由 `note` 播
-        if (e.other !== Mat.Key) this.one(this.takes.has(this.own('ding')) ? this.own('ding') : 'boing', mine * 0.8, { at, rate: 0.95 + Math.random() * 0.1 })
+        if (e.other !== Mat.Key) this.one(this.or('ding', 'boing'), mine * 0.8, { at, rate: 0.95 + Math.random() * 0.1 })
         break
       case What.Cup:
         this.one('cup', me ? 1 : 0.75, { at })
@@ -294,24 +300,27 @@ export class Sounds {
         this.splash(at, me)
         break
       case What.Out:
-        this.one('whoosh', mine * 0.7, { at, rate: 0.8 })
+        this.one(this.or('out', 'whoosh'), mine * 0.7, { at, rate: this.takes.has(this.own('out')) ? 1 : 0.8 })
         break
       case What.Back:
         this.one('back', mine * 0.7, { at })
         break
       case What.Enter:
-        this.one('thunk', mine * 0.55, { at, rate: 1.1 })
+        if (this.takes.has(this.own('enter'))) this.one(this.own('enter'), mine * 0.8, { at })
+        else this.one('thunk', mine * 0.55, { at, rate: 1.1 })
         break
       case What.Leave:
-        this.one('thunk', mine * 0.9, { at, rate: 0.9 })
-        this.one('whoosh', mine * 0.8, { at })
+        if (this.takes.has(this.own('leave'))) this.one(this.own('leave'), mine * 0.9, { at })
+        else {
+          this.one('thunk', mine * 0.9, { at, rate: 0.9 })
+          this.one('whoosh', mine * 0.8, { at })
+        }
         break
     }
   }
 
   splash(at: Vector3, me: boolean) {
-    const own = this.own('splash')
-    this.one(this.takes.has(own) ? own : 'splash', me ? 1 : 0.75, { at, rate: 0.95 + Math.random() * 0.1 })
+    this.one(this.or('splash', 'splash'), me ? 1 : 0.75, { at, rate: 0.95 + Math.random() * 0.1 })
   }
 
   /** 鏡頭跟著的球滾得多快、滾在什麼上面 */
@@ -342,9 +351,9 @@ export class Sounds {
     this.one('tick', 0.6)
   }
 
-  /** 木琴：比最低的 do 高幾個半音 */
-  note(step: number, gain: number, at: Vector3) {
-    this.one(this.own('note'), gain, { at, rate: 2 ** (step / 12) })
+  /** 木琴、風琴、電磁砲的線圈：比最低的那個音高幾個半音 */
+  note(step: number, gain: number, at: Vector3, name = 'note') {
+    this.one(this.own(name), gain, { at, rate: 2 ** (step / 12) })
   }
 
   /** 地圖自己的聲音，例如大鐘 */

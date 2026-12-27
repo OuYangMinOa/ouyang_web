@@ -137,10 +137,10 @@ def dye(part, fn):
 
 
 def split(part, planes):
-    """沿著幾個平面把三角形切開，表面不會動。`planes`：[(法線, 離原點多遠)]。切過的地方再上色，分界才是乾淨的線"""
+    """沿著幾個平面把三角形切開，表面不會動。`planes`：[(法線, 離原點多遠)]，或是一個函式 (p) → 帶正負號的距離。切過的地方再上色，分界才是乾淨的線"""
     q = part.copy()
-    for n, d in planes:
-        s = q.p @ np.asarray(n, float) - d
+    for plane in planes:
+        s = np.array(plane(q.p), float) if callable(plane) else q.p @ np.asarray(plane[0], float) - plane[1]
         s[np.abs(s) < 1e-6] = 0
         up = (s[q.f] >= 0).sum(1)
         hit = (up > 0) & (up < 3) & (s[q.f].min(1) < 0) & (s[q.f].max(1) > 0)

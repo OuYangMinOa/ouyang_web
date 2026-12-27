@@ -6,8 +6,8 @@ import struct
 
 import numpy as np
 
-MOVER = dict(spin=0, swing=1, slide=2, track=3)
-ZONE = dict(push=0, carry=1, kill=2, belt=3)
+MOVER = dict(spin=0, swing=1, slide=2, track=3, gate=4, wheel=5)
+ZONE = dict(push=0, carry=1, kill=2, belt=3, field=4, well=5)
 SHAPE = dict(box=0, cylinder=1, ball=2)
 
 

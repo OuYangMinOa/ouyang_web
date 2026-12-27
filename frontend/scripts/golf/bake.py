@@ -272,6 +272,8 @@ def reveal(k, part, amb, sun, turns=6, least=0.12):
     whose = np.arange(faces)
     for _ in range(turns):
         t = np.flatnonzero(ask)
+        if not len(t):
+            break
         way = kit.unit(q.n[q.f[t]].sum(1))
         real = k.spots(q.p[q.f[t]].mean(1), way, 0.5)[0].mean(-1)
         off = real > amb[q.f[t]].mean((1, 2)) * 2.2 + floor

@@ -57,6 +57,7 @@ class World:
         self.carve = []           # 挖下去的地方（水溝）：(shapely 形狀, 最高到哪)
         self.pits = []            # 四面有牆的坑：一樣的寫法，但是外面的地一路平到牆邊
         self.low = None           # 物理用的地面高度，沒有就用 `Z`
+        self.void = False         # 在太空：沒有地面，掉下去就一直掉到出界
         self.blocks = []          # 室內的家具：(x0, x1, y0, y1, 多高)，物理當成實心的方塊
         self.bare = []            # 球道翹起來、從旁邊看得到底下的地方（shapely 形狀）：蓋住的地形照樣要畫
         self.beds = []            # 地形要貼著的路（鐵軌、小徑）：(shapely 形狀, 路上的點)，地面照樣看得到
@@ -366,12 +367,14 @@ class World:
             for poly, _, ground in h.outlines:
                 if ground:
                     under |= shapely.contains_xy(poly, flat[:, 0], flat[:, 1])
-            gf = gf[~under[gf].all(1)]
+            gf = gf[:0] if self.void else gf[~under[gf].all(1)]
             q, gm = flat[gf], np.where(wet.reshape(-1)[gf[:, [[0, 1, 2], [0, 2, 3]]]].all(2), lane.MAT['water'], lane.MAT['out'])      # 一格兩個三角形
             for part, kind in self.furniture(lo, hi):
                 q, gm = np.concatenate([q, part]), np.vstack([gm, np.full((len(part), 2), lane.MAT[kind])])
             away = ~((q[:, :, :2].min(1) - 0.4 < h.cup[:2]) & (q[:, :, :2].max(1) + 0.4 > h.cup[:2])).all(1)
-            q, gm = self.clear_way(h, q[away], gm[away])
+            q, gm = q[away], gm[away]
+            if len(q):
+                q, gm = self.clear_way(h, q, gm)
             gf = np.arange(len(q) * 4).reshape(-1, 4) + len(p)
             p2 = np.concatenate([p, q.reshape(-1, 3)])
             f2 = np.concatenate([f, gf[:, [0, 1, 2]], gf[:, [0, 2, 3]]])
