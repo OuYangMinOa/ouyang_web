@@ -1605,7 +1605,7 @@ DELETE /api/calendar/events/{id}
    大廳、側邊欄、AI 助手的「搜尋本站功能」和網站地圖都從這裡產生。
 
 共用的東西在 `tools/kit/`：`ui.tsx`（分頁、選項、複製和下載圖片的按鈕、全螢幕）、`store.ts`（記住設定）、`random.ts`（同一個名字每次結果都一樣的亂數）、
-`audio.ts`（合成音效）、`canvas.ts` 和 `draw.ts`（畫成品圖）、`gif.ts`（GIF 編碼）、`useRecorder.ts`（錄音）、`link.ts`（把內容放進網址的 `#` 後面，不會送到伺服器）、`ics.ts`（行事曆檔）。
+`audio.ts`（合成音效）、`scene/`（[寫實場景](#寫實場景壁爐老電視煎培根)的舞台）、`canvas.ts` 和 `draw.ts`（畫成品圖）、`gif.ts`（GIF 編碼）、`useRecorder.ts`（錄音）、`link.ts`（把內容放進網址的 `#` 後面，不會送到伺服器）、`ics.ts`（行事曆檔）。
 用到 `kit` 的 class、但沒有從 `ui.tsx` 引入元件時，要自己 `import '../kit/kit.css'`。
 成品圖用 `canvas.ts` 的 `paintWithFonts` 等字型（太慢就先用後備字型畫，載好再畫一次）；要調色就用 `paintTinted`，Safari 的畫布沒有 `ctx.filter`。
 
@@ -1648,7 +1648,7 @@ DELETE /api/calendar/events/{id}
 
 上班摸魚、玄學、舒壓、惡搞、暗號、測試這幾類，還有其他分類裡的一部分。大多看程式就懂，下面只記容易忘的地方。
 
-- **音效**（電子木魚、罐頭音效板、環境音混音器、音樂格子…）：全部用 Web Audio 當場合成，沒有音檔。
+- **音效**（電子木魚、罐頭音效板、環境音混音器、音樂格子…）：用 Web Audio 當場合成，沒有音檔。只有[壁爐、老電視、煎培根](#寫實場景壁爐老電視煎培根)是錄音。
 - **紙和螢幕**：籤詩、農民曆、信這類紙張用 `--sheet*`，每種風格一組；終端機、跑馬燈用 `--crt-*`，本來就是黑的，不跟著風格換。場景固定是晚上的（數羊、放煙火）只用深淺主題都差不多的 `--ww-night*`。
 - **假裝很忙**（`tools/fake-busy/`）：大的畫面一個一個資料夾，選了才下載。
   - `windows/`：Windows 11 的桌面和檔案複製視窗，對著真的視窗調的（`--win-*`，只分深淺，不分風格）。進度的演法在 `copyJob.ts`。
@@ -1667,6 +1667,42 @@ DELETE /api/calendar/events/{id}
 - **上班族農民曆、出生那天的月亮、奇怪紀念日**：農曆和節氣沿用日曆的 `calendar/`，月亮的位置用 Meeus 的公式推算，誤差約半小時。
 
 會過期、要偶爾看一下的數字：`world-now/counters.ts`（此刻的地球，每項都是平均速度）、`odd-units/units.ts`（新聞單位換算的面積、重量、價錢）、`reincarnation/births.ts`（出生人數）。
+
+### 寫實場景：壁爐、老電視、煎培根
+
+舒壓類的這三個共用 `tools/kit/scene/`。鏡頭不動：背景先在 Blender 裡用光線追蹤算好，會動的東西由瀏覽器用同一顆鏡頭即時畫上去。沒有用 three.js，直接寫 WebGL2。
+
+- **一盞燈一張圖**（`plates/*.webp`）：場景裡每種光單獨算一張（爐火、檯燈、太陽、天光…），瀏覽器照那盞燈現在多亮加起來，
+  所以火光會跟著火焰閃、燈可以開關、可以換早晚。圖存成最亮剛好等於 1，實際多亮記在 `plates.json`。小螢幕抓長寬各一半的 `-s`。
+- **壁爐**（`fireplace/`）：火焰是在顯示卡上算的 3D 燃燒模擬（`fire.ts`），木柴會掉、會疊、會燒斷、會變成炭（`wood.ts`）。火光照在石頭上的五張底圖，亮度直接從火焰量出來。
+- **老電視**（`tv/`）：節目（`programs.ts`）→ 訊號（雪花、重影、不同步）→ 映像管（掃描線、三色螢光粉）→ 照亮客廳，都在 `looks.ts`。
+  圖卡、天氣、乒乓球、收播是畫布即時畫的，其他是短片（`clips/`，轉到那一台才下載）。加一台就在 `PROGRAMMES` 加一筆。
+- **煎培根**（`bacon/`）：一片培根是 41 × 7 個點的軟布，瘦肉縮得比肥肉多，邊邊就自己捲起來（`cook.ts`）；每個點各自記兩面幾分熟、還有多少水和油，顏色、泡泡、蒸氣、滋滋聲都照這個來。
+- **舞台**（`Stage.tsx`）：每個場景是一個 `createXxx(setup)`，回傳 `Scene`（`frame`、`resize`、`down`／`move`／`up`）。舞台管載入進度、全螢幕、滑鼠和手指，太慢就自動降畫質（`setLevel`）；捲到看不見的時候不畫。
+- **聲音**（`sound.ts`）：檔名是「種類-編號.mp3」，同一種有好幾個版本輪流播。瀏覽器要使用者點過才准出聲，所以第一次點畫面才開始下載和播放。
+
+圖、模型、聲音都由 `frontend/scripts/calm/` 產生，要改畫面才需要跑（Python 3.13，`pip install bpy numpy scipy pillow opencv-python`；算圖用 NVIDIA RTX 顯示卡，一個場景幾分鐘）。在 `frontend/` 底下：
+
+```bash
+python scripts/calm/fetch.py                          # 下載模型、材質和照片（放在 node_modules/.cache/calm/，可以用 CALM_CACHE 換地方）
+python scripts/calm/logs.py                           # 壁爐的木柴（模型和貼圖）
+python scripts/calm/fireplace.py                      # 壁爐的底圖；tv.py、bacon.py 也是，加 --quick 先看樣子
+python scripts/calm/strips.py                         # 培根的紋理，跑 bacon.py 之前要先有
+python scripts/calm/clips.py train saucer fish        # 電視播的短片
+node scripts/calm/record.mjs bacon <開發伺服器網址>     # 把壁爐、煎培根錄成電視節目（需要 playwright-core，位置用環境變數 PLAYWRIGHT 指定）
+python scripts/calm/sounds.py bacon/sizzle            # 重做名字開頭是這個的聲音（需要 ffmpeg；處理聲音的工具在 raid-sfx.py）
+```
+
+`fireplace.py`、`tv.py`、`bacon.py` 開頭的鏡頭和尺寸要跟各自的 `looks.ts` 一樣，改了一邊另一邊也要改。
+
+素材只用公有領域或 CC0 的，理由跟[星穹討伐](#星穹討伐)一樣：
+
+| 來源 | 用在哪裡 | 授權 |
+| --- | --- | --- |
+| [Poly Haven](https://polyhaven.com) | 石頭、磚、木頭、布的材質；時鐘、花瓶、書、相框、電視機殼、木櫃、熱水瓶、盆栽、橡皮鴨、茶杯、扶手椅、砧板的模型（清單在 `fetch.py`） | CC0 |
+| [ambientCG](https://ambientcg.com) 的 TreeEnd002、TreeEnd004 | 木柴的斷面 | CC0 |
+| [rawpixel 5907308](https://www.rawpixel.com/image/5907308)、[Грудинка.jpg](https://commons.wikimedia.org/wiki/File:Грудинка.jpg)（George Shuklin） | 培根的紋理 | CC0、公有領域 |
+| 美國國家公園管理局的聲音庫，[CC0-Public-Domain-Sounds](https://github.com/lavenderdotpet/CC0-Public-Domain-Sounds) 裡的 Kenney、rubberduck 等人的音效包 | 柴火、油鍋、敲木頭、金屬、開關 | 公有領域、CC0 |
 
 ### 資料檔
 

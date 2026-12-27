@@ -1,0 +1,22 @@
+.kit .bacon-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  min-height: 28px;
+  color: var(--text-h);
+}
+.bacon-now .muted {
+  font-variant-numeric: tabular-nums;
+}
+.kit .bacon-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+/* 手機：整張桌子都要看得到（砧板、鍋子、盤子排成一排） */
+@media (max-width: 600px) {
+  .scene-stage.bacon-stage {
+    aspect-ratio: 1;
+  }
+}

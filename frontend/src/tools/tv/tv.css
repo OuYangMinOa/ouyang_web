@@ -1,0 +1,42 @@
+.kit .tv-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 28px;
+  color: var(--text-h);
+}
+.tv-signal {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 16px;
+}
+.tv-signal i {
+  width: 5px;
+  border-radius: 1px;
+  background: var(--border);
+}
+.tv-signal i:nth-child(1) {
+  height: 5px;
+}
+.tv-signal i:nth-child(2) {
+  height: 8px;
+}
+.tv-signal i:nth-child(3) {
+  height: 11px;
+}
+.tv-signal i:nth-child(4) {
+  height: 13px;
+}
+.tv-signal i:nth-child(5) {
+  height: 16px;
+}
+.tv-signal i.on {
+  background: var(--accent);
+}
+.kit .tv-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
