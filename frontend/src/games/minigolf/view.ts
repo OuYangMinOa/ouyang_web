@@ -38,9 +38,11 @@ uniform float veils;
 uniform int veil;
 /** 月亮多大（半徑幾弧度），0 沒有 */
 uniform float moon;
-/** 在太空：沒有空氣，星星一直到腳底下。orb 是天上那個大東西：1 地球、2 黑洞 */
-uniform int orb;
+/** 天上那個大東西在哪個方向。ORB 是哪一種：0 沒有、1 地球、2 黑洞；有的話就是在太空，沒有空氣，星星一直到腳底下。
+    三種天空分開編譯，不然每張地圖一開始都要等地球和黑洞編完 */
 uniform vec3 orbWay;
+/** 立體雜訊疊幾層。寫死的話編譯器會每一層都展開，編譯要多花一倍以上的時間 */
+uniform int octaves;
 out vec4 outColor;
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
@@ -55,6 +57,7 @@ float fbm(vec2 p) {
   return s;
 }
 
+#if ORB > 0
 float hash3(vec3 p) { p = fract(p * vec3(0.1031, 0.1130, 0.1377)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
 float noise3(vec3 p) {
   vec3 i = floor(p), f = fract(p);
@@ -65,7 +68,7 @@ float noise3(vec3 p) {
 }
 float fbm3(vec3 p) {
   float s = 0.0, a = 0.5;
-  for (int i = 0; i < 5; i++) { s += a * noise3(p); p = p * 2.03 + 7.1; a *= 0.5; }
+  for (int i = 0; i < octaves; i++) { s += a * noise3(p); p = p * 2.03 + 7.1; a *= 0.5; }
   return s;
 }
 
@@ -76,18 +79,18 @@ vec3 galaxy(vec3 d) {
   float wool = fbm3(d * 3.2 + 4.0);
   float band = exp(-pow((off + (wool - 0.5) * 0.35) * 3.1, 2.0));
   float dust = smoothstep(0.42, 0.66, fbm3(d * 5.5 + 11.0)) * exp(-off * off * 30.0);
-  vec3 c = mix(vec3(0.16, 0.19, 0.30), vec3(0.34, 0.25, 0.20), smoothstep(0.35, 0.75, wool)) * band * (0.25 + wool) * (orb == 2 ? 0.42 : 0.20) * (1.0 - 0.85 * dust);
-  if (orb == 2) {
-    float a = fbm3(d * 1.7 + 21.0), b = fbm3(d * 2.6 + 40.0 + a);
-    c += vec3(0.30, 0.07, 0.36) * pow(smoothstep(0.42, 0.86, a), 1.5) * 0.40 + vec3(0.03, 0.17, 0.26) * pow(smoothstep(0.44, 0.84, b), 1.5) * 0.42;
-  }
+  vec3 c = mix(vec3(0.16, 0.19, 0.30), vec3(0.34, 0.25, 0.20), smoothstep(0.35, 0.75, wool)) * band * (0.25 + wool) * (ORB == 2 ? 0.42 : 0.20) * (1.0 - 0.85 * dust);
+#if ORB == 2
+  float a = fbm3(d * 1.7 + 21.0), b = fbm3(d * 2.6 + 40.0 + a);
+  c += vec3(0.30, 0.07, 0.36) * pow(smoothstep(0.42, 0.86, a), 1.5) * 0.40 + vec3(0.03, 0.17, 0.26) * pow(smoothstep(0.44, 0.84, b), 1.5) * 0.42;
+#endif
   vec3 q = d * 290.0;
   vec3 cell = floor(q);
   float r = hash3(cell);
   c += step(0.978 - 0.03 * band, r) * (1.0 - smoothstep(0.0, 0.42, length(q - cell - 0.5))) * mix(vec3(0.7, 0.8, 1.1), vec3(1.1, 0.9, 0.75), fract(r * 77.0)) * (0.20 + 0.75 * fract(r * 311.0));
   return c;
 }
-
+#else
 /** 極光：幾道彎彎曲曲的光幕。從低到高切成很多片，看這個方向在每一片打到哪裡、離光幕多近 */
 vec3 curtains(vec3 d) {
   if (d.y < 0.015) return vec3(0.0);
@@ -115,6 +118,7 @@ vec3 curtains(vec3 d) {
   }
   return sum * step1 * 5.2 * smoothstep(0.015, 0.17, d.y);
 }
+#endif
 
 /** 星星、銀河 */
 vec3 dark(vec3 d) {
@@ -129,13 +133,16 @@ vec3 dark(vec3 d) {
   float dust = fbm(d.xz * 5.0 + d.y * 3.0);
   vec3 c = star * mix(vec3(0.72, 0.84, 1.15), vec3(1.15, 0.95, 0.74), fract(r * 91.7)) * (1.0 + band);
   c += vec3(0.055, 0.065, 0.115) * band * smoothstep(0.28, 0.72, dust);
-  if (orb > 0) c += galaxy(d);
-  else c *= smoothstep(0.0, 0.2, d.y);
-  return c;
+#if ORB > 0
+  return c + galaxy(d);
+#else
+  return c * smoothstep(0.0, 0.2, d.y);
+#endif
 }
 
+#if ORB == 1
 /** 地球：陸地、海、雲、一圈薄薄的大氣。a 是蓋住後面多少（顏色已經乘過了） */
-vec4 earth(vec3 d) {
+vec4 orb(inout vec3 d) {
   const float size = 0.165;
   if (dot(d, orbWay) < 0.9) return vec4(0.0);
   vec3 x = normalize(cross(vec3(0.0, 1.0, 0.0), orbWay)), y = cross(orbWay, x);
@@ -169,9 +176,9 @@ vec4 earth(vec3 d) {
   float solid = 1.0 - smoothstep(0.985, 1.0, r);
   return vec4(mix(halo, c, solid), solid);
 }
-
+#elif ORB == 2
 /** 黑洞：光走過旁邊會被拉彎，盤子的背面也就看得到，像一圈拱在上面。d 出來的時候是光原本的方向 */
-vec4 hole(inout vec3 d) {
+vec4 orb(inout vec3 d) {
   const float away = 24.0, inner = 2.7, outer = 10.5;
   float m = dot(d, orbWay);
   if (m < 0.80) return vec4(0.0);
@@ -228,6 +235,7 @@ vec4 hole(inout vec3 d) {
   sum.rgb += vec3(1.0, 0.42, 0.14) * exp(-miss * 0.36) * 0.16 * (1.0 - sum.a);
   return sum;
 }
+#endif
 
 void main() {
   vec3 d = normalize(vWay);
@@ -235,15 +243,14 @@ void main() {
   float s = max(dot(d, sunWay), 0.0);
   vec3 c = mix(horizon, zenith, 1.0 - exp(-h * 3.4));
   c = mix(c, toward, pow(s, 5.0) * 0.55 * (1.0 - h * 0.7));
-  if (orb > 0) {
-    vec4 big = orb == 1 ? earth(d) : hole(d);
-    s = max(dot(d, sunWay), 0.0);
-    c += dark(d) * night;
-    // 沒有空氣，太陽就是一個很亮的小圓盤
-    c += sunColor * (smoothstep(0.99955, 0.9997, s) * 16.0 + pow(s, 700.0) * 1.1 + pow(s, 60.0) * 0.05);
-    outColor = vec4(c * (1.0 - big.a) + big.rgb, 1.0);
-    return;
-  }
+#if ORB > 0
+  vec4 big = orb(d);
+  s = max(dot(d, sunWay), 0.0);
+  c += dark(d) * night;
+  // 沒有空氣，太陽就是一個很亮的小圓盤
+  c += sunColor * (smoothstep(0.99955, 0.9997, s) * 16.0 + pow(s, 700.0) * 1.1 + pow(s, 60.0) * 0.05);
+  outColor = vec4(c * (1.0 - big.a) + big.rgb, 1.0);
+#else
   if (night > 0.0) {
     vec3 glow = veils > 0.0 ? curtains(d) * veils : vec3(0.0);
     c += dark(d) * night * (1.0 - smoothstep(0.1, 1.2, glow.g)) + glow;
@@ -278,6 +285,7 @@ void main() {
     }
   }
   outColor = vec4(c, 1.0);
+#endif
 }`
 
 export class View {
@@ -317,9 +325,10 @@ export class View {
         glslVersion: GLSL3,
         side: BackSide,
         depthWrite: false,
+        defines: { ORB: 0 },
         uniforms: {
           sunWay: u.sunWay, sunColor: u.sunColor, time: u.time, zenith: { value: new Color() }, horizon: { value: new Color() }, toward: { value: new Color() }, cloud: { value: 0 },
-          far: { value: null }, hasFar: { value: 0 }, night: { value: 0 }, veils: { value: 0 }, veil: { value: LEVELS[quality].veil }, moon: { value: 0 }, orb: { value: 0 }, orbWay: { value: new Vector3(0, 1, 0) },
+          far: { value: null }, hasFar: { value: 0 }, night: { value: 0 }, veils: { value: 0 }, veil: { value: LEVELS[quality].veil }, moon: { value: 0 }, orbWay: { value: new Vector3(0, 1, 0) }, octaves: { value: 5 },
         },
         vertexShader: 'out vec3 vWay; void main() { vWay = position; vec4 p = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.0); gl_Position = p.xyww; }',
         fragmentShader: SKY,
@@ -407,8 +416,12 @@ export class View {
     s.night.value = mood.night ?? 0
     s.veils.value = mood.veils ?? 0
     s.moon.value = mood.moon ?? 0
-    s.orb.value = mood.orb ? { earth: 1, hole: 2 }[mood.orb.kind] : 0
     if (mood.orb) s.orbWay.value.set(...mood.orb.way).normalize()
+    const orb = mood.orb ? { earth: 1, hole: 2 }[mood.orb.kind] : 0
+    if (this.sky.material.defines.ORB !== orb) {
+      this.sky.material.defines.ORB = orb
+      this.sky.material.needsUpdate = true
+    }
     this.post.grade(mood.grade)
 
     const look = makeLook(u, 'mapped')
