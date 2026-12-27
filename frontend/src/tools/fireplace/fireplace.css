@@ -1,0 +1,15 @@
+.kit .fire-mood {
+  color: var(--text-h);
+}
+.kit .fire-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.fire-hold {
+  /* 按住的時候手機不要跳出選字、放大鏡 */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
