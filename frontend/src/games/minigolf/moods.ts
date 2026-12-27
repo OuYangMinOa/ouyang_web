@@ -11,8 +11,14 @@ export interface Mood {
   horizon: Color
   toward: Color
   cloud: number
-  /** 晚上：天上有星星、月亮和極光。數字是極光多亮 */
+  /** 晚上：天上有星星，數字是多亮 */
   night?: number
+  /** 極光多亮 */
+  veils?: number
+  /** 月亮多大（半徑幾弧度）；位置就是烘光時光照過來的方向 */
+  moon?: number
+  /** 在太空裡：沒有空氣，天上掛著一顆地球或一個黑洞 */
+  orb?: { kind: 'earth' | 'hole'; way: Spot }
   fogNear: Color
   fogSun: Color
   /** 濃度、從哪個高度開始變薄、變薄多快 */
@@ -24,8 +30,12 @@ export interface Mood {
   air: 'snow' | 'embers' | 'dust' | 'none'
   /** 球被載著走的時候在地底下、肚子裡，鏡頭留在外面：從上面跟，或是退遠一點看著整隻（牠的頭會動，上面多高量不準） */
   ride?: 'above' | 'far'
+  /** 球被載著走的地方是星門：進去、出來的時候閃什麼顏色的光 */
+  warp?: Color[]
   /** 坑裡裝的不是水：叫什麼、濺起來的顏色、冒的煙 */
   pool?: { name: string; drop: Color; mist: Color }
+  /** 飛出球道是掉進哪裡（沒有就只說飛出球道） */
+  beyond?: string
   /** 海面多高：海一直鋪到天邊，球飛到地圖外面也是掉進海裡 */
   sea?: number
   /** 大廳背景輪流看的幾個角度 */
@@ -59,6 +69,8 @@ const MOODS: Record<string, Mood> = {
     toward: c('#5c7fb4', 0.62),
     cloud: 0,
     night: 1,
+    veils: 1,
+    moon: 0.034,
     fogNear: c('#28526b', 0.48),
     fogSun: c('#5f86b8', 0.55),
     fog: new Vector3(0.0055, 1, 0.055),
@@ -192,6 +204,90 @@ const MOODS: Record<string, Mood> = {
       [[-12, 9, 27], [-24, 3, 18], 54],
       [[24, 8, 6], [12, 2, 12], 54],
       [[24, 9, -4], [33, 3, -13], 54],
+    ],
+  },
+  park: {
+    zenith: c('#2f7fe0', 0.95),
+    horizon: c('#cfe8f6', 1.0),
+    toward: c('#fff0c8', 1.15),
+    cloud: 0.50,
+    fogNear: c('#b4d8ee', 0.95),
+    fogSun: c('#fdeccb', 1.0),
+    fog: new Vector3(0.0022, 0, 0.05),
+    grade: { exposure: 1.02, contrast: 1.08, vivid: 1.14, shadows: [-0.004, 0.0, 0.012], lights: [0.010, 0.004, -0.008], corner: 0.16, glow: 0.08 },
+    cover: new Color(0.56, 0.92, 0.34),
+    air: 'none',
+    shots: [
+      [[1.4, 2.6, 47], [0.6, 4.6, 0], 52],
+      [[14, 7, 30], [-7, 3.6, 24], 50],
+      [[17, 8, 4], [0, 8, -13.4], 54],
+      [[40, 9, 6], [28, 3, -12], 54],
+      [[-35, 7, 22], [-20, 3, 2], 52],
+    ],
+  },
+  manor: {
+    zenith: c('#1a1f4e', 0.42),
+    horizon: c('#5a4a86', 0.46),
+    toward: c('#8f8fce', 0.55),
+    cloud: 0.42,
+    night: 0.8,
+    moon: 0.085,
+    fogNear: c('#4b4478', 0.42),
+    fogSun: c('#8a8fd0', 0.5),
+    fog: new Vector3(0.0075, 0.5, 0.11),
+    grade: { exposure: 2.0, contrast: 1.1, vivid: 1.14, shadows: [0.002, -0.002, 0.016], lights: [0.014, 0.004, -0.010], corner: 0.26, glow: 0.3 },
+    cover: new Color(0.34, 0.50, 0.30),
+    air: 'embers',
+    shots: [
+      [[0, 6.5, 24], [-10, 2.4, -2], 54],
+      [[-24.6, 2.8, 40.5], [-29.5, 1, 20], 56],
+      [[10, 3.6, 21], [14, 1.7, 30], 60],
+      [[27, 4.2, 20], [34, 2.6, -2], 58],
+      [[22, 6.2, -10], [10, 1.6, -25], 52],
+    ],
+  },
+  moon: {
+    zenith: c('#000000'),
+    horizon: c('#000000'),
+    toward: c('#000000'),
+    cloud: 0,
+    night: 1,
+    orb: { kind: 'earth', way: [-0.55, 0.30, -0.78] },
+    fogNear: c('#000000'),
+    fogSun: c('#000000'),
+    fog: new Vector3(0, 0, 0.05),
+    grade: { exposure: 1.08, contrast: 1.12, vivid: 1.12, shadows: [-0.002, 0.0, 0.012], lights: [0.008, 0.004, -0.004], corner: 0.22, glow: 0.12 },
+    cover: new Color(0.62, 0.62, 0.64),
+    air: 'none',
+    shots: [
+      [[26, 6, 20], [10, 1.6, -2], 56],
+      [[-44, 5, 50], [-34, 1, 24], 54],
+      [[-41, 4.4, -8], [-21, 7, -28], 56],
+      [[30, 3.4, 17], [13, 1.2, 9], 50],
+      [[-4, 3, 48], [2, -1, 20], 58],
+    ],
+  },
+  abyss: {
+    zenith: c('#000000'),
+    horizon: c('#000000'),
+    toward: c('#000000'),
+    cloud: 0,
+    night: 1,
+    orb: { kind: 'hole', way: [0.30, 0.20, -0.93] },
+    warp: [c('#7fd4ff', 1.9), c('#b48cff', 1.8), c('#ffffff', 1.6)],
+    beyond: '太空',
+    fogNear: c('#000000'),
+    fogSun: c('#000000'),
+    fog: new Vector3(0, 0, 0.05),
+    grade: { exposure: 1.12, contrast: 1.12, vivid: 1.16, shadows: [0.002, -0.002, 0.014], lights: [0.014, 0.004, -0.010], corner: 0.26, glow: 0.22 },
+    cover: new Color(0.42, 0.38, 0.46),
+    air: 'none',
+    shots: [
+      [[-42, 5, 46], [-26, 0, 24], 58],
+      [[-16, 6, 48], [2, 0, 28], 58],
+      [[14, 6, 20], [23, 2.6, -8], 54],
+      [[-22, 8, 0], [-4, 2, -16], 54],
+      [[0, 14, 60], [0, 2, 0], 58],
     ],
   },
 }

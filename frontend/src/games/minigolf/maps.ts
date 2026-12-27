@@ -5,6 +5,8 @@ export interface MapInfo {
   name: string
   /** 一句話介紹 */
   line: string
+  /** 前九洞就跟別的地圖的後五洞一樣難，後五洞又更難 */
+  hard?: boolean
   /** 後半場：另一個地方，比較難 */
   back: { world: WorldId; name: string; line: string }
 }
@@ -14,6 +16,8 @@ export const MAPS: MapInfo[] = [
   { id: 'lantern', name: '燈籠山城', line: '傍晚的海邊老街：大茶壺、礦車、瓦屋頂、舞龍，坐天燈上寶塔', back: { world: 'terrace', name: '晨霧茶山', line: '清晨的茶園：梯田、會走的棋子、油紙傘、竹筒，最後鯉魚躍龍門' } },
   { id: 'pirate', name: '海盜灣', line: '大晴天的小島：大砲、漩渦、骷髏洞、章魚，被鯨魚吞下去再噴出來', back: { world: 'volcano', name: '火山島', line: '日落的火山：石像陣、岩漿河、恐龍骨頭、間歇泉，一路打上火山口' } },
   { id: 'toys', name: '玩具房', line: '變成彈珠那麼小：小火車、唱片機、彈珠台、手足球，坐火箭飛上書架', back: { world: 'kitchen', name: '大廚房', line: '早餐時間的流理台：菜刀、烤吐司機、蛋盒、平底鍋，爬上生日蛋糕' } },
+  { id: 'park', name: '遊樂園', hard: true, line: '小丑大嘴、咖啡杯、碰碰車、摩天輪、夾娃娃機、打地鼠，最後把球送上雲霄飛車', back: { world: 'manor', name: '幽靈古堡', line: '滿月的晚上：墓園、會動的樓梯、飛來飛去的書、管風琴，最後掉進女巫的大鍋' } },
+  { id: 'moon', name: '月球基地', hard: true, line: '重力只剩四成：環形山、搗麻糬的兔子、溫室、電磁砲，坐太空電梯上軌道', back: { world: 'abyss', name: '黑洞邊緣', line: '重力會把球拉彎：行星環、引力彈弓、上下顛倒的太空艙、蟲洞，最後一洞在黑洞裡面' } },
 ]
 
 export const mapOf = (id: MapId) => MAPS.find((m) => m.id === id) ?? MAPS[0]

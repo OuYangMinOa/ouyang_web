@@ -46,6 +46,7 @@ interface Exports {
   advance(tick: number): void
   events(limit: number): number
   pose(hole: number, index: number, tick: number): number
+  lift(seat: number): number
   ray(): number
 }
 
@@ -131,6 +132,11 @@ export class Physics {
     if (this.w.pose(hole, index, tick) !== 1) return false
     out.fromArray(this.refresh() as unknown as number[])
     return true
+  }
+
+  /** 這顆球是不是正在往天花板掉（重力反過來的地方） */
+  rises(seat: number): boolean {
+    return this.w.lift(seat) > 0.5
   }
 
   /** 從 `a` 直直到 `b`，被球道和矮牆擋在幾成的地方；沒擋到是 2 */

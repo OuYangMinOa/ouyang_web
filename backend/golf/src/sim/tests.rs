@@ -1,5 +1,5 @@
 use super::*;
-use crate::course::{Hole, Mover};
+use crate::course::{Hole, Mover, Zone, ZoneKind};
 use crate::math::TAU;
 use crate::mesh::Mesh;
 use crate::surface::*;
@@ -617,5 +617,142 @@ fn nonsense_never_breaks_it() {
         assert!(!s.add(Shot { tick: s.tick, seat: 9, yaw, power }));
         settle(&mut s);
         assert!(s.balls[0].pos.finite());
+    }
+}
+
+/// 加一團重力的平地
+fn pulled(zone: Zone, tee: V3) -> Sim {
+    let mut hole = yard(|y| y.floor(-30.0, 30.0, -30.0, 30.0, TURF)).hole(tee);
+    hole.cup = FAR;
+    hole.zones.push(zone);
+    Sim::new(Arc::new(hole), 1, true)
+}
+
+/// 低重力：飛得又高又久，落地一樣會停好，停好了就不用再算
+#[test]
+fn a_ball_flies_longer_in_low_gravity_and_still_comes_to_rest() {
+    let fly = |push: f64| {
+        let mut s = pulled(Zone::gravity(ZoneKind::Field, V3::ZERO, 60.0, v3(0.0, push, 0.0), 0.0), v3(0.0, 0.0, 20.0));
+        s.balls[0] = Ball { phase: Phase::Live, rest: 0, vel: v3(0.0, 4.0, -4.0), ..Ball::at(v3(0.0, 0.2, 20.0)) };
+        let mut air = 0;
+        while s.balls[0].on == AIR || s.tick < 10 {
+            s.advance(s.tick + 1);
+            air += 1;
+        }
+        settle(&mut s);
+        s.advance(s.tick + 2);
+        assert!(s.settled(0) && s.quiet(), "{:?}", s.balls[0]);
+        f64::from(air) * DT
+    };
+    let (earth, moon) = (fly(0.0), fly(GRAVITY * 0.6));
+    assert!((0.7..0.9).contains(&earth) && (1.8..2.2).contains(&moon), "{earth} {moon}");
+}
+
+/// 引力井：經過的球會轉彎，靠得太近的會被拉進去；邊上停好的球留在原地
+#[test]
+fn a_gravity_well_bends_the_way_and_lets_far_balls_rest() {
+    let well = || Zone::gravity(ZoneKind::Well, v3(0.0, RADIUS, 0.0), 6.0, V3::ZERO, 24.0);
+    // 從右邊三公尺的地方經過，往左彎
+    let mut s = pulled(well(), v3(3.0, 0.0, 12.0));
+    hit(&mut s, 0, 0.0, 0.7);
+    while s.balls[0].pos.z > -4.0 {
+        s.advance(s.tick + 1);
+    }
+    let v = s.balls[0].vel;
+    let bend = (-v.x / -v.z).atan().to_degrees();
+    assert!((10.0..70.0).contains(&bend), "彎了 {bend} 度");
+    // 邊上拉不動、近的會被拉到中心附近
+    for (x, stays) in [(5.6, true), (4.9, true), (2.0, false)] {
+        let mut s = pulled(well(), v3(0.0, 0.0, 20.0));
+        s.balls[0] = Ball { phase: Phase::Live, rest: 0, ..Ball::at(v3(x, RADIUS, 0.0)) };
+        settle(&mut s);
+        assert_eq!((s.balls[0].pos.x - x).abs() < 0.05, stays, "{x} → {:?}", s.balls[0].pos);
+        assert!(s.settled(0));
+    }
+}
+
+/// 忽上忽下的重力：球被壓在天花板上等多久都不算停好，重力一變馬上掉下來
+#[test]
+fn a_ball_held_to_the_ceiling_drops_as_soon_as_gravity_turns_back() {
+    let room = |y: &mut Yard| {
+        y.floor(-3.0, 3.0, -3.0, 3.0, TURF);
+        y.quad(v3(-3.0, 2.0, -3.0), v3(3.0, 2.0, -3.0), v3(3.0, 2.0, 3.0), v3(-3.0, 2.0, 3.0), TURF);
+    };
+    let mut hole = yard(room).hole(v3(0.0, 0.0, 0.0));
+    hole.cup = FAR;
+    hole.zones.push(Zone::gravity(ZoneKind::Field, V3::ZERO, 20.0, v3(0.0, GRAVITY * 2.0, 0.0), 0.0).every(8.0, 0.5));
+    let mut s = Sim::new(Arc::new(hole), 1, true);
+    s.balls[0].phase = Phase::Live;
+    s.balls[0].rest = 0;
+    let at = |t: f64| (t * f64::from(HZ)) as u32;
+    s.advance(at(3.9));
+    assert!(s.balls[0].pos.y > 1.85 && !s.balls[0].still(), "{:?}", s.balls[0]);
+    assert!(s.pull(0).y > 0.0);
+    s.advance(at(4.9));
+    assert!(s.balls[0].pos.y < 0.4, "{:?}", s.balls[0]);
+    assert!(s.pull(0).y < 0.0);
+}
+
+/// 在天花板上慢慢滾了很久也不能打：要等它自己掉下來
+#[test]
+fn a_ball_creeping_along_the_ceiling_cannot_be_played() {
+    let slope = |x: f64| 2.0 + (x + 30.0) * 0.05;
+    let room = |y: &mut Yard| {
+        y.quad(
+            v3(-30.0, slope(-30.0), -2.0),
+            v3(30.0, slope(30.0), -2.0),
+            v3(30.0, slope(30.0), 2.0),
+            v3(-30.0, slope(-30.0), 2.0),
+            TURF,
+        )
+    };
+    let mut hole = yard(room).hole(v3(-29.0, 1.8, 0.0));
+    hole.cup = FAR;
+    hole.zones.push(Zone::gravity(ZoneKind::Field, V3::ZERO, 60.0, v3(0.0, GRAVITY * 2.0, 0.0), 0.0));
+    let mut s = Sim::new(Arc::new(hole), 1, true);
+    s.balls[0].phase = Phase::Live;
+    s.balls[0].rest = 0;
+    for t in 1..=14 {
+        s.advance(t * HZ);
+        let b = s.balls[0];
+        assert!(b.on == TURF && b.up.y < -0.9 && b.vel.len() < 1.6 && !b.ready(), "{t}: {b:?}");
+    }
+}
+
+/// 轉過去停一下、轉回來停一下
+#[test]
+fn a_gate_waits_at_both_ends() {
+    let arm = || yard(|y| y.block(v3(1.0, 0.0, -0.1), v3(2.0, 0.5, 0.1), WOOD));
+    let mesh = |y: Yard| Mesh::new(&y.points, &y.faces, &y.mats);
+    let gate = Mover::turning(TAU / 4.0, 8.0, 0.2, mesh(arm()));
+    let tip = |t: f64| gate.pose(t).apply(v3(2.0, 0.0, 0.0));
+    for t in [0.1, 1.5] {
+        assert!((tip(t) - v3(2.0, 0.0, 0.0)).len() < 1e-6, "{t}: {:?}", tip(t));
+    }
+    for t in [4.1, 5.5] {
+        assert!((tip(t) - v3(0.0, 0.0, -2.0)).len() < 1e-6, "{t}: {:?}", tip(t));
+    }
+    assert!(tip(2.8).x > 0.5 && tip(2.8).z < -0.5);
+}
+
+/// 摩天輪：車廂一直是正的，坐在裡面的球跟著上去
+#[test]
+fn a_wheel_carries_the_ball_up_without_tipping_it() {
+    let car = v3(0.0, -3.0, 0.0);
+    let floor = yard(|y| {
+        y.floor(-0.6, 0.6, -0.6, 0.6, DEEP);
+        for p in &mut y.points {
+            *p += car;
+        }
+    });
+    let mut hole = yard(|y| y.floor(-1.0, 1.0, 8.0, 10.0, TURF)).hole(v3(0.0, 0.0, 9.0));
+    hole.cup = FAR;
+    hole.movers.push(Mover::circling(car, 16.0, Mesh::new(&floor.points, &floor.faces, &floor.mats)));
+    let mut s = Sim::new(Arc::new(hole), 1, true);
+    s.balls[0] = Ball { phase: Phase::Live, rest: 0, ..Ball::at(car + v3(0.0, RADIUS, 0.0)) };
+    for (t, x, y) in [(4, 3.0, 0.0), (8, 0.0, 3.0), (16, 0.0, -3.0)] {
+        s.advance(t * HZ);
+        let want = v3(x, y + RADIUS, 0.0);
+        assert!((s.balls[0].pos - want).len() < 0.25, "第 {t} 秒在 {:?}，應該在 {want:?}", s.balls[0].pos);
     }
 }

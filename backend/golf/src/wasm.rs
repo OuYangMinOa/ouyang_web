@@ -159,6 +159,12 @@ pub extern "C" fn pose(hole: usize, index: usize, tick: f64) -> u32 {
     })
 }
 
+/// 第 `seat` 顆球往上掉的力（公尺／秒²）：平常是負的，在重力反過來的地方是正的
+#[unsafe(no_mangle)]
+pub extern "C" fn lift(seat: usize) -> f64 {
+    with(|w| w.live.as_ref().filter(|l| seat < l.balls.len()).map_or(0.0, |l| l.pull(seat).y))
+}
+
 /// 從桌上前三個數字直直到後三個，第一個擋住的地方（0～1）；沒有擋到是 2
 #[unsafe(no_mangle)]
 pub extern "C" fn ray() -> f64 {
