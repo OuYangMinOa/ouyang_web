@@ -33,6 +33,14 @@ export interface GolfSeat {
   ack: number
 }
 
+/** 已經定案的狀態：第幾步、每一顆球、每一個開關（從第幾步、到第幾步、第幾次）、割過的稻子 */
+export interface Base {
+  tick: number
+  balls: number[][]
+  lit: number[][]
+  mown: number[]
+}
+
 /** [第幾步, 座位, 方向, 力道] */
 export type GolfShot = [number, number, number, number]
 
@@ -49,8 +57,7 @@ export interface GolfView {
   pars: number[]
   options: GolfOptions
   you: number | null
-  /** 已經定案的狀態：第幾步、每一顆球 */
-  base: { tick: number; balls: number[][] }
+  base: Base
   /** 那之後的每一桿 */
   shots: GolfShot[]
   seats: GolfSeat[]

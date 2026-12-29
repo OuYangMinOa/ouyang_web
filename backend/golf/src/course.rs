@@ -12,10 +12,22 @@
 //! str 是 u8 長度加 UTF-8；v3 是三個 f32；path 是 u16 幾點加那麼多個 v3；
 //! mesh 是 u32 幾點、那麼多個 v3、u32 幾個面、每面三個 u32、每面一個 u8（表面種類）
 //! ```
+//!
+//! 開頭是 "GLF2" 的地圖，球碰到東西會有反應（`Cue`），格式多了：
+//!
+//! ```text
+//! 每個機關後面：u8 跟著第幾個開關（0 是沒有），有的話：f32 等多久、f32 過去幾秒、f32 停幾秒、f32 回來幾秒、u8 怎麼動、u8 哪幾種手氣
+//! 每個區域後面：u8 跟著第幾個開關（0 是沒有），有的話：u8 什麼時候開、f32 從第幾秒、f32 到第幾秒、u8 哪幾種手氣
+//! 區域的後面：
+//!   u8 幾個開關（area 範圍、f32 至少多快、f32 最多多快、f32 隔多久才能再觸發、u8 有沒有續著的範圍，有的話：area、u8 哪幾種手氣才續、
+//!     u8 被第幾個開關蓋過（0 是沒有），有的話：f32 幾秒）、
+//!   u8 有沒有稻田（v3 角落、f32 轉角、u16 幾行、u16 幾列、f32 一格多大、f32 割一格花多少力）
+//! area 是 u8 形狀、v3 中心、v3 半徑、f32 轉角
+//! ```
 
 use crate::math::{TAU, Turn, V3, sincos, v3};
 use crate::mesh::Mesh;
-use crate::sim::RADIUS;
+use crate::sim::{DT, RADIUS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MoverKind {
@@ -31,9 +43,69 @@ pub enum MoverKind {
     Gate,
     /// 繞著軸轉圈，自己不跟著轉（摩天輪的車廂）。`from`：從軸心到它
     Wheel,
+    /// 往上拋、落在 `to`（跳開的羊、擲出去的筊）。`from.y`：拋多高；一路上翻 `amount` 個半圈，`hold` 選哪一個手氣決定要不要多翻半圈
+    Toss,
 }
 
-/// 會動的東西。位置只看時間，所以每個人看到的都一樣
+/// 跟著開關動的時候怎麼動
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Curve {
+    /// 慢慢開始、慢慢停
+    Smooth,
+    /// 像倒下來：越來越快，最後輕輕彈一下
+    Fall,
+    /// 一樣快
+    Even,
+}
+
+/// 跟著哪個開關動：碰到以後等 `delay` 秒，花 `rise` 秒過去，停 `stay` 秒，再花 `back` 秒回來
+#[derive(Clone, Copy, Debug)]
+struct Play {
+    cue: usize,
+    delay: f64,
+    rise: f64,
+    stay: f64,
+    back: f64,
+    curve: Curve,
+    /// 哪幾種手氣才動（每一位元一種）；0 是都動
+    luck: u8,
+}
+
+impl Play {
+    /// 第 `t` 秒走到幾成（0～1）
+    fn go(&self, t: f64, scene: &Scene) -> f64 {
+        let Some(lit) = scene.lucky(self.cue, self.luck) else { return 0.0 };
+        let on = t - f64::from(lit.from) * DT - self.delay;
+        if on <= 0.0 {
+            return 0.0;
+        }
+        let smooth = |k: f64| k * k * (3.0 - 2.0 * k);
+        let stay = if scene.parade { self.stay.min(8.0) } else { self.stay };
+        let off = t - f64::from(lit.last) * DT - self.delay - self.rise - stay;
+        if off > 0.0 {
+            let k = if off < self.back { 1.0 - off / self.back } else { 0.0 };
+            return if self.curve == Curve::Even { k } else { smooth(k) };
+        }
+        let k = if on < self.rise { on / self.rise } else { 1.0 };
+        match self.curve {
+            Curve::Smooth => smooth(k),
+            Curve::Even => k,
+            Curve::Fall if k < 0.8 => (k / 0.8) * (k / 0.8),
+            Curve::Fall => {
+                let y = (k - 0.8) / 0.2;
+                1.0 - 0.08 * y * (1.0 - y)
+            }
+        }
+    }
+
+    /// 開始回去之前有幾秒、全部走完要幾秒（從最後一次有球算起）
+    fn span(&self) -> (f64, f64) {
+        let there = self.delay + self.rise + self.stay;
+        (there, there + self.back)
+    }
+}
+
+/// 會動的東西。位置只看時間和開關，所以每個人看到的都一樣
 #[derive(Clone, Debug)]
 pub struct Mover {
     pub kind: MoverKind,
@@ -48,6 +120,7 @@ pub struct Mover {
     track: Vec<V3>,
     /// 軌道每一點之前走了多遠；最後一個是全長
     along: Vec<f64>,
+    play: Option<Play>,
     pub mesh: Mesh,
     /// 動的時候掃過的整個範圍
     pub lo: V3,
@@ -108,11 +181,25 @@ impl Mover {
             hold,
             track: Vec::new(),
             along: Vec::new(),
+            play: None,
             mesh,
             lo: V3::ZERO,
             hi: V3::ZERO,
         }
         .swept()
+    }
+
+    /// 測試用：第 0 個開關一碰到就花 `rise` 秒升到 `to`，停 `stay` 秒再回去
+    pub fn rising(to: V3, rise: f64, stay: f64, mesh: Mesh) -> Self {
+        let play = Play { cue: 0, delay: 0.0, rise, stay, back: rise, curve: Curve::Smooth, luck: 0 };
+        let mut m = Self::test(MoverKind::Slide, V3::ZERO, to, 0.0, 0.0, 0.0, 0.0, mesh);
+        m.play = Some(play);
+        m.swept()
+    }
+
+    /// 測試用：第 0 個開關碰到、手氣又對的時候才升上去
+    pub fn lucky(self, luck: u8) -> Self {
+        Self { play: self.play.map(|p| Play { luck, ..p }), ..self }
     }
 
     fn swept(mut self) -> Self {
@@ -122,15 +209,42 @@ impl Mover {
 }
 
 impl Mover {
-    /// 多久動一輪（秒）
+    /// 多久動一輪（秒）；跟著開關動的是 0
     pub fn period(&self) -> f64 {
-        self.period.abs()
+        if self.cued() { 0.0 } else { self.period.abs() }
     }
 
-    pub fn pose(&self, t: f64) -> Pose {
+    /// 跟著開關動，不是跟著時間
+    pub fn cued(&self) -> bool {
+        self.play.is_some()
+    }
+
+    /// 走到 `k`（0～1）的樣子；`luck`：這一次的手氣
+    fn part_way(&self, k: f64, luck: u32) -> Pose {
+        let mut pose = Pose { turn: Turn::NONE, pivot: self.origin, shift: V3::ZERO };
+        match self.kind {
+            MoverKind::Slide => pose.shift = self.from.lerp(self.to, k),
+            MoverKind::Toss => {
+                let more = f64::from(luck >> (self.hold as u32) & 1);
+                pose.shift = self.to * k + v3(0.0, 4.0 * self.from.y * k * (1.0 - k), 0.0);
+                if self.amount > 0.0 {
+                    pose.turn = Turn::about(self.axis, (self.amount + more) * k * (TAU / 2.0));
+                }
+            }
+            _ => pose.turn = Turn::about(self.axis, self.amount * k),
+        }
+        pose
+    }
+
+    pub fn pose(&self, t: f64, scene: &Scene) -> Pose {
+        if let Some(play) = &self.play {
+            return self.part_way(play.go(t, scene), scene.lit.get(play.cue).map_or(0, Lit::luck));
+        }
         let u = if self.period == 0.0 { self.phase } else { t / self.period + self.phase };
         let mut pose = Pose { turn: Turn::NONE, pivot: self.origin, shift: V3::ZERO };
         match self.kind {
+            // 只能跟著開關動
+            MoverKind::Toss => {}
             MoverKind::Spin => pose.turn = Turn::about(self.axis, fract(u) * TAU),
             MoverKind::Swing if self.hold > 0.0 => {
                 // `hold`：撥這一下佔一輪的多少。抬得快、放得慢
@@ -193,8 +307,12 @@ impl Mover {
         let (mut lo, mut hi) = (huge, -huge);
         let span = if self.period == 0.0 { 1.0 } else { self.period.abs() };
         let steps = 96;
+        let idle = Scene::default();
         for i in 0..steps {
-            let pose = self.pose(span * f64::from(i) / f64::from(steps));
+            let pose = match self.play {
+                Some(_) => self.part_way(f64::from(i / 4) / f64::from(steps / 4 - 1), (i % 4) as u32),
+                None => self.pose(span * f64::from(i) / f64::from(steps), &idle),
+            };
             for t in &self.mesh.tris {
                 for p in [t.a, t.b, t.c] {
                     let q = pose.apply(p);
@@ -215,7 +333,7 @@ pub enum ZoneKind {
     Push,
     /// 進去就沿著路線走，走完從出口飛出去（水管、大砲、升降機）
     Carry,
-    /// 進去就算出界
+    /// 進去就算出界；`limit` 大於 0 的是被水淹掉
     Kill,
     /// 輸送帶：慢慢被帶到這個速度
     Belt,
@@ -223,6 +341,10 @@ pub enum ZoneKind {
     Field,
     /// 引力井：往中心拉，越靠近越強，到範圍的邊上剛好沒有。`limit` 是中心的力。停好的球不會被弄醒
     Well,
+    /// 開著的那一下，在裡面的球都用出口的速度射出去（煙火）
+    Launch,
+    /// 水裡：`push` 是浮力，越快阻力越大（`limit` 是每秒減掉幾成）。停好的球不會被弄醒
+    Wade,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,13 +354,223 @@ enum Shape {
     Ball,
 }
 
-#[derive(Clone, Debug)]
-pub struct Zone {
-    pub kind: ZoneKind,
+/// 一塊範圍
+#[derive(Clone, Copy, Debug)]
+pub struct Area {
     shape: Shape,
     centre: V3,
     half: V3,
     turn: (f64, f64),
+}
+
+impl Area {
+    pub fn holds(&self, p: V3) -> bool {
+        let d = p - self.centre;
+        match self.shape {
+            Shape::Ball => d.len2() < self.half.x * self.half.x,
+            Shape::Cylinder => d.y.abs() < self.half.y && d.x * d.x + d.z * d.z < self.half.x * self.half.x,
+            Shape::Box => {
+                let (s, c) = self.turn;
+                let (x, z) = (d.x * c - d.z * s, d.x * s + d.z * c);
+                x.abs() < self.half.x && d.y.abs() < self.half.y && z.abs() < self.half.z
+            }
+        }
+    }
+}
+
+/// 球碰到就會有反應的開關：骨牌、荷葉、廟門…
+#[derive(Clone, Debug)]
+pub struct Cue {
+    /// 球進到這裡就觸發
+    pub area: Area,
+    /// 有球在這裡就一直算剛碰到（荷葉：球還在上面就不會沉下去），和哪幾種手氣才這樣（0 是都算）
+    keep: Option<(Area, u8)>,
+    /// 至少、最多多快才算
+    speed: (f64, f64),
+    /// 從最後一次有球算起：過這麼多秒全部歸位了，才能再觸發；在這麼多秒以內還能續。每種手氣要動的東西不一樣，各算各的
+    again: [f64; LUCKS],
+    soon: [f64; LUCKS],
+    /// 另一個開關碰過以後，這麼多秒裡面不理這一個（大煙火的引線還在燒，就不點小的）
+    hush: Option<(usize, f64)>,
+}
+
+/// 有幾種手氣
+const LUCKS: usize = 4;
+
+/// `luck`（每一位元一種，0 是都算）包不包含第 `k` 種
+fn suits(luck: u8, k: u32) -> bool {
+    luck == 0 || u32::from(luck) >> k & 1 == 1
+}
+
+impl Cue {
+    /// 停在這裡的球會讓它一直開著
+    pub fn kept(&self, p: V3) -> bool {
+        self.keep.is_some_and(|(a, _)| a.holds(p))
+    }
+}
+
+/// 一個開關現在的樣子
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lit {
+    /// 這一次是第幾步開始的
+    pub from: u32,
+    /// 最後一次有球是第幾步
+    pub last: u32,
+    /// 觸發過幾次；0 是還沒有
+    pub count: u32,
+}
+
+impl Lit {
+    /// 這一次的手氣（0～3）：看是第幾步碰到的，誰都算不準、大家看到的都一樣
+    pub fn luck(&self) -> u32 {
+        self.from.wrapping_mul(2_654_435_761) >> 30
+    }
+}
+
+/// 這一洞被球改變了什麼：開關、割過的稻子。跟球一起存、一起倒帶
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scene {
+    pub lit: Vec<Lit>,
+    /// 割過的格子，一格一個位元
+    pub mown: Vec<u32>,
+    /// 這一步以後才碰到的開關看不到手氣，一律當作沒中：電腦玩家想的時候用，不然它每次都擲得到聖筊
+    pub blind: u32,
+    /// 只是給人看的（`parade`）：碰過就不會回去的東西也會回去
+    parade: bool,
+}
+
+impl Default for Scene {
+    fn default() -> Self {
+        Self { lit: Vec::new(), mown: Vec::new(), blind: u32::MAX, parade: false }
+    }
+}
+
+impl Scene {
+    pub fn new(hole: &Hole) -> Self {
+        let mown = hole.crop.as_ref().map_or(0, |c| (c.cols * c.rows).div_ceil(32));
+        Self { lit: vec![Lit::default(); hole.cues.len()], mown: vec![0; mown], ..Self::default() }
+    }
+
+    /// 沒有人在打的洞：每個開關輪流自己動，遠遠看才有東西看
+    pub fn parade(hole: &Hole, tick: u32) -> Self {
+        const ROUND: u32 = 18 * 240;
+        let mut scene = Self { parade: true, ..Self::new(hole) };
+        let gap = ROUND / hole.cues.len().max(1) as u32;
+        for (i, lit) in scene.lit.iter_mut().enumerate() {
+            let wait = i as u32 * gap;
+            if tick >= wait {
+                let from = tick - (tick - wait) % ROUND;
+                *lit = Lit { from, last: from, count: 1 + (tick - wait) / ROUND };
+            }
+        }
+        scene
+    }
+
+    /// 第 `cue` 個開關碰過了、手氣也對
+    fn lucky(&self, cue: usize, luck: u8) -> Option<&Lit> {
+        let lit = self.lit.get(cue).filter(|l| l.count > 0)?;
+        (luck == 0 || (lit.from < self.blind && suits(luck, lit.luck()))).then_some(lit)
+    }
+
+    /// 進行一步之後：有沒有球碰到哪個開關。`balls` 是還在滾的球（座位、在哪、多快），回傳剛觸發的（第幾個、誰）
+    pub fn touch(&mut self, hole: &Hole, tick: u32, balls: &[(u8, V3, f64)]) -> Vec<(usize, u8)> {
+        let mut hits = Vec::new();
+        for (i, cue) in hole.cues.iter().enumerate() {
+            let hushed = cue.hush.is_some_and(|(j, secs)| {
+                self.lit.get(j).is_some_and(|l| l.count > 0 && f64::from(tick - l.from.min(tick)) * DT < secs)
+            });
+            let lit = &mut self.lit[i];
+            let (since, k) = (f64::from(tick - lit.last.min(tick)) * DT, lit.luck());
+            if lit.count > 0 && since < cue.again[k as usize] {
+                let kept = |b: &(u8, V3, f64)| cue.keep.is_some_and(|(a, luck)| suits(luck, k) && a.holds(b.1));
+                if since < cue.soon[k as usize] && balls.iter().any(kept) {
+                    lit.last = tick;
+                }
+                continue;
+            }
+            if hushed {
+                continue;
+            }
+            let (least, most) = cue.speed;
+            if let Some(b) = balls.iter().find(|b| b.2 >= least && b.2 < most && cue.area.holds(b.1)) {
+                *lit = Lit { from: tick, last: tick, count: lit.count + 1 };
+                hits.push((i, b.0));
+            }
+        }
+        hits
+    }
+}
+
+/// 什麼時候開著
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum When {
+    /// 碰到開關以後
+    With,
+    /// 時間到了，或是碰到開關以後
+    Also,
+    /// 時間還沒到，也沒有人碰開關
+    Unless,
+}
+
+/// 區域跟著哪個開關
+#[derive(Clone, Copy, Debug)]
+struct Tie {
+    cue: usize,
+    when: When,
+    /// 從碰到以後第幾秒，到最後一次有球以後第幾秒
+    from: f64,
+    to: f64,
+    luck: u8,
+}
+
+/// 稻田：球滾過去就割出一條路，割的時候會慢下來，之後就好走了
+#[derive(Clone, Debug)]
+pub struct Crop {
+    corner: V3,
+    turn: (f64, f64),
+    pub cols: usize,
+    pub rows: usize,
+    pub cell: f64,
+    /// 割一格少掉多少（速度平方的一半）
+    pub cost: f64,
+}
+
+/// 球割得到多遠
+const SCYTHE: f64 = 0.27;
+
+impl Crop {
+    /// 球在 `p`：把旁邊還站著的割掉，回傳割了幾格
+    pub fn mow(&self, p: V3, mown: &mut [u32]) -> u32 {
+        let d = p - self.corner;
+        let (s, c) = self.turn;
+        let (x, z) = ((d.x * c - d.z * s) / self.cell, -(d.x * s + d.z * c) / self.cell);
+        let r = SCYTHE / self.cell;
+        let mut cut = 0;
+        for row in (z - r).floor() as i64..=(z + r).floor() as i64 {
+            for col in (x - r).floor() as i64..=(x + r).floor() as i64 {
+                if row < 0 || col < 0 || row >= self.rows as i64 || col >= self.cols as i64 {
+                    continue;
+                }
+                let (a, b) = (col as f64 + 0.5 - x, row as f64 + 0.5 - z);
+                if a * a + b * b > r * r {
+                    continue;
+                }
+                let i = row as usize * self.cols + col as usize;
+                if mown[i / 32] >> (i % 32) & 1 == 0 {
+                    mown[i / 32] |= 1 << (i % 32);
+                    cut += 1;
+                }
+            }
+        }
+        cut
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Zone {
+    pub kind: ZoneKind,
+    area: Area,
+    tie: Option<Tie>,
     pub push: V3,
     pub limit: f64,
     period: f64,
@@ -257,10 +589,8 @@ impl Zone {
     pub fn gravity(kind: ZoneKind, centre: V3, r: f64, push: V3, limit: f64) -> Self {
         Self {
             kind,
-            shape: Shape::Ball,
-            centre,
-            half: v3(r, r, r),
-            turn: (0.0, 1.0),
+            area: Area::ball(centre, r),
+            tie: None,
             push,
             limit,
             period: 0.0,
@@ -278,42 +608,102 @@ impl Zone {
     pub fn every(self, period: f64, duty: f64) -> Self {
         Self { period, duty, ..self }
     }
+
+    /// 測試用：碰到第 0 個開關以後第 `from`～`to` 秒，把球用 `exit` 的速度射出去
+    pub fn launch(centre: V3, r: f64, exit: V3, from: f64, to: f64) -> Self {
+        let tie = Tie { cue: 0, when: When::With, from, to, luck: 0 };
+        Self { exit, tie: Some(tie), ..Self::gravity(ZoneKind::Launch, centre, r, V3::ZERO, 0.0) }
+    }
+
+    /// 測試用：平常照時間開，碰到第 0 個開關以後 `to` 秒也開（`with`）；反過來就是兩個都沒有的時候才開
+    pub fn also(self, to: f64, with: bool) -> Self {
+        let when = if with { When::Also } else { When::Unless };
+        Self { tie: Some(Tie { cue: 0, when, from: 0.0, to, luck: 0 }), ..self }
+    }
+}
+
+#[cfg(test)]
+impl Area {
+    pub fn ball(centre: V3, r: f64) -> Self {
+        Self { shape: Shape::Ball, centre, half: v3(r, r, r), turn: (0.0, 1.0) }
+    }
+}
+
+#[cfg(test)]
+impl Cue {
+    /// 測試用：滾進 `area` 就觸發；`keep`：待在裡面就一直開著
+    pub fn test(area: Area, keep: bool, soon: f64, again: f64) -> Self {
+        let keep = keep.then_some((area, 0));
+        Self { area, keep, speed: (0.2, 99.0), again: [again; LUCKS], soon: [soon; LUCKS], hush: None }
+    }
+
+    /// 測試用：這幾種手氣才續
+    pub fn only(self, luck: u8) -> Self {
+        Self { keep: self.keep.map(|(a, _)| (a, luck)), ..self }
+    }
+
+    /// 測試用：第 0 個開關碰過以後 `secs` 秒內不算
+    pub fn hushed(self, secs: f64) -> Self {
+        Self { hush: Some((0, secs)), ..self }
+    }
+
+    /// 測試用：這幾種手氣過 `again` 秒就能再觸發
+    pub fn after(&mut self, luck: u8, again: f64) {
+        for k in (0..LUCKS).filter(|&k| suits(luck, k as u32)) {
+            self.again[k] = again;
+        }
+    }
+}
+
+#[cfg(test)]
+impl Crop {
+    /// 測試用：一塊以原點為中心、每邊 `half` 公尺的稻田
+    pub fn test(half: f64, cost: f64) -> Self {
+        let n = (half * 2.0 / 0.35) as usize;
+        Self { corner: v3(-half, 0.0, half), turn: (0.0, 1.0), cols: n, rows: n, cell: 0.35, cost }
+    }
 }
 
 impl Zone {
     pub fn holds(&self, p: V3) -> bool {
-        let d = p - self.centre;
-        match self.shape {
-            Shape::Ball => d.len2() < self.half.x * self.half.x,
-            Shape::Cylinder => d.y.abs() < self.half.y && d.x * d.x + d.z * d.z < self.half.x * self.half.x,
-            Shape::Box => {
-                let (s, c) = self.turn;
-                let (x, z) = (d.x * c - d.z * s, d.x * s + d.z * c);
-                x.abs() < self.half.x && d.y.abs() < self.half.y && z.abs() < self.half.z
-            }
-        }
+        self.area.holds(p)
     }
 
-    /// 現在有沒有開著（一陣一陣的風）
-    pub fn on(&self, t: f64) -> bool {
-        self.period == 0.0 || fract(t / self.period + self.phase) < self.duty
+    /// 現在有沒有開著（一陣一陣的風、碰到開關才有的爆炸）
+    pub fn on(&self, t: f64, scene: &Scene) -> bool {
+        let beat = self.period == 0.0 || fract(t / self.period + self.phase) < self.duty;
+        let Some(tie) = &self.tie else { return beat };
+        let lit = scene
+            .lucky(tie.cue, tie.luck)
+            .is_some_and(|l| t >= f64::from(l.from) * DT + tie.from && t < f64::from(l.last) * DT + tie.to);
+        match tie.when {
+            When::With => beat && lit,
+            When::Also => beat || lit,
+            When::Unless => !(beat || lit),
+        }
     }
 
     /// 會讓停好的球動起來：一直都在的重力停得住就是停得住，忽強忽弱的不算
     pub fn stirs(&self) -> bool {
-        !matches!(self.kind, ZoneKind::Field | ZoneKind::Well) || self.fickle()
+        !matches!(self.kind, ZoneKind::Field | ZoneKind::Well | ZoneKind::Wade) || self.fickle()
     }
 
     /// 忽強忽弱的重力：被它壓在天花板上不動的球不算停好，重力一變就會掉下來
     pub fn fickle(&self) -> bool {
-        matches!(self.kind, ZoneKind::Field | ZoneKind::Well) && self.period != 0.0
+        matches!(self.kind, ZoneKind::Field | ZoneKind::Well | ZoneKind::Wade)
+            && (self.period != 0.0 || self.tie.is_some())
+    }
+
+    /// 有時候淹水的地方：停在這裡不算數，被沖走要回到更之前停的位置
+    pub fn floods(&self) -> bool {
+        self.kind == ZoneKind::Kill && (self.period != 0.0 || self.tie.is_some())
     }
 
     /// 引力井在 `p` 拉多大力、往哪裡
     pub fn pull(&self, p: V3) -> V3 {
-        let to = self.centre - p;
+        let to = self.area.centre - p;
         let far = to.len();
-        let near = 1.0 - far / self.half.x;
+        let near = 1.0 - far / self.area.half.x;
         if far < 1e-6 || near <= 0.0 {
             return V3::ZERO;
         }
@@ -347,6 +737,8 @@ pub struct Hole {
     pub mesh: Mesh,
     pub movers: Vec<Mover>,
     pub zones: Vec<Zone>,
+    pub cues: Vec<Cue>,
+    pub crop: Option<Crop>,
 }
 
 /// 照建議路線接下來要怎麼走（`Hole::ahead`）
@@ -361,6 +753,21 @@ pub struct Way {
 }
 
 impl Hole {
+    /// 碰到會起風的開關：第幾個、在哪裡。沒有風過不去的地方，要先去碰它
+    pub fn winds(&self) -> impl Iterator<Item = (usize, V3)> {
+        let blows = |i: usize| {
+            self.zones
+                .iter()
+                .any(|z| z.kind == ZoneKind::Push && z.tie.as_ref().is_some_and(|t| t.cue == i && t.when == When::With))
+        };
+        self.cues.iter().enumerate().filter(move |(i, _)| blows(*i)).map(|(i, c)| (i, c.area.centre))
+    }
+
+    /// 這裡有時候會淹水
+    pub fn floods(&self, p: V3) -> bool {
+        self.zones.iter().any(|z| z.floods() && z.holds(p))
+    }
+
     /// 站在 `p` 的話，照建議路線接下來要怎麼走
     pub fn ahead(&self, p: V3) -> Way {
         let mut rest = 0.0;
@@ -404,6 +811,8 @@ pub struct Course {
 struct Reader<'a> {
     data: &'a [u8],
     at: usize,
+    /// "GLF2"：有開關的格式
+    cues: bool,
 }
 
 impl Reader<'_> {
@@ -464,16 +873,41 @@ impl Reader<'_> {
             3 => MoverKind::Track,
             4 => MoverKind::Gate,
             5 => MoverKind::Wheel,
+            6 => MoverKind::Toss,
             _ => return None,
         };
         let (axis, origin, from, to) = (self.v()?.unit(), self.v()?, self.v()?, self.v()?);
-        let (period, phase, amount, hold) = (self.f()?, self.f()?, self.f()?, self.f()?.clamp(0.0, 0.45));
+        let (period, phase, amount, hold) =
+            (self.f()?, self.f()?, self.f()?, self.f()?.clamp(0.0, if kind == MoverKind::Toss { 31.0 } else { 0.45 }));
         let track = self.path()?;
         let mesh = self.mesh()?;
         if kind == MoverKind::Track && track.len() < 3 {
             return None;
         }
         let along = lengths(&track, true);
+        let play = match self.tied()? {
+            None => None,
+            Some(cue) => Some(Play {
+                cue,
+                delay: self.f()?.max(0.0),
+                rise: self.f()?.max(0.0),
+                stay: self.f()?.max(0.0),
+                back: self.f()?.max(0.0),
+                curve: match self.u8()? {
+                    0 => Curve::Smooth,
+                    1 => Curve::Fall,
+                    2 => Curve::Even,
+                    _ => return None,
+                },
+                luck: self.u8()?,
+            }),
+        };
+        // 繞圈的不能跟著開關動，拋起來的只能跟著開關動
+        if play.is_some() && matches!(kind, MoverKind::Track | MoverKind::Wheel)
+            || play.is_none() && kind == MoverKind::Toss
+        {
+            return None;
+        }
         let mut m = Mover {
             kind,
             axis,
@@ -486,12 +920,47 @@ impl Reader<'_> {
             hold,
             track,
             along,
+            play,
             mesh,
             lo: V3::ZERO,
             hi: V3::ZERO,
         };
         m.sweep();
         Some(m)
+    }
+
+    /// 跟著第幾個開關；舊的格式沒有
+    fn tied(&mut self) -> Option<Option<usize>> {
+        Some(if self.cues { usize::from(self.u8()?).checked_sub(1) } else { None })
+    }
+
+    fn area(&mut self) -> Option<Area> {
+        let shape = match self.u8()? {
+            0 => Shape::Box,
+            1 => Shape::Cylinder,
+            2 => Shape::Ball,
+            _ => return None,
+        };
+        Some(Area { shape, centre: self.v()?, half: self.v()?, turn: sincos(self.f()?) })
+    }
+
+    fn cue(&mut self) -> Option<Cue> {
+        let area = self.area()?;
+        let (least, most, again) = (self.f()?, self.f()?, self.f()?);
+        let keep = if self.u8()? == 1 { Some((self.area()?, self.u8()?)) } else { None };
+        let hush = match self.u8()? {
+            0 => None,
+            j => Some((usize::from(j) - 1, self.f()?)),
+        };
+        // 停著的球不能觸發：大家都停好的時候 `Sim` 會直接跳過去，不會一步一步看
+        Some(Cue { area, keep, speed: (least.max(0.1), most), again: [again; LUCKS], soon: [f64::MAX; LUCKS], hush })
+    }
+
+    fn crop(&mut self) -> Option<Crop> {
+        let (corner, turn) = (self.v()?, sincos(self.f()?));
+        let (cols, rows) = (usize::from(self.u16()?), usize::from(self.u16()?));
+        let (cell, cost) = (self.f()?, self.f()?);
+        (cell > 0.0 && cols * rows > 0).then_some(Crop { corner, turn, cols, rows, cell, cost })
     }
 
     fn zone(&mut self) -> Option<Zone> {
@@ -502,16 +971,11 @@ impl Reader<'_> {
             3 => ZoneKind::Belt,
             4 => ZoneKind::Field,
             5 => ZoneKind::Well,
+            6 => ZoneKind::Launch,
+            7 => ZoneKind::Wade,
             _ => return None,
         };
-        let shape = match self.u8()? {
-            0 => Shape::Box,
-            1 => Shape::Cylinder,
-            2 => Shape::Ball,
-            _ => return None,
-        };
-        let (centre, half) = (self.v()?, self.v()?);
-        let turn = sincos(self.f()?);
+        let area = self.area()?;
         let push = self.v()?;
         let (limit, period, duty, phase) = (self.f()?, self.f()?, self.f()?, self.f()?);
         let (speed, wait, exit) = (self.f()?, self.f()?, self.v()?);
@@ -520,7 +984,22 @@ impl Reader<'_> {
             return None;
         }
         let along = lengths(&path, false);
-        Some(Zone { kind, shape, centre, half, turn, push, limit, period, duty, phase, speed, wait, exit, path, along })
+        let tie = match self.tied()? {
+            None => None,
+            Some(cue) => Some(Tie {
+                cue,
+                when: match self.u8()? {
+                    0 => When::With,
+                    1 => When::Also,
+                    2 => When::Unless,
+                    _ => return None,
+                },
+                from: self.f()?,
+                to: self.f()?,
+                luck: self.u8()?,
+            }),
+        };
+        Some(Zone { kind, area, tie, push, limit, period, duty, phase, speed, wait, exit, path, along })
     }
 
     fn hole(&mut self) -> Option<Hole> {
@@ -531,12 +1010,26 @@ impl Reader<'_> {
         let guide = self.path()?;
         let (lo, hi) = (self.v()?, self.v()?);
         let mesh = self.mesh()?;
-        let movers = (0..self.u8()?).map(|_| self.mover()).collect::<Option<_>>()?;
-        let zones = (0..self.u8()?).map(|_| self.zone()).collect::<Option<_>>()?;
+        let movers: Vec<Mover> = (0..self.u8()?).map(|_| self.mover()).collect::<Option<_>>()?;
+        let zones: Vec<Zone> = (0..self.u8()?).map(|_| self.zone()).collect::<Option<_>>()?;
+        let (mut cues, mut crop) = (Vec::new(), None);
+        if self.cues {
+            cues = (0..self.u8()?).map(|_| self.cue()).collect::<Option<_>>()?;
+            crop = if self.u8()? == 1 { Some(self.crop()?) } else { None };
+        }
+        // 跟著同一個開關的東西全部歸位了才能再觸發；有一個開始回去了就不能再續。不然會突然跳到別的地方
+        let plays = movers.iter().filter_map(|m| m.play.map(|p| (p.cue, p.luck, p.span())));
+        let ties = zones.iter().filter_map(|z| z.tie.map(|t| (t.cue, t.luck, (t.to, t.to))));
+        for (cue, luck, (soon, done)) in plays.chain(ties) {
+            let c: &mut Cue = cues.get_mut(cue)?;
+            for k in (0..LUCKS).filter(|&k| suits(luck, k as u32)) {
+                (c.soon[k], c.again[k]) = (c.soon[k].min(soon), c.again[k].max(done));
+            }
+        }
         if guide.len() < 2 {
             return None;
         }
-        Some(Hole { name, par, tee, yaw, cup, cup_r, guide, lo, hi, mesh, movers, zones })
+        Some(Hole { name, par, tee, yaw, cup, cup_r, guide, lo, hi, mesh, movers, zones, cues, crop })
     }
 }
 
@@ -553,8 +1046,8 @@ fn lengths(path: &[V3], closed: bool) -> Vec<f64> {
 
 impl Course {
     pub fn parse(data: &[u8]) -> Option<Self> {
-        let mut r = Reader { data, at: 0 };
-        if r.take(4)? != b"GLF1" {
+        let mut r = Reader { data, at: 4, cues: data.get(..4)? == b"GLF2" };
+        if !r.cues && data.get(..4)? != b"GLF1" {
             return None;
         }
         let holes = (0..r.u8()?).map(|_| r.hole()).collect::<Option<Vec<_>>>()?;

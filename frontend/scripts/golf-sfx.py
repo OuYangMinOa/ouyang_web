@@ -57,6 +57,7 @@ GULL = 'https://www.nps.gov/nps-audiovideo/audiovideo/588a7add-3839-4eb9-86f1-66
 DAWN = K.NPS + 'imr/avElement/yell-YELLDawnChorus.mp3'
 MUDPOT = K.NPS + 'imr/avElement/yell-FountainPaintPot.mp3'
 OWL = K.NPS + 'nri/avElement/nri-SpottedOwlYOSE.mp3'
+ELK_CALF = K.NPS + 'imr/avElement/yell-YELLMJ23ElkCalf20051116.mp3'
 WOLF = K.NPS + 'nri/avElement/nri-WolfDENA.mp3'
 GEYSERS = [K.NPS + f'imr/avElement/yell-{n}.mp3' for n in ('VixenGeyser150313', 'SawmillGeyser2')]
 
@@ -860,6 +861,25 @@ def put(track, x, at, gain):
     track[i: i + len(x)] += x * gain
 
 
+def bleat(x, base, *, f0, sec, off, rate, ph, fm, drop, am, lag, sharp, f1, f2, f3, h2, h3):
+    """把一段有音高的錄音捏成羊叫：喉嚨一開一合地抖（`rate` 赫茲），嘴巴張成「咩」的形狀（三個共振峰）。
+    公有領域裡找不到羊的錄音；這幾組數字是用會認聲音的模型挑出來的，它有八九成把握聽到的是羊"""
+    y = speed(x / np.abs(x).max(), f0 / base)
+    n = int(sec * SR)
+    a = int(off * max(0, len(y) - n))
+    y = y[a: a + n]
+    n = len(y)
+    t = np.arange(n) / SR
+    grow = np.clip(t / 0.12, 0, 1)
+    shake = 2 * np.pi * np.cumsum(rate * (1 + 0.12 * np.sin(2 * np.pi * 1.3 * t + ph))) / SR
+    pos = np.cumsum(1 + fm * np.sin(shake) * grow - drop * (t / t[-1]) ** 2 + 0.05 * np.exp(-(((t - 0.1) / 0.08) ** 2)))
+    y = np.interp(pos / pos[-1] * (n - 1), np.arange(n), y)
+    y = y * (1 - am * grow * (0.5 - 0.5 * np.cos(shake + lag)) ** sharp)
+    fr = np.fft.rfftfreq(n, 1 / SR)
+    mouth = 0.06 + sum(h * np.exp(-0.5 * ((fr - c) / w) ** 2) for c, w, h in ((f1, 160, 1.0), (f2, 260, h2), (f3, 420, h3)))
+    return env(np.fft.irfft(np.fft.rfft(y) * mouth, n), (0, -26), (0.05, -3), (0.12, 0), (t[-1] * 0.7, -2), (t[-1], -34))
+
+
 @sound(1, loop=9, stereo=True)
 def park_air(i, rng):
     """晴天的遊樂園：鳥叫、微風，遠遠有遊樂設施低低的轉動聲"""
@@ -1338,55 +1358,175 @@ def taiwan_air(i, rng):
     return calm(loop(np.stack(bed(10.6, (a, b, -3), (s1, s2, 0), (g1, g2, -4))), 9, 1.4), -30)
 
 
-@sound(2)
-def taiwan_coil(i, rng):
-    """壓過加速箭頭：「咻」一聲，帶一個往上飄的音"""
-    air = env(hp(bend(cut(f'{SFX2}air_0{2 + i}.ogg'), 0.9, 1.9), 500), (0, -10), (0.07, 0), (0.42, -36))
-    ping = damp(bend(note('marimba', 'G4', 0.9), 0.94, 1.07), 260)
-    return master(mix((air, 0, 0), (ping, 0.02, -5)), 0.6, -20, tail=0.3, low=180)
+@sound(3)
+def taiwan_panel(i, rng):
+    """九宮格的板子被打掉：「啪」一聲，整片往後倒"""
+    x = mix(
+        (damp(speed(snap(cut(f'{HIT}impactPlank_medium_00{i}.ogg')), 0.95), 150), 0, 0),
+        (damp(speed(chip(i), 0.62), 50), 0, -3),
+        (damp(speed(snap(cut(f'{HIT}impactPlate_light_00{i}.ogg')), 0.72), 110), 0.002, -9),
+        (speed(snap(cut(f'{WOOD}wood_falling_0{1 + i}.ogg')), 1.1)[: int(0.5 * SR)], 0.14, -8),
+    )
+    return master(room(x, rng, 0.4, -15, 3200), 0.8, -15, tail=0.35, low=90)
 
 
 @sound(1)
-def taiwan_enter(i, rng):
-    """滾進龍的嘴巴：低低的一聲吼，咕嚕吞下去"""
-    growl = cut(K.ALLIGATOR, 0.2, 2.2)
-    growl = env(lp(speed(snap(growl), 1.15), 2600, 1), (0, -6), (0.15, 0), (0.7, -8), (1.3, -40))
-    x = mix((growl, 0, 0), (speed(cut(f'{PLOP}Viscous 2.wav'), 0.6), 0.05, -2), (speed(snap(cut(f'{WOOD}wood_hit_08.ogg')), 0.7), 0, -9))
-    return master(room(x, rng, 0.9, -10, 1700), 1.7, -16, tail=0.8, low=60)
+def taiwan_chime(i, rng):
+    """好消息的「叮」：鐵琴加一點木琴，遊戲裡照進度往上爬"""
+    x = mix((note('glock', 'C5', 1.3), 0, 0), (damp(note('marimba', 'C5', 0.8), 260), 0, -5))
+    return master(room(x, rng, 0.9, -14, 4200), 1.3, -18, tail=0.7, low=200)
+
+
+@sound(3)
+def taiwan_tile(i, rng):
+    """比人還高的麻將牌倒在桌上：「啪！」桌子跟著悶悶地震一下"""
+    r = 1 + rng.uniform(-0.04, 0.04)
+    x = mix(
+        (damp(speed(chip(i), 0.42 * r), 70), 0, 0),
+        (damp(speed(snap(cut(f'{HIT}impactPlank_medium_00{i + 2}.ogg')), 0.6 * r), 120), 0, -3),
+        (damp(speed(snap(cut(f'{HIT}impactWood_heavy_00{i}.ogg')), 0.7 * r), 200), 0, -1),
+        (damp(lp(speed(snap(cut(K.KIT + 'impacts/impact-heavy-firm.wav')), 0.8 * r), 420, 1), 260), 0, -4),
+    )
+    return master(room(x, rng, 0.7, -13, 2600), 0.95, -13, tail=0.5, low=48)
+
+
+@sound(5)
+def taiwan_sheep(i, rng):
+    """清境的綿羊被球碰到：「咩——」（貓叫、中提琴、小麋鹿的錄音捏出來的）"""
+    url, a, b, base, p = (
+        (f'{MEOW}12.wav', 0, None, 667, dict(f0=285.6, sec=0.686, off=0.713, rate=10.8, ph=5.127, fm=0.012, drop=0.114, am=0.773, lag=3.291, sharp=1.473, f1=1102, f2=1970, f3=3033, h2=1.503, h3=1.498)),
+        (K.VSCO + 'Strings/Viola Section/susvib/ViolaEns_susvib_A3_v1_1.wav', 0.05, 3.0, 440, dict(f0=251.5, sec=0.878, off=0.717, rate=13.1, ph=1.725, fm=0.064, drop=0.004, am=0.983, lag=4.786, sharp=1.016, f1=802, f2=1986, f3=3781, h2=0.776, h3=1.143)),
+        (f'{MEOW}13.wav', 0, None, 686, dict(f0=438.5, sec=0.835, off=0.288, rate=14.2, ph=0.177, fm=0.077, drop=0.053, am=0.965, lag=0.115, sharp=1.667, f1=458, f2=1891, f3=2902, h2=0.787, h3=1.254)),
+        (f'{MEOW}9.wav', 0, None, 873, dict(f0=277.4, sec=0.858, off=0.77, rate=13.5, ph=3.459, fm=0.051, drop=0.035, am=0.463, lag=4.555, sharp=2.57, f1=1020, f2=2129, f3=3071, h2=0.892, h3=0.472)),
+        (ELK_CALF, 0, None, 350, dict(f0=234.6, sec=1.168, off=0.77, rate=12.8, ph=2.589, fm=0.028, drop=0.048, am=0.844, lag=2.609, sharp=1.586, f1=483, f2=1195, f3=2841, h2=0.422, h3=0.993)),
+    )[i]
+    x = bleat(cut(url, a, b), base, **p)
+    return master(room(x, rng, 0.35, -20, 3600), len(x) / SR + 0.15, -17, tail=0.2, low=140)
+
+
+@sound(2)
+def taiwan_block(i, rng):
+    """大筊杯落在石板上：「叩」，再彈一下"""
+    knock = mix(
+        (damp(speed(clave(i), 0.46), 100), 0, 0),
+        (damp(speed(snap(cut(f'{WOOD}wood_hit_0{4 + i}.ogg')), 0.72), 130), 0, -2),
+        (damp(speed(snap(cut(f'{HIT}impactWood_heavy_00{i + 1}.ogg')), 0.85), 110), 0, -4),
+    )
+    x = mix((knock, 0, 0), (speed(knock, 1.12), 0.13, -8), (speed(knock, 1.2), 0.21, -14))
+    return master(room(x, rng, 0.6, -13, 2600), 0.8, -15, tail=0.4, low=70)
+
+
+@sound(1)
+def taiwan_door(i, rng):
+    """廟的中門打開：厚厚的門板推開，底下「咚」一聲"""
+    x = mix(
+        (lp(speed(cut(f'{RPG}doorOpen_2.ogg'), 0.72), 2600, 1), 0, 0),
+        (lp(speed(cut(f'{WOOD}door_open_01.ogg'), 0.6), 2200, 1), 0.02, -6),
+        (damp(speed(snap(cut(f'{HIT}impactWood_heavy_003.ogg')), 0.55), 260), 0.5, -2),
+        (damp(lp(speed(snap(cut(K.KIT + 'impacts/impact-deep-soft.wav')), 0.9), 500, 1), 300), 0.5, -7),
+    )
+    return master(room(x, rng, 1.0, -12, 2200), 1.5, -16, tail=0.8, low=55)
+
+
+@sound(2)
+def taiwan_lily(i, rng):
+    """睡蓮浮起來：一滴水，帶一個圓圓的音（遊戲裡一片一個音）"""
+    x = mix(
+        (damp(note('marimba', 'C4', 1.0), 420), 0, 0),
+        (damp(note('tranh', 'C4', 0.9), 300), 0, -13),
+        (speed(snap(cut(f'{WET}splash_{(5, 11)[i]:02d}.ogg')), 1.0), 0, -10),
+    )
+    return master(room(x, rng, 0.9, -13, 3200), 0.95, -20, tail=0.6, low=110)
+
+
+@sound(1)
+def taiwan_tiger(i, rng):
+    """掉進老虎的嘴巴：喉嚨裡低低地吼一聲，咕嚕吞下去"""
+    growl = lp(speed(cut(f'{BEING}grunt_01.ogg'), 0.8), 2800, 1)
+    gulp = mix((speed(cut(f'{WET}bubble_01.ogg'), 0.62), 0, 0), (speed(cut(f'{WET}splash_14.ogg'), 0.55), 0.06, -4))
+    x = mix((growl, 0, 0), (gulp, 0.3, -2), (damp(speed(snap(cut(f'{WOOD}wood_hit_08.ogg')), 0.7), 90), 0, -10))
+    return master(room(x, rng, 0.9, -12, 1900), 1.7, -16, tail=0.8, low=60)
 
 
 @sound(1)
 def taiwan_leave(i, rng):
-    """從老虎的嘴巴衝出來：「吼——」"""
-    roar = cut(K.GRIZZLY, 0.0, 6.0)
-    n, k = int(0.9 * SR), int(0.05 * SR)
-    loud = np.convolve(roar ** 2, np.ones(n) / n, 'valid')[::k]
-    at = int(np.argmax(loud)) * k                                   # 吼得最用力的那一段
-    roar = env(speed(roar[at: at + int(1.2 * SR)], 0.9), (0, -4), (0.08, 0), (0.7, -5), (1.25, -40))
+    """老虎把球吐出來：「吼——」"""
+    roar = env(speed(cut(f'{BEING}monster_07.ogg'), 0.92), (0, 0), (0.75, -2), (1.2, -30))
     gust = env(speed(cut(f'{SFX2}air_03.ogg'), 0.7), (0, -8), (0.1, 0), (0.6, -28))
-    return master(room(mix((roar, 0, 0), (gust, 0, -7)), rng, 0.9, -12, 2400), 1.7, -16, tail=0.8, low=90)
-
-
-@sound(1, loop=4)
-def taiwan_train(i, rng):
-    """火車跑過去：風聲、馬達的嗡嗡聲，車輪「噠噠、噠噠」"""
-    n = int(5.2 * SR)
-    rush = lp(hp(speed(cut(K.WIND, 226, 234.5), 1.6), 260), 2600, 1)[:n]
-    hum = lp(np.tile(cut(f'{SFX2}loop_machine_02.ogg'), 5), 520, 1)[:n]
-    x = 0.9 * rush / K.level(rush, 1) + 0.5 * hum / K.level(hum, 1)
-    for k in range(int(5.2 / 0.5)):
-        for gap, gain in ((0, 1.0), (0.1, 0.7)):
-            c = damp(lp(speed(snap(cut(f'{WOOD}wood_hit_0{2 + (k + int(gap > 0)) % 3}.ogg')), rng.uniform(0.62, 0.68)), 1500, 1), 40)
-            put(x, c / np.abs(c).max(), 0.04 + 0.5 * k + gap, 0.55 * gain)
-    return K.steady(loop(x, 4, 0.03), -24)
+    return master(room(mix((roar, 0, 0), (gust, 0, -12)), rng, 0.9, -12, 2600), 1.7, -16, tail=0.8, low=90)
 
 
 @sound(1)
-def taiwan_toot(i, rng):
-    """阿里山小火車開車前鳴笛：一短一長"""
-    a, b = cut(WHISTLE + 'TrainLow_Short-001.wav'), cut(WHISTLE + 'TrainMed_Short-001.wav')
-    x = mix((speed(a, 0.94), 0, -2), (speed(b, 0.80), 0.42, 0), (speed(a, 0.86), 0.42, -3))
-    return master(room(lp(x, 5200, 1), rng, 1.5, -11, 2300), 2.6, -19, tail=1.4, low=180)
+def taiwan_gate(i, rng):
+    """柵欄打開：馬達「嗡——」地往上抬，到頂「喀」一聲"""
+    n = int(0.75 * SR)
+    whirr = bend(lp(hp(np.tile(cut(f'{SFX2}loop_machine_02.ogg'), 3), 160), 2400, 1)[: int(1.4 * SR)], 1.25, 1.7)[:n]
+    whirr = env(whirr / K.level(whirr, 0.4), (0, -30), (0.06, 0), (0.55, -1), (0.72, -40))
+    x = mix((whirr * 0.25, 0, 0), (cut(K.KIT + 'mechanical/mechanical-latch-heavy.wav'), 0, -5), (cut(K.KIT + 'mechanical/mechanical-latch-light.wav'), 0.62, -3))
+    return master(x, 0.95, -19, tail=0.25, low=110)
+
+
+@sound(1)
+def taiwan_shutter(i, rng):
+    """測速照相：快門「喀嚓」，閃光燈「啵」一聲，後面是電容充電的細細高音"""
+    t = np.arange(int(0.8 * SR)) / SR
+    whine = env(np.sin(2 * np.pi * np.cumsum(4200 + 2600 * (1 - np.exp(-t * 3.0))) / SR), (0, -40), (0.12, -6), (0.5, -10), (0.8, -50))
+    click = speed(cut(f'{WET}splash_06.ogg'), 1.0)                  # 名字叫水花，聽起來是快門
+    x = mix((click, 0, 0), (damp(speed(click, 1.2), 60), 0.11, -3), (damp(hp(speed(chip(0), 1.5), 900), 40), 0.0, -8), (whine, 0.05, -34))
+    return master(room(x, rng, 0.3, -19, 4200), 0.95, -15, tail=0.3, low=120)
+
+
+@sound(3)
+def taiwan_mow(i, rng):
+    """球輾過去，一叢稻子倒下來：「唰」"""
+    r = 1 + rng.uniform(-0.05, 0.05)
+    a = (0.35, 1.1, 1.9)[i]
+    straw = K.squash(hp(cut(K.OGA + 'Micro Pack - Paper Cutter/Paper Flutter 2.wav', a, a + 0.6), 700), 0.7)
+    x = mix(
+        (env(hp(speed(cut(f'{RPG}cloth3.ogg'), (1.0, 1.15, 0.9)[i]), 500), (0, -30), (0.08, 0), (0.35, -30)), 0, 0),
+        (env(speed(straw, 1.25 * r), (0, -40), (0.09, 0), (0.2, -5), (0.42, -34)), 0, -5),
+        (env(hp(speed(cut(f'{SWISH}Gentle Swish.wav'), (1.3, 1.5, 1.15)[i]), 900), (0, -30), (0.06, 0), (0.25, -30)), 0, -5),
+    )
+    return master(x, 0.45, -20, tail=0.2, low=160)
+
+
+@sound(3)
+def taiwan_skip(i, rng):
+    """打水漂：扁扁地切過水面「啵」，水花落回去"""
+    r = 1 + rng.uniform(-0.04, 0.04)
+    x = mix(
+        (speed(snap(cut(f'{WET}splash_{(3, 5, 12)[i]:02d}.ogg')), 1.1 * r), 0, 0),
+        (speed(snap(cut(f'{WET}splash_{(9, 10, 9)[i]:02d}.ogg')), (1.0, 0.95, 1.1)[i]), 0, -2),
+        (damp(note('marimba', 'G3', 0.5), 160), 0, -10),
+    )
+    return master(x, 0.7, -17, tail=0.4, low=100)
+
+
+@sound(1, loop=5)
+def taiwan_rocks(i, rng):
+    """落石坡：大石頭咕隆咕隆地滾下來，偶爾掉幾顆碎石"""
+    n = int(6.2 * SR)
+    low = lp(np.tile(speed(cut(K.THUNDER, 2.0, 6.0), 1.1), 3), 260, 1)[:n]
+    x = low / K.level(low, 1)
+    for count, slow, fast, dark, gain in ((24, 0.20, 0.34, 520, 0.9), (16, 0.36, 0.55, 1300, 0.2)):
+        track = np.zeros(n)
+        for at in np.sort(rng.uniform(0, 5.6, count)):
+            c = speed(cut(K.BREAK + str(rng.choice(K.ROCKS)) + '.ogg'), rng.uniform(slow, fast))
+            put(track, lp(c / np.abs(c).max(), dark, 1), at, rng.uniform(0.3, 1.0))
+        x = x + gain * track / K.level(track, 1)
+    return K.steady(loop(K.squash(x, 0.4), 5, 0.7), -23)
+
+
+@sound(1)
+def taiwan_note(i, rng):
+    """球撞到大理石樁：石頭「叩」一聲，帶一個像石琴的音（一根一個音）"""
+    x = mix(
+        (damp(note('marimba', 'C4', 1.2), 380), 0, 0),
+        (damp(note('chime', 'C5', 1.0), 300), 0, -14),
+        (damp(speed(snap(cut(f'{SFX2}stones_02.ogg')), 0.8), 34), 0, -4),
+        (damp(speed(clave(1), 1.2), 30), 0, -8),
+    )
+    return master(room(x, rng, 0.8, -13, 3400), 1.1, -17, tail=0.6, low=110)
 
 
 @sound(1, loop=6)
@@ -1408,15 +1548,6 @@ def taiwan_motor(i, rng):
     fan = lp(hp(np.tile(speed(cut(f'{SFX2}loop_machine_02.ogg'), 0.85), 6), 90), 700, 1)[:n]
     x = lp(hp(a, 110), 900, 1) / K.level(a, 1) + 0.6 * lp(hp(b, 300), 1800, 1) / K.level(b, 1) + 0.25 * fan / K.level(fan, 1)
     return K.steady(loop(x, 4, 0.8), -24)
-
-
-@sound(1)
-def taiwan_elise(i, rng):
-    """垃圾車來了：車上的喇叭放〈給愛麗絲〉（貝多芬，公有領域；這裡用鐵琴的錄音彈）"""
-    line = 'E5 D#5 E5 D#5 E5 B4 D5 C5 A4 . . C4 E4 A4 B4 . . E4 G#4 B4 C5 . . .'.split()
-    x = mix(*[(damp(note('glock', n, 1.1), 420), 0.235 * k, 0 if k % 3 == 2 else -2) for k, n in enumerate(line) if n != '.'])
-    x = lp(hp(x, 520), 3000, 2)                                     # 小喇叭：沒有低音也沒有高音
-    return master(room(x, rng, 0.8, -12, 2200), 5.9, -21, tail=0.8, low=300)
 
 
 @sound(1)
@@ -1452,45 +1583,117 @@ def islets_air(i, rng):
     return calm(loop(np.stack([left, right]), 9, 1.5), -28)
 
 
-@sound(2)
-def islets_enter(i, rng):
-    """滾進飛魚的嘴巴：咕嘟一聲，尾巴拍一下水"""
-    x = mix(
-        (speed(cut(f'{PLOP}Viscous {i + 1}.wav'), 0.75), 0, 0),
-        (speed(cut(f'{PLOP}Airy {i + 2}.wav'), 0.68), 0.08, -3),
-        (speed(snap(cut(f'{WET}splash_{(5, 11)[i]:02d}.ogg')), 1.0), 0.34, -3),
-        (speed(cut(f'{WET}bubble_01.ogg'), 1.1), 0.55, -10),
+def surf(sec, *at):
+    """浪的錄音，壓得比較平均"""
+    w = np.concatenate([speed(cut(OCEAN, a), r) for a, r in at])
+    w = K.squash(np.tile(w, 1 + int(sec * SR) // len(w))[: int(sec * SR)], 0.8)
+    return w / K.level(w, 1)
+
+
+@sound(1)
+def islets_sea(i, rng):
+    """海往兩邊分開：低低地「轟」，水嘩啦啦地往上掀"""
+    rush = env(lp(surf(3.0, (0.6, 1.05), (2.0, 0.85)), 6200, 1), (0, -30), (0.3, -2), (0.7, 0), (1.4, -5), (2.8, -34))
+    low = env(speed(cut(K.KIT + 'booms-and-bass/bass-rumble-long.wav'), 0.95)[: int(2.6 * SR)], (0, -20), (0.3, 0), (1.2, -8), (2.5, -40))
+    splash = [(speed(cut(f'{WET}splash_{k:02d}.ogg'), rng.uniform(0.6, 0.85)), 0.16 + 0.17 * j, -8 - j) for j, k in enumerate((2, 11, 7, 12, 5, 14))]
+    x = mix((rush * 0.5, 0, 0), (low / K.level(low, 0.4) * 0.2, 0, 0), *splash)
+    return master(room(x, rng, 1.1, -14, 3000), 2.8, -15, tail=1.0, low=42)
+
+
+@sound(1)
+def islets_close(i, rng):
+    """兩邊的水牆合起來：越來越響，「嘩——」地撞在一起"""
+    build_ = env(lp(surf(1.3, (1.0, 0.9)), 2600, 1), (0, -34), (0.7, -8), (1.0, 0), (1.25, -14))
+    crash = env(surf(2.4, (0.6, 1.15), (1.4, 0.95)), (0, -4), (0.06, 0), (0.6, -7), (2.3, -36))
+    slam = speed(snap(cut(K.KIT + 'booms-and-bass/boom-hit-strong.wav')), 0.8)
+    splash = [(speed(snap(cut(f'{WET}splash_{k:02d}.ogg')), r), 0.98 + 0.07 * j, -5) for j, (k, r) in enumerate(((14, 0.6), (2, 0.7), (10, 0.55), (12, 0.8)))]
+    x = mix((build_ * 0.3, 0, 0), (crash * 0.42, 0.95, 0), (slam, 0.95, -6), *splash)
+    return master(room(x, rng, 1.1, -14, 3000), 3.1, -14, tail=1.2, low=42)
+
+
+@sound(1)
+def islets_clam(i, rng):
+    """大硨磲貝闔起來：厚厚的殼「喀」一聲，咕嘟"""
+    shell = mix(
+        (damp(speed(snap(cut(f'{SFX2}stones_02.ogg')), 0.5), 130), 0, 0),
+        (damp(speed(clave(0), 0.38), 120), 0.004, -4),
+        (damp(speed(snap(cut(f'{HIT}impactPlate_heavy_002.ogg')), 0.7), 150), 0, -8),
     )
-    return master(x, 1.4, -16, tail=0.6, low=90)
+    x = mix((lp(shell, 2200, 1), 0.02, 0), (speed(cut(f'{WET}bubble_01.ogg'), 0.6), 0.1, 0), (env(cut(f'{WET}loop_bubbles_1.ogg')[: int(0.9 * SR)], (0, -20), (0.3, 0), (0.85, -36)), 0.3, -3))
+    return master(x, 1.3, -16, tail=0.4, low=60)
+
+
+@sound(2)
+def islets_bubble(i, rng):
+    """一大串泡泡咕嚕咕嚕地衝上來"""
+    a = (0.0, 2.6)[i]
+    many = cut(f'{WET}loop_bubbles_02.ogg', a, a + 2.0)
+    x = mix(
+        (env(bend(many, 0.85, 1.5), (0, -6), (0.15, 0), (0.7, -4), (1.4, -34)), 0, 0),
+        (bend(cut(f'{WET}bubble_01.ogg'), 0.7, 1.2), 0, 0),
+        (env(cut(f'{WET}loop_bubbles_1.ogg', 0.4 + i, 1.8 + i), (0, -10), (0.3, 0), (1.35, -36)), 0.05, -2),
+    )
+    return master(x, 1.45, -17, tail=0.5, low=80)
 
 
 @sound(2)
 def islets_leave(i, rng):
-    """飛魚把球吐到果嶺上，自己滑回海裡"""
+    """大貝殼把球吐出水面"""
     air = env(speed(cut(f'{SFX2}air_0{2 + i}.ogg'), 0.8), (0, -8), (0.1, 0), (0.6, -28))
     x = mix((speed(cut(f'{PLOP}Airy {i + 1}.wav'), 1.0), 0, 0), (air, 0, -3), (speed(snap(cut(f'{WET}splash_{(14, 2)[i]:02d}.ogg')), 0.9), 0.12, -9))
     return master(x, 1.0, -17, tail=0.5, low=100)
 
 
+@sound(1)
+def islets_roar(i, rng):
+    """風獅爺醒了：石頭喀喀地動一下，一聲獅吼，風跟著從嘴巴裡衝出來"""
+    grind = env(lp(speed(cut(f'{OLD}stones_04.ogg'), 0.6), 1500, 1), (0, 0), (0.2, -6), (0.4, -40))
+    voice = speed(cut(f'{BEING}monster_07.ogg'), 0.78)
+    gust = env(lp(hp(cut(K.WIND, 226, 229.2), 200), 2200, 1), (0, -40), (0.9, -8), (1.6, 0), (3.1, -40))
+    x = mix((grind, 0, -14), (voice, 0.1, 0), (lp(voice, 500, 1), 0.1, -2), (gust / K.level(gust, 1) * 0.05, 0.2, 0))
+    return master(room(x, rng, 1.6, -13, 2300), 3.4, -13, tail=1.6, low=48)
+
+
+@sound(1)
+def islets_match(i, rng):
+    """劃火柴：「嚓——轟」，接著燒起來"""
+    grit = env(hp(noise(rng, 0.3), 2200), (0, -34), (0.04, -3), (0.13, 0), (0.22, -34))
+    flare = env(speed(cut(f'{OLD}spell_fire_07.ogg'), 0.9), (0, -10), (0.08, 0), (0.7, -30))
+    burn = K.squash(cut(K.CRACKLE, 9, 10.4), 0.5)
+    burn = env(burn / K.level(burn, 0.4), (0, -20), (0.15, 0), (0.6, -5), (1.25, -34))
+    x = mix((grit * 0.25, 0, -4), (flare, 0.12, 0), (burn * 0.22, 0.14, 0))
+    return master(x, 1.4, -17, tail=0.5, low=120)
+
+
+@sound(3)
+def islets_fizz(i, rng):
+    """引線燒著：「嘶嘶」（遊戲裡一秒接四段，前後各淡一點就連成一片）"""
+    t = (3.0, 9.4, 15.2)[i]
+    spark = hp(speed(cut(K.CRACKLE, t, t + 1.0), 1.5), 2200)[: int(0.44 * SR)]
+    hiss = hp(cut(K.FUMAROLE, 4 + i, 4.44 + i), 3000)[: len(spark)]
+    x = K.pops(spark / K.level(spark, 0.2), 0.7) + 0.55 * hiss[: len(spark)] / K.level(hiss, 0.2)
+    x = env(x, (0, -40), (0.09, 0), (0.33, 0), (0.43, -40))
+    return master(x, 0.44, -22, tail=0.02, low=900)
+
+
 @sound(1, loop=4)
-def islets_motor(i, rng):
-    """風獅爺鼓著臉吹氣：低低的「呼——」，一陣大一陣小"""
+def islets_wind(i, rng):
+    """海峽上的風：低低的「呼——」，一陣大一陣小"""
     n = int(5.2 * SR)
     t = np.arange(n) / SR
     a, b = (cut(K.WIND, s, s + 5.4)[:n] for s in (228, 339))
-    puff = 1 + 0.35 * np.cos(2 * np.pi * t / 2)                     # 四秒剛好兩口氣
+    puff = 1 + 0.35 * np.cos(2 * np.pi * t / 2)                     # 四秒剛好兩陣
     x = bell_eq(lp(hp(a, 120), 1400, 1), 420, 7, 0.6) / K.level(a, 1) * puff + 0.4 * lp(hp(b, 700), 3000, 1) / K.level(b, 1)
     return K.steady(loop(x, 4, 0.7), -23)
 
 
 @sound(1, loop=4)
 def islets_stream(i, rng):
-    """大浪：一整道水捲過去"""
-    w, s = cut(OCEAN, 0.6), cut(STREAM)
+    """水牆旁邊：一整片水一直在翻"""
     n = int(5.2 * SR)
-    a = K.squash(np.concatenate([w, speed(w, 0.9)])[:n], 0.8)
+    s = cut(STREAM)
     b = np.tile(np.concatenate([s, speed(s, 0.9)]), 2)[:n]
-    return K.steady(loop(lp(hp(a, 90), 3800, 1) / K.level(a, 1) + 0.4 * hp(b, 500) / K.level(b, 1), 4, 0.8), -22)
+    return K.steady(loop(lp(hp(surf(5.2, (0.6, 1.0), (0.6, 0.9)), 90), 3800, 1) + 0.4 * hp(b, 500) / K.level(b, 1), 4, 0.8), -22)
 
 
 @sound(2)

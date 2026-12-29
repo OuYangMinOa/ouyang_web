@@ -7,7 +7,7 @@ use std::sync::{
     mpsc::{Sender, channel},
 };
 
-use golf::{Ball, Hole, Phase, Shot, Sim, V3, course::Way, sim::HZ};
+use golf::{Ball, Hole, Phase, Scene, Shot, Sim, V3, course::Way, sim::HZ};
 
 use crate::party::Rng;
 
@@ -63,8 +63,9 @@ impl Persona {
 /// 請電腦想一桿
 pub struct Job {
     pub hole: Arc<Hole>,
-    /// 第 `at` 步的球
+    /// 第 `at` 步的球，和那時候的開關、稻田
     pub ball: Ball,
+    pub scene: Scene,
     pub at: u32,
     /// 最早在第幾步打出去
     pub tick: u32,
@@ -86,26 +87,31 @@ const AGAIN: usize = 4;
 const LONG: u32 = 13 * HZ;
 /// 掉水裡、出界：白打一桿；算得比停在原地還糟，才不會老是選險招
 const LOST: f64 = 9.0;
+/// 怎麼打都還剩這麼多成：看看是不是要先去叫醒什麼
+const NOWHERE: f64 = 0.6;
 /// 機關動一輪分成幾個時機來試，一輪最多看幾秒
 const MOMENTS: u32 = 12;
 const ROUND: f64 = 12.0;
 
-fn wait_until(hole: &Arc<Hole>, ball: Ball, at: u32, tick: u32) -> Sim {
+fn wait_until(hole: &Arc<Hole>, ball: Ball, scene: &Scene, at: u32, tick: u32) -> Sim {
     let mut sim = Sim::new(Arc::clone(hole), 1, false);
     sim.heard = u32::MAX;
     sim.tick = at;
     sim.balls[0] = ball;
+    sim.scene.clone_from(scene);
+    // 之後才擲的筊看不到結果
+    sim.scene.blind = at + 1;
     sim.advance(tick);
     sim
 }
 
 /// 停著的球到第 `tick` 步會在哪裡：坐在車上的會跟著走
-pub fn later(hole: &Arc<Hole>, ball: Ball, at: u32, tick: u32) -> V3 {
-    wait_until(hole, ball, at, tick).balls[0].pos
+pub fn later(now: &Sim, ball: Ball, tick: u32) -> V3 {
+    wait_until(&now.hole, ball, &now.scene, now.tick, tick).balls[0].pos
 }
 
 fn at_rest(job: &Job, tick: u32) -> Sim {
-    wait_until(&job.hole, job.ball, job.at, tick)
+    wait_until(&job.hole, job.ball, &job.scene, job.at, tick)
 }
 
 /// 第 `tick` 步這樣打，最後離洞口還有多遠（沿著路線走）。停在車上的話，看車開到的地方裡最近的
@@ -142,6 +148,21 @@ fn attempt(job: &Job, tick: u32, yaw: f64, power: f64, bare: bool) -> f64 {
     }
     // 還在滾：看滾到哪裡了
     best.min(4.0 + job.hole.ahead(sim.balls[0].pos).left)
+}
+
+/// 這樣打會不會碰到第 `cue` 個開關；會的話，停下來離洞口還有多遠
+fn wakes(job: &Job, cue: usize, yaw: f64, power: f64) -> Option<f64> {
+    let mut sim = at_rest(job, job.tick);
+    let count = sim.scene.lit[cue].count;
+    sim.add(Shot { tick: job.tick, seat: 0, yaw, power });
+    while sim.tick < job.tick + LONG && matches!(sim.balls[0].phase, Phase::Tee | Phase::Live) {
+        sim.advance(sim.tick + 20);
+        if sim.balls[0].still() {
+            break;
+        }
+    }
+    let b = &sim.balls[0];
+    (sim.scene.lit[cue].count > count && b.phase == Phase::Live).then(|| job.hole.ahead(b.pos).left)
 }
 
 fn yaw_to(from: V3, to: V3) -> f64 {
@@ -283,6 +304,20 @@ pub fn think(job: &Job, rng: &mut Rng) -> Plan {
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map_or(Try { score: 0.0, yaw: hole.yaw, power: 0.4, tick: job.tick }, |(_, t)| *t);
+    // 逆風過不去的海：先把起風的開關敲醒
+    let woken = (best.score > now.1.left * NOWHERE).then(|| {
+        let from = now.0;
+        let aims = hole.winds().flat_map(|(cue, at)| {
+            [0.36, 0.5, 0.66]
+                .into_iter()
+                .flat_map(move |power| [0.0, 0.05, -0.05].map(|dy| (cue, yaw_to(from, at) + dy, power)))
+        });
+        aims.filter_map(|(cue, yaw, power)| {
+            wakes(job, cue, yaw, power).map(|score| Try { score, yaw, power, tick: job.tick })
+        })
+        .min_by(by_score)
+    });
+    let best = woken.flatten().unwrap_or(best);
     let (yaw, power) = miss(&best, rng);
     Plan { from: at_rest(job, best.tick).balls[0].pos, tick: best.tick, yaw, power }
 }

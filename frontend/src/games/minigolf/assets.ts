@@ -29,18 +29,47 @@ export interface HoleHead {
   guide: Vec[]
   /** 開場的鏡頭經過哪裡；空的就沿著路線飛 */
   fly: Vec[]
+  /** 這一洞怎麼玩，開場的時候說一句 */
+  tip?: string
+  /** 開球的時候鏡頭往下看多少；沒有就照平常的 */
+  pitch?: number
+  /** 球碰到會有反應的開關，順序跟物理的一樣 */
+  cues?: CueHead[]
+  /** 割得掉的稻田 */
+  crop?: CropHead
+}
+
+export interface CueHead {
+  at: Vec
+  /** 碰到的時候要做什麼（`react.ts`）、給它的數字 */
+  fx?: string
+  size?: number
+}
+
+/** 稻田一格一格怎麼排（`course.rs` 的 `Crop`） */
+export interface CropHead {
+  corner: Vec
+  yaw: number
+  cols: number
+  rows: number
+  cell: number
 }
 
 /**
  * 地圖上的點：冒煙、一直在響的聲音（`size`：幾公尺內最大聲）、球撞到附近會響的東西（`size`：多近）、
  * 球從附近射出來會開火的大砲、會噴水的洞（`size`：噴多大）、木琴的一格（`size`：比 do 高幾個半音）、
- * 載球升空的火箭（`size`：球坐在火箭原點上面多高）、含著球跳起來的鯉魚和飛魚（`size`：嘴巴離原點多遠）、放煙火的船（`size`：在多高的地方炸開）、跟著機關跑的小火車、固定拍子的聲音
+ * 載球升空的火箭（`size`：球坐在火箭原點上面多高）、含著球跳起來的鯉魚（`size`：嘴巴離原點多遠）、放煙火的船（`size`：在多高的地方炸開）、跟著機關跑的小火車、固定拍子的聲音。
+ *
+ * 環島、跳島：測速看板（`size`：多寬）、會分開的海（從哪裡開始往 `face` 走 `size` 公尺，`clock` 是分開、停著、合起來幾秒）、看得到底的潟湖（`size`、`reach`：半長、半寬）、
+ * 大硨磲貝、會游的魚、會飄的旗子和披風（往 `face` 擺 `size` 公尺）、風獅爺的嘴巴、海峽上的風、藍眼淚的坑道和洞口、石頭一直滾下來的坡、引線（`path` 從頭到尾燒 `size` 秒，煙火筒半徑 `reach`）
  */
 export interface Mark {
-  kind: 'smoke' | 'stream' | 'wheel' | 'motor' | 'bell' | 'cannon' | 'spout' | 'note' | 'rocket' | 'carp' | 'crater' | 'party' | 'train' | 'beat' | 'puff' | 'pipe' | 'coil' | 'zap' | 'flyfish' | 'firework'
+  kind:
+    | 'smoke' | 'stream' | 'wheel' | 'motor' | 'bell' | 'cannon' | 'spout' | 'note' | 'rocket' | 'carp' | 'crater' | 'party' | 'train' | 'beat' | 'puff' | 'pipe' | 'coil' | 'zap' | 'firework'
+    | 'led' | 'sea' | 'lagoon' | 'clam' | 'swim' | 'flap' | 'lion' | 'wind' | 'tears' | 'glow' | 'fuse' | 'rocks'
   at: Vec
   size?: number
-  /** 線圈、加速箭頭：球離多近算衝過去 */
+  /** 多寬；會響的木樁：球離多近算撞到 */
   reach?: number
   /** 是哪一洞的第幾個機關 */
   hole?: number
@@ -48,6 +77,8 @@ export interface Mark {
   /** 載球的東西：是第幾個區域、停著的時候朝哪邊 */
   zone?: number
   face?: Vec
+  clock?: Vec
+  path?: Vec[]
   /** 會動的：地圖檔裡原本的位置（`at` 每一格都在變） */
   home?: Vec
   /** 每隔幾秒響一下：聲音的名字、幾秒、從一輪的哪裡開始、多大聲 */
@@ -113,7 +144,8 @@ export interface World {
   mapped: BufferGeometry[]
   dotted: BufferGeometry[]
   movers: { geometry: BufferGeometry; hole: number; index: number; light: Vec }[]
-  trees: { geometry: BufferGeometry; places: number; name: string }[]
+  /** `around`：整批的範圍 */
+  trees: { geometry: BufferGeometry; places: number; name: string; around: Sphere }[]
   light: Texture
   sun: Texture
   /** `at` 附近有多亮；`seen`：再暗也看得到（球和推桿） */
@@ -310,7 +342,8 @@ export async function loadWorld(name: WorldId): Promise<World> {
     geometry.setAttribute('turn', new InstancedBufferAttribute(turn, 2))
     geometry.setAttribute('low', new InstancedBufferAttribute(a, 4, true))
     geometry.setAttribute('top', new InstancedBufferAttribute(b, 4, true))
-    return { geometry, places: n, name: h.name }
+    const [lo, hi] = [new Vector3(...h.plo), new Vector3(...h.phi)]
+    return { geometry, places: n, name: h.name, around: new Sphere(lo.clone().add(hi).multiplyScalar(0.5), lo.distanceTo(hi) / 2 + 2) }
   })
   return { head, mapped, dotted, movers, trees, light, sun, probe: probes(r, head) }
 }

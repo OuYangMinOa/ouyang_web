@@ -8,9 +8,14 @@ import type { MapId, WorldId } from './types'
 const FILES = import.meta.glob<string>('./sfx/*.mp3', { eager: true, query: '?url&no-inline', import: 'default' })
 /** 同時抓幾個：留頻寬給地圖和房間的連線 */
 const LANES = 4
+/** 耳朵在空氣裡、在水裡，幾赫茲以上聽不到 */
+const OPEN = 22000
+const UNDER = 900
 /** 循環的檔案前後各多這麼多秒一樣的內容，解碼器多塞的空白才不會跑進循環裡 */
 const PAD = 0.25
-const LOOPS: Record<string, number> = { rollturf: 3, rollwood: 3, rollhard: 2, stream: 4, wheel: 6, motor: 4, train: 4, air: 9 }
+const LOOPS: Record<string, number> = { rollturf: 3, rollwood: 3, rollhard: 2, stream: 4, wheel: 6, motor: 4, train: 4, rocks: 5, wind: 4, air: 9 }
+/** 地圖上一直有聲音的地方，用哪一段循環 */
+const PLACES: Partial<Record<Mark['kind'], string>> = { stream: 'stream', sea: 'stream', wheel: 'wheel', motor: 'motor', train: 'train', rocks: 'rocks', wind: 'wind' }
 
 export type Tune = 'start' | 'win' | 'done' | 'fail' | 'ace' | 'final'
 
@@ -36,7 +41,7 @@ function onset(buffer: AudioBuffer): number {
 
 /** 滾在什麼上面，用哪一段循環 */
 function rolling(mat: number): string | null {
-  if (mat === Mat.Air || mat === Mat.Water || mat === Mat.Cup) return null
+  if (mat === Mat.Air || mat === Mat.Water || mat === Mat.Lake || mat === Mat.Cup) return null
   if (mat === Mat.Wood || mat === Mat.Rail) return 'rollwood'
   if (mat === Mat.Ice || mat === Mat.Stone || mat === Mat.Curb || mat === Mat.Metal) return 'rollhard'
   return 'rollturf'
@@ -48,13 +53,16 @@ function knock(mat: number): string {
   if (mat === Mat.Stone || mat === Mat.Curb) return 'stone'
   if (mat === Mat.Metal) return 'metal'
   if (mat === Mat.Ice) return 'ice'
-  if (mat === Mat.Deep || mat === Mat.Rough || mat === Mat.Out) return 'soft'
+  if (mat === Mat.Deep || mat === Mat.Rough || mat === Mat.Rice || mat === Mat.Lake || mat === Mat.Out) return 'soft'
   return 'turf'
 }
 
 export class Sounds {
   private ctx: AudioContext | null = null
   private out: GainNode | null = null
+  /** 耳朵在水裡的時候把高音悶掉 */
+  private wet: BiquadFilterNode | null = null
+  private dull = false
   private volume = 1
   private readonly takes = new Map<string, Take[]>()
   private readonly last = new Map<string, Take>()
@@ -82,7 +90,7 @@ export class Sounds {
     }
     this.map = map
     this.home = home
-    this.marks = marks.filter((m) => m.kind === 'stream' || m.kind === 'wheel' || m.kind === 'motor' || m.kind === 'train')
+    this.marks = marks.filter((m) => PLACES[m.kind])
     void this.fetch()
   }
 
@@ -144,7 +152,11 @@ export class Sounds {
       limit.ratio.value = 6
       limit.attack.value = 0.002
       limit.release.value = 0.12
-      this.out.connect(limit).connect(this.ctx.destination)
+      this.wet = this.ctx.createBiquadFilter()
+      this.wet.type = 'lowpass'
+      this.wet.Q.value = 0.3
+      this.wet.frequency.value = OPEN
+      this.out.connect(this.wet).connect(limit).connect(this.ctx.destination)
       document.addEventListener('visibilitychange', this.hush)
     }
     if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {})
@@ -259,7 +271,8 @@ export class Sounds {
       let v = this.places.get(m)
       if (!v) {
         if (near < 0.05) continue
-        const made = this.voice(m.kind, this.looped(m.kind))
+        const kind = PLACES[m.kind]!
+        const made = this.voice(kind, this.looped(kind))
         if (!made) continue
         this.places.set(m, made)
         v = made
@@ -290,8 +303,8 @@ export class Sounds {
         this.one('clack', mine * Math.min(1, 0.15 + f / 6), { at, rate: 0.95 + Math.random() * 0.1, cut: 3000 + 14000 * Math.min(1, f / 5) })
         break
       case What.Kick:
-        // 琴鍵的音高要看是哪一格，由 `note` 播
-        if (e.other !== Mat.Key) this.one(this.or('ding', 'boing'), mine * 0.8, { at, rate: 0.95 + Math.random() * 0.1 })
+        // 琴鍵的音高要看是哪一格、打水漂要看是第幾下，由 `note` 播
+        if (e.other !== Mat.Key && e.other !== Mat.Lake) this.one(this.or('ding', 'boing'), mine * 0.8, { at, rate: 0.95 + Math.random() * 0.1 })
         break
       case What.Cup:
         this.one('cup', me ? 1 : 0.75, { at })
@@ -321,6 +334,13 @@ export class Sounds {
 
   splash(at: Vector3, me: boolean) {
     this.one(this.or('splash', 'splash'), me ? 1 : 0.75, { at, rate: 0.95 + Math.random() * 0.1 })
+  }
+
+  /** 鏡頭有沒有在水裡 */
+  muffle(under: boolean) {
+    if (under === this.dull || !this.ctx || !this.wet) return
+    this.dull = under
+    this.wet.frequency.setTargetAtTime(under ? UNDER : OPEN, this.ctx.currentTime, 0.08)
   }
 
   /** 鏡頭跟著的球滾得多快、滾在什麼上面 */

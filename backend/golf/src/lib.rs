@@ -6,7 +6,7 @@
 //! - `math`：向量、三角函數、旋轉
 //! - `mesh`：三角網格的碰撞
 //! - `surface`：草皮、冰、石牆…滾起來和彈起來的樣子
-//! - `course`：地圖檔、會動的機關、加速帶和水管
+//! - `course`：地圖檔、會動的機關、加速帶和水管、球碰到會有反應的開關
 //! - `sim`：球怎麼滾、進洞、掉水裡，加上倒帶重算
 //! - `wasm`：給瀏覽器呼叫的函式
 
@@ -44,6 +44,6 @@ pub fn stamp(file: &[u8]) -> u32 {
     mix(VERSION, file, false)
 }
 
-pub use course::{Course, Hole};
+pub use course::{Course, Hole, Lit, Scene};
 pub use math::{V3, v3};
 pub use sim::{Ball, Phase, Shot, Sim};

@@ -201,7 +201,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`,
         fragmentShader: `precision highp float; in float vLife; in float vSide; uniform vec3 color; out vec4 c;
-void main() { float a = pow(vLife, 1.6) * (1.0 - vSide * vSide) * 0.55; c = vec4(mix(color, vec3(1.0), 0.35) * 1.25, a); }`,
+void main() { float a = pow(max(vLife, 0.0), 1.6) * (1.0 - vSide * vSide) * 0.55; c = vec4(mix(color, vec3(1.0), 0.35) * 1.25, a); }`,
       }),
     )
     this.mesh.frustumCulled = false

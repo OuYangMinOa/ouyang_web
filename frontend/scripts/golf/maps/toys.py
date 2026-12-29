@@ -354,11 +354,11 @@ def story(w, h, F, page, s0, q):
 
 
 # ── 3 賽車軌道 ──
-def lip(hole, path, out, up, ring, r=0.045, color=ORANGE, grow=0.10, layer='gloss'):
-    """軌道的邊：圓圓的一條，碰撞往外再長一點"""
+def lip(hole, path, out, up, ring, r=0.045, color=ORANGE, grow=0.10, layer='gloss', snug=0.9):
+    """軌道的邊：圓圓的一條，碰撞往外再長一點。`snug`：越小，圓條跟軌道疊得越多（才不會有縫）"""
     k, q = len(path), np.arange(len(path) - 1)
     hole.solid.add(np.vstack([path, path + out * grow]), np.column_stack([q, q + k, q + k + 1, q + 1]), 'rail')
-    hole.show.append(tube(path + out * r * 0.9 - up * r * 0.4, r, 7, layer, coat(color, layer), caps=layer).on_vertices())
+    hole.show.append(tube(path + out * r * snug - up * r * 0.4, r, 7, layer, coat(color, layer), caps=layer).on_vertices())
 
 
 def backing(h, rings, color=ORANGE, thick=0.05, layer='gloss', k=0.9):

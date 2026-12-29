@@ -11,7 +11,7 @@ from shapely.geometry import LineString, Polygon
 import kit
 from kit import REPEAT, V, chart, smooth, spline, unit
 
-MATS = ['turf', 'ice', 'deep', 'wood', 'stone', 'curb', 'rail', 'spring', 'metal', 'rough', 'water', 'out', 'cup', 'key']
+MATS = ['turf', 'ice', 'deep', 'wood', 'stone', 'curb', 'rail', 'spring', 'metal', 'rough', 'water', 'out', 'cup', 'key', 'lake', 'rice']
 MAT = {n: i for i, n in enumerate(MATS)}
 CUP_R = 0.27
 CUP_DEEP = 0.42
@@ -184,8 +184,10 @@ class Hole:
         self.world, self.name, self.par = world, name, par
         self.turf = kit.hexa(turf) if isinstance(turf, str) else np.asarray(turf, float)
         self.pieces = []          # 還沒收邊的面：(點, 面, 材質, {邊: 樣式})
+        self.wet = set()          # 第幾塊是湖和溪的水面：旁邊的地形不用讓開
         self.solid = Solid()
         self.movers, self.zones, self.guide = [], [], []
+        self.cues, self.crop, self.tip = [], None, ''
         self.tee = self.cup = None
         self.pail = []
         self.yaw = 0.0
@@ -193,6 +195,14 @@ class Hole:
         self.outlines = []        # 每一塊在平面上的範圍（地形要讓開）
         self.hollow = []          # 那幾塊中間挖掉的洞（水池、井）
         self.edges = []           # 收完邊的矮牆
+        self.sky = 14.0           # 飛得比球道高這麼多公尺就算出界
+        self.pitch = None         # 開打時鏡頭往下看幾弧度（沒寫就是一般的角度）
+
+    def cue(self, name, at, half, yaw=0.0, shape='box', fx=None, size=None, **k):
+        """球碰到會有反應的開關：機關、區域寫 `cue=名字` 就跟著它動。`least`、`most`：多快才算；`keep`：有球待在那裡就一直開著；`hush`：(另一個開關, 幾秒) 那個剛碰過的時候不算；
+        `fx`：碰到的時候畫面和聲音要做什麼（前端 `toys.ts` 的 REACT），`size` 是給它的數字"""
+        self.cues.append(dict(name=name, at=at, half=half, yaw=yaw, shape=shape, fx=fx, size=size, **k))
+        return name
 
     # ── 長條 ──
     def strip(self, points, width=3.0, mat='turf', bank=0.0, section=None, step=0.34, left='stone', right='stone', tint=None,
@@ -298,7 +308,7 @@ class Hole:
         if look == 'none':
             return
         layer = look or {'turf': 'turf', 'ice': 'ice', 'deep': 'snow', 'wood': 'wood', 'stone': 'cobble', 'metal': 'metal', 'rough': 'sand',
-                 'water': 'water'}[mat]
+                 'water': 'water', 'lake': 'water', 'rice': 'grass'}[mat]
         part = kit.Part(p, f, None, None, layer, 1.0, lm=lm, chart_id=chart_id, rank=1, dense=1.6)
         if layer in ('turf', 'wood'):
             part.uv = (uv if layer == 'turf' else uv[:, ::-1]) / REPEAT[layer]
@@ -490,6 +500,8 @@ class Hole:
         for (u, v), st in zip(cons[:n_edge], style_of):
             if u in new and v in new:
                 styles[(new[u], new[v])] = st
+        if ground is None:
+            self.wet.add(len(self.pieces))
         self.pieces.append((p, f, mat, styles))
         # 離矮牆多遠（接頭那幾條不算，積雪才不會橫在球道中間）
         wall = body.boundary
@@ -562,22 +574,34 @@ class Hole:
         have = set(map(tuple, edge.tolist()))
         alone = [(a, b) for a, b in edge.tolist() if (b, a) not in have]
         normal = kit.vertex_normals(p, f)
-        follow = {a: b for a, b in alone}
+        # 邊界的下一段：繞著這一點走過相連的面。兩塊只碰到一個角的地方有兩條邊界穿過同一點，不能只記「這一點接到哪一點」
+        after = {e: (b, c) for a, b, c in f.tolist() for e, b, c in (((a, b), b, c), ((b, c), c, a), ((c, a), a, b))}
+
+        def follow(e):
+            n = after.get(e)
+            for _ in range(99):
+                if not n or (n[1], n[0]) not in after:
+                    break
+                n = after[(n[1], n[0])]
+            return n
+
         rim = set()
         if self.cup is not None:
             rim = {a for a, _ in alone if np.hypot(*(p[a, :2] - self.cup[:2])) < CUP_R * 1.1 and abs(p[a, 2] - self.cup[2]) < 0.05}
         seen = set()
         # 沒有封閉的邊界要從頭開始走，不然前後兩半接不起來、中間少一段牆
         into = {b for _, b in alone}
-        for a0 in [a for a, _ in alone if a not in into] + [a for a, _ in alone]:
-            if a0 in seen or a0 in rim:
+        for a0, b0 in [e for e in alone if e[0] not in into] + alone:
+            if (a0, b0) in seen or a0 in rim:
                 continue
-            loop, a = [], a0
-            while a in follow and a not in seen:
-                seen.add(a)
-                loop.append(a)
-                a = follow[a]
-            closed = a == a0
+            loop, e = [], (a0, b0)
+            while e and e not in seen:
+                seen.add(e)
+                loop.append(e[0])
+                e, last = follow(e), e
+            closed = e == (a0, b0)
+            if not closed:
+                loop.append(last[1])
             k = len(loop)
             names = [style.get((loop[i], loop[(i + 1) % k])) for i in range(k if closed else k - 1)]
             if closed and len(set(names)) > 1:
