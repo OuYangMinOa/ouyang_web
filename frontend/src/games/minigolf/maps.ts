@@ -7,6 +7,8 @@ export interface MapInfo {
   line: string
   /** 前九洞就跟別的地圖的後五洞一樣難，後五洞又更難 */
   hard?: boolean
+  /** 每一洞都很長，但不難；後五洞要用跳的，也不會比較難 */
+  far?: boolean
   /** 後半場：另一個地方，比較難 */
   back: { world: WorldId; name: string; line: string }
 }
@@ -18,6 +20,7 @@ export const MAPS: MapInfo[] = [
   { id: 'toys', name: '玩具房', line: '變成彈珠那麼小：小火車、唱片機、彈珠台、手足球，坐火箭飛上書架', back: { world: 'kitchen', name: '大廚房', line: '早餐時間的流理台：菜刀、烤吐司機、蛋盒、平底鍋，爬上生日蛋糕' } },
   { id: 'park', name: '遊樂園', hard: true, line: '小丑大嘴、咖啡杯、碰碰車、摩天輪、夾娃娃機、打地鼠，最後把球送上雲霄飛車', back: { world: 'manor', name: '幽靈古堡', line: '滿月的晚上：墓園、會動的樓梯、飛來飛去的書、管風琴，最後掉進女巫的大鍋' } },
   { id: 'moon', name: '月球基地', hard: true, line: '重力只剩四成：環形山、搗麻糬的兔子、溫室、電磁砲，坐太空電梯上軌道', back: { world: 'abyss', name: '黑洞邊緣', line: '重力會把球拉彎：行星環、引力彈弓、上下顛倒的太空艙、蟲洞，最後一洞在黑洞裡面' } },
+  { id: 'taiwan', name: '環島', far: true, line: '縮小的台灣打一圈：從 101 滑下來、沿著高鐵衝到台中、飛過日月潭、鑽進龍喉，最後穿過雪隧回台北', back: { world: 'islets', name: '跳島', line: '傍晚的離島，一座跳過一座：花瓶岩、飛魚、風獅爺、藍眼淚，最後在澎湖的煙火底下進洞' } },
 ]
 
 export const mapOf = (id: MapId) => MAPS.find((m) => m.id === id) ?? MAPS[0]

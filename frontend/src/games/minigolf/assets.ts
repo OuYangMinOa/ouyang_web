@@ -34,12 +34,14 @@ export interface HoleHead {
 /**
  * 地圖上的點：冒煙、一直在響的聲音（`size`：幾公尺內最大聲）、球撞到附近會響的東西（`size`：多近）、
  * 球從附近射出來會開火的大砲、會噴水的洞（`size`：噴多大）、木琴的一格（`size`：比 do 高幾個半音）、
- * 載球升空的火箭（`size`：球坐在火箭原點上面多高）、含著球跳起來的鯉魚（`size`：嘴巴離原點多遠）、跟著機關跑的小火車、固定拍子的聲音
+ * 載球升空的火箭（`size`：球坐在火箭原點上面多高）、含著球跳起來的鯉魚和飛魚（`size`：嘴巴離原點多遠）、放煙火的船（`size`：在多高的地方炸開）、跟著機關跑的小火車、固定拍子的聲音
  */
 export interface Mark {
-  kind: 'smoke' | 'stream' | 'wheel' | 'motor' | 'bell' | 'cannon' | 'spout' | 'note' | 'rocket' | 'carp' | 'crater' | 'party' | 'train' | 'beat' | 'puff' | 'pipe' | 'coil' | 'zap'
+  kind: 'smoke' | 'stream' | 'wheel' | 'motor' | 'bell' | 'cannon' | 'spout' | 'note' | 'rocket' | 'carp' | 'crater' | 'party' | 'train' | 'beat' | 'puff' | 'pipe' | 'coil' | 'zap' | 'flyfish' | 'firework'
   at: Vec
   size?: number
+  /** 線圈、加速箭頭：球離多近算衝過去 */
+  reach?: number
   /** 是哪一洞的第幾個機關 */
   hole?: number
   mover?: number
@@ -114,8 +116,8 @@ export interface World {
   trees: { geometry: BufferGeometry; places: number; name: string }[]
   light: Texture
   sun: Texture
-  /** `at` 附近有多亮 */
-  probe(at: Vector3, out: Light): Light
+  /** `at` 附近有多亮；`seen`：再暗也看得到（球和推桿） */
+  probe(at: Vector3, out: Light, seen?: boolean): Light
 }
 
 type Reader = ReturnType<typeof unpack<WorldHead>>
@@ -165,6 +167,9 @@ function mesh(r: Reader, h: MeshHead, extra: (add: (name: string, a: BufferAttri
 const glow = (r: Reader, h: MeshHead) => mesh(r, h, (add) => add('glow', new BufferAttribute(r.read(h.count, 4, false), 4, true)))
 const shaded = (r: Reader, h: MeshHead) => mesh(r, h, (add) => add('sky', new BufferAttribute(r.read(h.count, 1, false), 1, true)))
 
+/** 球和推桿再暗，也有這張地圖一般亮度的幾成：空心木頭、烤吐司機裡面幾乎全黑，球會看不見 */
+const DIM = 0.2
+
 /** 每一個量光點放進格子裡，找附近的幾個照距離混合 */
 function probes(r: Reader, head: WorldHead) {
   const { count, lo, hi } = head.probes
@@ -175,7 +180,16 @@ function probes(r: Reader, head: WorldHead) {
   const size = 1.5
   const grid = new Map<string, number[]>()
   const key = (x: number, z: number) => `${Math.floor(x / size)},${Math.floor(z / size)}`
+  // 埋在牆或地形裡的量光點：上下都全黑，太陽也照不到。用了的話，球從旁邊飛過會突然變黑
+  const buried = (i: number) => {
+    let sum = sun[i]
+    for (let k = i * 3; k < i * 3 + 3; k++) sum += up[k] + down[k]
+    return sum <= 12
+  }
+  const sky: number[] = []
   for (let i = 0; i < count; i++) {
+    if (buried(i)) continue
+    sky.push(up[i * 3] + up[i * 3 + 1] + up[i * 3 + 2])
     const k = key(at[i * 3], at[i * 3 + 2])
     const list = grid.get(k)
     if (list) list.push(i)
@@ -183,7 +197,8 @@ function probes(r: Reader, head: WorldHead) {
   }
   // 存的時候開過根號
   const light = (a: ArrayLike<number>, i: number) => (a[i] / 255) ** 2 * head.range
-  return (p: Vector3, out: Light) => {
+  const dim = (sky.sort((a, b) => a - b)[sky.length >> 1] / 765) ** 2 * head.range * DIM
+  return (p: Vector3, out: Light, seen = false) => {
     let total = 0
     const u = [0, 0, 0]
     const d = [0, 0, 0]
@@ -211,6 +226,13 @@ function probes(r: Reader, head: WorldHead) {
         out.down[k] = d[k] / total
       }
       out.sun = s / total
+    }
+    const lack = seen ? dim - (out.up[0] + out.up[1] + out.up[2]) / 3 : 0
+    if (lack > 0) {
+      for (let k = 0; k < 3; k++) {
+        out.up[k] += lack
+        out.down[k] += lack * 0.5
+      }
     }
     return out
   }

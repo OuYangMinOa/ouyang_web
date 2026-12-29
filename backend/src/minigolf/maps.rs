@@ -23,6 +23,7 @@ pub enum MapId {
     Toys,
     Park,
     Moon,
+    Taiwan,
 }
 
 pub struct Map {
@@ -43,7 +44,7 @@ macro_rules! file {
 
 impl MapId {
     #[cfg(test)]
-    pub const ALL: [Self; 6] = [Self::Frost, Self::Lantern, Self::Pirate, Self::Toys, Self::Park, Self::Moon];
+    pub const ALL: [Self; 7] = [Self::Frost, Self::Lantern, Self::Pirate, Self::Toys, Self::Park, Self::Moon, Self::Taiwan];
 
     fn source(self) -> (&'static str, [File; 2]) {
         match self {
@@ -53,11 +54,12 @@ impl MapId {
             Self::Toys => ("玩具房", [file!("toys"), file!("kitchen")]),
             Self::Park => ("遊樂園", [file!("park"), file!("manor")]),
             Self::Moon => ("月球基地", [file!("moon"), file!("abyss")]),
+            Self::Taiwan => ("環島", [file!("taiwan"), file!("islets")]),
         }
     }
 
     pub fn map(self) -> &'static Map {
-        static LOADED: [OnceLock<Map>; 6] = [const { OnceLock::new() }; 6];
+        static LOADED: [OnceLock<Map>; 7] = [const { OnceLock::new() }; 7];
         LOADED[self as usize].get_or_init(|| {
             let (name, files) = self.source();
             let holes = files.iter().flat_map(|(_, file)| Course::parse(file).expect("地圖檔壞了").holes);
