@@ -5,9 +5,10 @@ import {
 import type { Shared } from './look'
 import { COMMON } from './look'
 
-const COUNT = 1200
+/** 同時最多幾顆：最後一洞的煙火加彩帶，四秒內會噴出三千多顆 */
+const COUNT = 3600
 
-export const Look = { Puff: 0, Drop: 1, Paper: 2, Smoke: 3, Star: 4, Ring: 5, Flame: 6, Streak: 7 } as const
+export const Look = { Puff: 0, Drop: 1, Paper: 2, Smoke: 3, Star: 4, Ring: 5, Flame: 6, Streak: 7, Spark: 8 } as const
 
 const VERTEX = /* glsl */ `
 in vec4 born;
@@ -28,7 +29,7 @@ void main() {
   vUv = position.xy * 2.0;
   if (age < 0.0 || age > 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   float t = age * style.y;
-  float drag = style.w == 2.0 ? 2.2 : style.w == 3.0 ? 0.25 : style.w == 0.0 ? 3.2 : 0.4;
+  float drag = style.w == 8.0 ? 1.9 : style.w == 2.0 ? 2.2 : style.w == 3.0 ? 0.25 : style.w == 0.0 ? 3.2 : 0.4;
   float k = (1.0 - exp(-drag * t)) / drag;
   vec3 p = born.xyz + speed.xyz * k - vec3(0.0, speed.w * 0.5 * t * t, 0.0);
   if (style.w == 2.0) { p.y = born.y + speed.y * k - speed.w * max(0.0, t - 0.25) * 0.5; p.x += sin(t * 5.0 + style.z * 40.0) * 0.06; }
@@ -50,6 +51,11 @@ void main() {
     up = v; right = normalize(cross(v, e)); q *= vec2(0.55, 1.5);
   } else if (style.w == 5.0) {
     right = vec3(1, 0, 0); up = vec3(0, 0, 1);
+  } else if (style.w == 8.0) {
+    // 煙火的火花：飛得越快拖得越長
+    vec3 v = speed.xyz * exp(-drag * t) - vec3(0.0, speed.w * t, 0.0);
+    float l = length(v);
+    up = v / max(l, 1e-3); right = normalize(cross(up, normalize(cameraPosition - p))); q *= vec2(0.30, clamp(l * 0.55, 0.30, 3.2));
   } else if (style.w == 7.0) {
     // 風：順著飛的方向拉成細細長長的一條
     up = normalize(speed.xyz); right = normalize(cross(up, normalize(cameraPosition - p))); q *= vec2(0.035, 1.0);
@@ -95,6 +101,12 @@ void main() {
     float n = noise(vUv * 2.8 + vPaint.rg * 9.0 + vAge * 2.0);
     a = (1.0 - smoothstep(0.2, 1.0, r + (n - 0.5) * 0.7)) * (1.0 - vAge * vAge);
     c = mix(vec3(2.8, 2.0, 0.85), mix(vec3(2.3, 0.72, 0.10), vec3(0.75, 0.13, 0.03), smoothstep(0.35, 0.95, vAge)), smoothstep(0.0, 0.35, vAge + r * 0.22));
+  } else if (vKind == 8.0) {
+    float s = vUv.x * vUv.x + vUv.y * vUv.y;
+    a = (1.0 - smoothstep(0.1, 1.0, s)) * (1.0 - vAge * vAge * vAge);
+    // 快熄掉的時候一閃一閃
+    a *= 1.0 - smoothstep(0.55, 0.8, vAge) * step(0.5, h(vec2(floor(vAge * 26.0), vPaint.r * 7.0 + vPos.x * 0.01)));
+    c = mix(c, vec3(max(max(c.r, c.g), c.b)), 0.75 * (1.0 - smoothstep(0.0, 0.22, vAge)));
   } else if (vKind == 7.0) {
     a = (1.0 - vUv.x * vUv.x) * (1.0 - smoothstep(0.2, 1.0, abs(vUv.y))) * sin(vAge * 3.1416);
   } else {

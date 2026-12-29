@@ -24,6 +24,8 @@ const SQUEEZE = { in: 0.55, out: 0.7 }
 const FOV = 58
 /** 球在天花板上滾：鏡頭降到球下面往上看，仰角是平常俯角的幾成、至少多斜；`pace`：翻多快 */
 const BELOW = { tilt: 0.55, least: 0.12, pace: 4.5 }
+/** 抬頭看煙火：鏡頭放到多低（俯角）、往上看幾度（弧度）、幾秒抬完、幾秒放下來 */
+const SKY = { low: 0.1, up: 0.28, rise: 1.4, fall: 0.7 }
 
 type Blocked = (a: Vector3, b: Vector3) => number
 const CLEAR: Blocked = () => 2
@@ -52,12 +54,16 @@ export class Rig {
   /** 重力反過來：鏡頭翻到球的下面幾成 */
   private flip = 0
   private turn = 0
+  /** 抬頭看煙火：0～1；`awe`：從哪個俯角抬起來、要轉去哪個方向（玩家自己轉了就聽他的） */
+  private sky = 0
+  private awe = { on: false, from: 0.36, yaw: null as number | null }
   /** 開場飛行：0～1，1 是到了 */
   private flight: { path: Vector3[]; look: Vector3[]; time: number; long: number } | null = null
   readonly at = new Vector3()
   readonly to = new Vector3()
 
   look(dx: number, dy: number) {
+    if (Math.abs(dx) > 0.02) this.awe.yaw = null
     this.yaw -= dx
     this.pitch = clamp(this.pitch + dy, PITCH.min, PITCH.max)
   }
@@ -74,6 +80,14 @@ export class Rig {
     this.slope = 0
     this.flip = 0
     this.turn = 0
+    this.sky = 0
+    this.awe.on = false
+  }
+
+  /** 抬頭看天空，慢慢轉到 `yaw` 那邊；鏡頭放低，底下還看得到洞口。null：放下來 */
+  marvel(yaw: number | null) {
+    if (yaw === null) this.awe.on = false
+    else if (!this.awe.on) this.awe = { on: true, from: this.pitch, yaw }
   }
 
   /** 打出去的那一下 */
@@ -151,10 +165,15 @@ export class Rig {
     this.flight = null
   }
 
+  /** 俯角；抬頭看煙火的時候放低 */
+  private get tilt(): number {
+    return lerp(this.pitch, Math.min(this.pitch, SKY.low), smootherstep(this.sky, 0, 1))
+  }
+
   /** 照現在的角度和距離，鏡頭應該在哪、看哪 */
   private pose(focus: Vector3, dist: number, at: Vector3, to: Vector3) {
-    const c = Math.cos(this.pitch)
-    at.set(focus.x + Math.sin(this.yaw) * c * dist, focus.y + 0.22 + Math.sin(this.pitch) * dist, focus.z + Math.cos(this.yaw) * c * dist)
+    const c = Math.cos(this.tilt)
+    at.set(focus.x + Math.sin(this.yaw) * c * dist, focus.y + 0.22 + Math.sin(this.tilt) * dist, focus.z + Math.cos(this.yaw) * c * dist)
     to.set(focus.x, focus.y + 0.16 + dist * 0.085, focus.z)
   }
 
@@ -195,7 +214,7 @@ export class Rig {
    * 讓到牆的前面，牆太靠近球就再往後退。`room`：鏡頭本來要停在多遠；回傳讓開之後的
    */
   private clear(blocked: Blocked, floor: number, room: number): number {
-    const c = Math.cos(this.pitch)
+    const c = Math.cos(this.tilt)
     const out = new Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw))
     const at = new Vector3()
     const to = new Vector3()
@@ -234,6 +253,13 @@ export class Rig {
     const calm = Math.exp(-BELOW.pace * dt)
     this.flip = goal + (this.flip - goal + push) * calm
     this.turn = (this.turn - BELOW.pace * push) * calm
+    const seen = smootherstep(this.sky, 0, 1)
+    this.sky = clamp(this.sky + (this.awe.on ? dt / SKY.rise : -dt / SKY.fall), 0, 1)
+    const lift = smootherstep(this.sky, 0, 1)
+    if (this.awe.yaw !== null && lift > seen) {
+      const d = this.awe.yaw - this.yaw
+      this.yaw += (Math.atan2(Math.sin(d), Math.cos(d)) * (lift - seen)) / (1 - seen)
+    }
     // 翻過來的時候天花板就在球和鏡頭中間，不能當成牆
     const real = blocked
     if (this.below) blocked = CLEAR
@@ -276,6 +302,10 @@ export class Rig {
       const high = this.at.clone().setY(this.at.y + 0.3)
       const lid = high.y > low.y ? real(low, high) : 2
       if (lid < 1) this.at.y = Math.max(low.y, lerp(low.y, high.y, lid) - 0.3)
+    }
+    if (lift > 0) {
+      const far = Math.hypot(this.to.x - this.at.x, this.to.z - this.at.z)
+      this.to.y = lerp(this.to.y, this.at.y + far * Math.tan(SKY.up + (this.awe.from - this.pitch) * 0.6), lift)
     }
     const shut = blocked(this.focus, this.at) < 1 ? 1 : 0
     this.hidden += (shut - this.hidden) * (1 - Math.exp(-dt * (shut ? 14 : 4)))

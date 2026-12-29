@@ -34,12 +34,14 @@ export interface HoleHead {
 /**
  * 地圖上的點：冒煙、一直在響的聲音（`size`：幾公尺內最大聲）、球撞到附近會響的東西（`size`：多近）、
  * 球從附近射出來會開火的大砲、會噴水的洞（`size`：噴多大）、木琴的一格（`size`：比 do 高幾個半音）、
- * 載球升空的火箭（`size`：球坐在火箭原點上面多高）、含著球跳起來的鯉魚（`size`：嘴巴離原點多遠）、跟著機關跑的小火車、固定拍子的聲音
+ * 載球升空的火箭（`size`：球坐在火箭原點上面多高）、含著球跳起來的鯉魚和飛魚（`size`：嘴巴離原點多遠）、放煙火的船（`size`：在多高的地方炸開）、跟著機關跑的小火車、固定拍子的聲音
  */
 export interface Mark {
-  kind: 'smoke' | 'stream' | 'wheel' | 'motor' | 'bell' | 'cannon' | 'spout' | 'note' | 'rocket' | 'carp' | 'crater' | 'party' | 'train' | 'beat' | 'puff' | 'pipe' | 'coil' | 'zap'
+  kind: 'smoke' | 'stream' | 'wheel' | 'motor' | 'bell' | 'cannon' | 'spout' | 'note' | 'rocket' | 'carp' | 'crater' | 'party' | 'train' | 'beat' | 'puff' | 'pipe' | 'coil' | 'zap' | 'flyfish' | 'firework'
   at: Vec
   size?: number
+  /** 線圈、加速箭頭：球離多近算衝過去 */
+  reach?: number
   /** 是哪一洞的第幾個機關 */
   hole?: number
   mover?: number

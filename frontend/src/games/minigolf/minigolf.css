@@ -765,6 +765,13 @@ button.gf-map.on {
   color: var(--golf-cream);
   box-shadow: 0 0 0 2px var(--golf-sign);
 }
+/* 最後剩一張：自己佔一整排，高度跟別張一樣 */
+button.gf-map:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+button.gf-map:last-child:nth-child(odd) img {
+  aspect-ratio: 16 / 5;
+}
 button.gf-map:disabled:not(.on) {
   opacity: 0.45;
 }
@@ -1059,6 +1066,9 @@ button.gf-map:disabled:not(.on) {
   /* 六張地圖疊三排：照片扁一點，「自己打」才不用往下捲 */
   button.gf-map img {
     aspect-ratio: 2 / 1;
+  }
+  button.gf-map:last-child:nth-child(odd) img {
+    aspect-ratio: 4 / 1;
   }
   .gf-keys > div {
     grid-template-columns: 7em 1fr;

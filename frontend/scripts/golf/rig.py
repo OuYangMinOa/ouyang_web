@@ -4,7 +4,7 @@ import pathlib
 import numpy as np
 import shapely
 from shapely.affinity import affine_transform
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 
 import kit
 import lane
@@ -372,6 +372,14 @@ def letters(text, high=0.3, deep=0.012, bold=0.004, tint='#f7efdc'):
     return q
 
 
+def behind_tees(w):
+    """開球的時候鏡頭在的地方：這裡長了樹叢，鏡頭就會卡在葉子裡"""
+    def spot(h):
+        d = unit((np.asarray(h.guide[1], float) - h.tee) * [1, 1, 0])
+        return LineString([(h.tee - d * 4.2)[:2], (h.tee - d * 1.7)[:2]]).buffer(1.35)
+    return shapely.union_all([spot(h) for h in w.holes])
+
+
 def tee_sign(number, name, par, base='#ffffff', plate='#20503f', snow=True, deep=0.4):
     """發球台旁邊的牌子：搪瓷牌釘在木樁上，跟畫面左上角那張一樣。`deep`：木樁往下伸多長"""
     g = [beam((-0.52, 0.05, -deep), (-0.52, 0.05, 1.32), 0.1, 0.1, seed=number, base=base), beam((0.52, 0.05, -deep), (0.52, 0.05, 1.32), 0.1, 0.1, seed=number + 20, base=base),
@@ -594,7 +602,11 @@ def bar_gate(w, h, F, u, v, z, wide, period, phase, hold, tint='#b9382f', pole='
 
 
 # ── 海 ──
-def ocean(w, level=0.0, tints=((0.0, '#c9efdd'), (0.4, '#8fe0d0'), (1.2, '#3fc3c4'), (2.6, '#1b9bb4'), (5.0, '#10709a'), (12.0, '#0c4f80')), step=1.25, reach=520, reef=0.0, foam=0.42):
+# 熱帶的海：（水深, 顏色）
+SEA = ((0.0, '#c9efdd'), (0.4, '#8fe0d0'), (1.2, '#3fc3c4'), (2.6, '#1b9bb4'), (5.0, '#10709a'), (12.0, '#0c4f80'))
+
+
+def ocean(w, level=0.0, tints=SEA, step=1.25, reach=520, reef=0.0, foam=0.42):
     """熱帶的海：照水深上色，淺的地方透出沙子，靠岸有泡沫。`reef`：海底的珊瑚讓顏色一塊一塊變深"""
     (x0, y0), (x1, y1) = w.size
     at, col = np.array([t[0] for t in tints]), np.array([hexa(t[1]) for t in tints])
