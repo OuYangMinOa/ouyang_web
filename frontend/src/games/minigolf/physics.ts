@@ -1,5 +1,6 @@
 // 物理：跟伺服器同一份程式（`backend/golf`）編成的 wasm。只要知道每一桿的時間、方向、力道，就算得出一模一樣的結果。
 import type { Matrix4, Vector3 } from 'three'
+import type { Base } from './types'
 import { bytes, retry } from '../raid/assets'
 import WASM from './golf.wasm?url&no-inline'
 
@@ -11,13 +12,17 @@ const SEATS = 8
 const PACKED = 27
 const EVENT = 8
 const LIMIT = 64
+/** 一個開關是幾個數字（`wasm.rs` 的 `LIT`） */
+const LIT = 3
+/** 桌子多大：球、開關、割過的稻子一起放得下 */
+const DESK = 1024
 
 /** 球的狀態（`sim.rs` 的 `Phase`） */
 export const Phase = { Tee: 0, Live: 1, Ride: 2, Sunk: 3, Out: 4, Cup: 5, Gone: 6 } as const
 /** 發生了什麼事（`sim.rs` 的 `What`） */
-export const What = { Shot: 0, Hit: 1, Cup: 2, Splash: 3, Out: 4, Back: 5, Enter: 6, Leave: 7, Kick: 8, Clack: 9, Rest: 10 } as const
+export const What = { Shot: 0, Hit: 1, Cup: 2, Splash: 3, Out: 4, Back: 5, Enter: 6, Leave: 7, Kick: 8, Clack: 9, Rest: 10, Cue: 11 } as const
 /** 表面（`surface.rs`） */
-export const Mat = { Turf: 0, Ice: 1, Deep: 2, Wood: 3, Stone: 4, Curb: 5, Rail: 6, Spring: 7, Metal: 8, Rough: 9, Water: 10, Out: 11, Cup: 12, Key: 13, Air: 255 } as const
+export const Mat = { Turf: 0, Ice: 1, Deep: 2, Wood: 3, Stone: 4, Curb: 5, Rail: 6, Spring: 7, Metal: 8, Rough: 9, Water: 10, Out: 11, Cup: 12, Key: 13, Lake: 14, Rice: 15, Air: 255 } as const
 
 /** 停好幾步才能打；滾了很久的話，慢慢滾幾步以後也能打（`REST`、`SLOW_FOR`） */
 const REST = 20
@@ -34,6 +39,16 @@ export interface GolfEvent {
   z: number
 }
 
+/** 一個開關：最近一次從第幾步開始、到第幾步還有球、碰過幾次 */
+export interface Lit {
+  from: number
+  last: number
+  count: number
+}
+
+/** 擲筊的手氣：看是第幾步碰到的，決定是 0～3 的哪一種（`course.rs` 的 `Lit::luck`） */
+export const luck = (from: number): number => Math.imul(from, 2654435761) >>> 30
+
 interface Exports {
   memory: WebAssembly.Memory
   file(size: number): number
@@ -41,10 +56,13 @@ interface Exports {
   version(): number
   desk(size: number): number
   open(index: number, seats: number, collide: number): number
+  close(): void
   load(tick: number): void
   shot(tick: number, seat: number, yaw: number, power: number): number
   advance(tick: number): void
   events(limit: number): number
+  lit(hole: number, tick: number): number
+  mown(): number
   pose(hole: number, index: number, tick: number): number
   lift(seat: number): number
   ray(): number
@@ -61,8 +79,8 @@ export class Physics {
 
   private constructor(w: Exports) {
     this.w = w
-    this.at = w.desk(Math.max(SEATS * PACKED, LIMIT * EVENT))
-    this.desk = new Float64Array(w.memory.buffer, this.at, LIMIT * EVENT)
+    this.at = w.desk(DESK)
+    this.desk = new Float64Array(w.memory.buffer, this.at, DESK)
   }
 
   static async create(): Promise<Physics> {
@@ -77,7 +95,7 @@ export class Physics {
 
   /** 記憶體變大之後，舊的陣列就不能用了 */
   private refresh(): Float64Array {
-    if (this.desk.buffer !== this.w.memory.buffer) this.desk = new Float64Array(this.w.memory.buffer, this.at, LIMIT * EVENT)
+    if (this.desk.buffer !== this.w.memory.buffer) this.desk = new Float64Array(this.w.memory.buffer, this.at, DESK)
     return this.desk
   }
 
@@ -98,12 +116,23 @@ export class Physics {
     return ok
   }
 
+  /** 不打了：機關照大廳的樣子自己表演 */
+  close() {
+    this.w.close()
+  }
+
   /** 回到伺服器給的狀態 */
-  load(tick: number, balls: readonly (readonly number[])[]) {
+  load(base: Base) {
     const desk = this.refresh()
-    balls.forEach((b, i) => desk.set(b, i * PACKED))
-    this.w.load(tick)
-    this.tick = tick
+    base.balls.forEach((b, i) => desk.set(b, i * PACKED))
+    let at = SEATS * PACKED
+    for (const l of base.lit) {
+      desk.set(l, at)
+      at += LIT
+    }
+    desk.set(base.mown, at)
+    this.w.load(base.tick)
+    this.tick = base.tick
   }
 
   shot(tick: number, seat: number, yaw: number, power: number): boolean {
@@ -125,6 +154,26 @@ export class Physics {
       out.push({ tick: d[k], what: d[k + 1], seat: d[k + 2], other: d[k + 3], force: d[k + 4], x: d[k + 5], y: d[k + 6], z: d[k + 7] })
     }
     return out
+  }
+
+  /** 第幾洞的每一個開關在第 `tick` 步的樣子。沒有人在打的洞會輪流自己動 */
+  lit(hole: number, tick: number, out: Lit[]): Lit[] {
+    const n = this.w.lit(hole, Math.max(0, Math.floor(tick)))
+    const d = this.refresh()
+    out.length = n
+    for (let i = 0; i < n; i++) {
+      const l = (out[i] ??= { from: 0, last: 0, count: 0 })
+      l.from = d[i * LIT]
+      l.last = d[i * LIT + 1]
+      l.count = d[i * LIT + 2]
+    }
+    return out
+  }
+
+  /** 割過的稻子：一個數字 32 格 */
+  mown(): Float64Array {
+    const n = this.w.mown()
+    return this.refresh().subarray(0, n)
   }
 
   /** 第幾洞的第幾個機關在第 `tick` 步（可以有小數）的位置 */

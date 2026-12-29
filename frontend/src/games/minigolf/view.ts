@@ -1,12 +1,14 @@
 // 把一張地圖畫出來：場景、天空、影子、反射、後製。遊戲的規則和操作在 `game.ts`。
 import {
-  BackSide, Color, CubeCamera, DepthTexture, DoubleSide, GLSL3, Group, HalfFloatType, InstancedBufferGeometry, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial,
-  NearestFilter, OrthographicCamera, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, Vector3, WebGLCubeRenderTarget, WebGLRenderer, WebGLRenderTarget, type Texture,
+  BackSide, BufferAttribute, BufferGeometry, Color, CubeCamera, DepthTexture, DoubleSide, GLSL3, Group, HalfFloatType, InstancedBufferAttribute, InstancedBufferGeometry, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial,
+  NearestFilter, OrthographicCamera, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, Vector2, Vector3, Vector4, WebGLCubeRenderTarget, WebGLRenderer, WebGLRenderTarget,
+  type IUniform, type Texture,
 } from 'three'
-import { loadSkin, loadWorld, type Light, type World } from './assets'
+import { loadSkin, loadWorld, type Light, type Mark, type World, type WorldHead } from './assets'
 import { Air } from './fx'
-import { makeLook, shared, type Shared } from './look'
-import { moodOf } from './moods'
+import { hasIsles, Lagoon, Tears } from './isles'
+import { makeLook, shared, type Extra, type Kind, type Shared } from './look'
+import { moodOf, type Mood } from './moods'
 import { Post } from './post'
 import type { WorldId } from './types'
 
@@ -288,6 +290,19 @@ void main() {
 #endif
 }`
 
+/** 天空的著色器是哪一種（`SKY` 的 ORB） */
+const orbOf = (mood: Mood) => (mood.orb ? { earth: 1, hole: 2 }[mood.orb.kind] : 0)
+
+/** 會擺動的機關：旗子、披風、魚 */
+const LOOSE: Mark['kind'][] = ['flap', 'swim']
+
+/** 只拿來編譯著色器、不會畫的面。three 會看有沒有這兩個屬性，少了就編成另一支 */
+const BLANK = new BufferGeometry()
+for (const k of ['position', 'normal']) BLANK.setAttribute(k, new BufferAttribute(new Float32Array(9), 3))
+
+/** 背景編譯著色器最多等幾毫秒：等不到就直接畫 */
+const PATIENCE = 6000
+
 export class View {
   readonly scene = new Scene()
   readonly camera = new PerspectiveCamera(55, 1, 0.06, 600)
@@ -301,18 +316,27 @@ export class View {
   private post!: Post
   private cube: CubeCamera | null = null
   private cubeTarget!: WebGLCubeRenderTarget
+  /** 只拍天空的那一份反射：遠處的海用，一張地圖拍一次 */
+  private heaven = new CubeCamera(1, 500, new WebGLCubeRenderTarget(64, { type: HalfFloatType, generateMipmaps: true, minFilter: LinearMipmapLinearFilter }))
+  private heavenOf: World | null = null
   private sunCamera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 80)
   private shadowTarget!: WebGLRenderTarget
   private air: Air | null = null
+  /** 跳島才有的水：看得到底的潟湖、會亮的藍眼淚 */
+  lagoon: Lagoon | null = null
+  tears: Tears | null = null
   /** 現在的畫面多大（CSS 像素） */
   private box = { w: 1, h: 1, dpr: 1 }
   mood = moodOf('')
   private depthOnly = new MeshBasicMaterial({ colorWrite: false, side: DoubleSide })
   private sky: Mesh<SphereGeometry, ShaderMaterial>
   private still = new Group()
+  /** 編譯好的著色器一種留一份，換地圖的時候才不會被收掉、又重編一次 */
+  private kept = new Map<string, Mesh<BufferGeometry, ShaderMaterial>>()
   private frame = 0
   /** 第幾次換地圖：下載到一半又換別張，前一次的就不要了 */
   private turn = 0
+  private gone = false
 
   constructor(canvas: HTMLCanvasElement, quality: Quality) {
     this.renderer = new WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false, stencil: false })
@@ -375,14 +399,52 @@ export class View {
       this.air.dispose()
       this.air = null
     }
-    this.world = null
+    if (this.lagoon) {
+      this.scene.remove(this.lagoon.mesh)
+      this.lagoon.dispose()
+      this.lagoon = null
+    }
+    this.tears = null
+    this.uniforms.sparkArea.value.w = 0
+    this.world = this.heavenOf = null
+  }
+
+  /** 先在背景把這張地圖要用的著色器編譯好：等到要畫了才編，整個畫面會停住（跳島要三秒多）。`playing`：正在打別的洞 */
+  async warm(name: WorldId, head: WorldHead, playing = false) {
+    // Firefox 不能在背景編，球滾到一半會卡住：等換場景的時候再編
+    const quiet = this.renderer.extensions.has('KHR_parallel_shader_compile')
+    // 後半場是打到一半才下載好的，這時候可能已經離開了
+    if (this.gone || (playing && !quiet)) return
+    const isles: Extra[] = hasIsles(head.marks) ? ['ISLES'] : []
+    const want: [Kind, Extra[]][] = [['mapped', isles], ['dotted', isles], ['mover', isles]]
+    if (head.trees.length > 0) want.push(['tree', isles])
+    if (head.holes.some((h) => h.crop)) want.push(['tree', ['CROP']])
+    if (head.marks.some((m) => LOOSE.includes(m.kind))) want.push(['mover', [...isles, 'FLAP']])
+    const batch = new Group()
+    const add = (key: string, make: () => ShaderMaterial) => {
+      const it = this.kept.get(key) ?? new Mesh(BLANK, make())
+      this.kept.set(key, it)
+      batch.add(it)
+    }
+    for (const [kind, extra] of want) add([kind, ...extra].join(), () => makeLook(this.uniforms, kind, {}, extra))
+    const orb = orbOf(moodOf(name))
+    add(`sky${orb}`, () => {
+      const m = this.sky.material.clone()
+      m.defines.ORB = orb
+      return m
+    })
+    // 著色器跟著畫到哪裡走：要跟 `render` 畫場景的時候一樣
+    this.renderer.setRenderTarget(this.post.scene)
+    const done = quiet ? this.renderer.compileAsync(batch, this.camera, this.scene) : this.renderer.compile(batch, this.camera, this.scene)
+    this.renderer.setRenderTarget(null)
+    await Promise.race([done, new Promise((ok) => setTimeout(ok, PATIENCE))])
   }
 
   /** 換地圖。下載到一半又換了一次就放棄，回傳 false */
   async load(name: WorldId): Promise<boolean> {
     const turn = ++this.turn
     const world = await loadWorld(name)
-    const skin = turn === this.turn ? await loadSkin(this.renderer, world.head.layers) : null
+    const [skin] = turn === this.turn ? await Promise.all([loadSkin(this.renderer, world.head.layers), this.warm(name, world.head)]) : [null]
     if (!skin || turn !== this.turn) {
       for (const t of [world.light, world.sun, skin?.color, skin?.bump]) t?.dispose()
       return false
@@ -417,37 +479,60 @@ export class View {
     s.veils.value = mood.veils ?? 0
     s.moon.value = mood.moon ?? 0
     if (mood.orb) s.orbWay.value.set(...mood.orb.way).normalize()
-    const orb = mood.orb ? { earth: 1, hole: 2 }[mood.orb.kind] : 0
+    const orb = orbOf(mood)
     if (this.sky.material.defines.ORB !== orb) {
       this.sky.material.defines.ORB = orb
       this.sky.material.needsUpdate = true
     }
     this.post.grade(mood.grade)
 
-    const look = makeLook(u, 'mapped')
-    const dots = makeLook(u, 'dotted')
+    const { marks } = head
+    const extra: Extra[] = hasIsles(marks) ? ['ISLES'] : []
+    const look = makeLook(u, 'mapped', {}, extra)
+    const dots = makeLook(u, 'dotted', {}, extra)
     for (const g of world.mapped) this.still.add(new Mesh(g, look))
     for (const g of world.dotted) this.still.add(new Mesh(g, dots))
-    const tree = makeLook(u, 'tree', { lightUp: { value: new Vector3() }, lightDown: { value: new Vector3() }, lightSun: { value: 1 } })
+    const plant = (more: Extra[]) => makeLook(u, 'tree', { lightUp: { value: new Vector3() }, lightDown: { value: new Vector3() }, lightSun: { value: 1 } }, more)
+    const tree = plant(extra)
+    const rice = head.holes.some((h) => h.crop) ? plant(['CROP']) : null
     for (const t of world.trees) {
+      const cut = rice !== null && t.name.startsWith('crop')
+      if (cut) t.geometry.setAttribute('cut', new InstancedBufferAttribute(new Float32Array(t.places), 1))
       const g = new InstancedBufferGeometry()
       g.index = t.geometry.index
       for (const [k, a] of Object.entries(t.geometry.attributes)) g.setAttribute(k, a)
       g.instanceCount = t.places
-      const m = new Mesh(g, tree)
-      m.frustumCulled = false
+      const m = new Mesh(g, cut ? rice : tree)
+      // 稻子很多，看不到那塊田的時候整批不用畫
+      if (cut) g.boundingSphere = t.around
+      else m.frustumCulled = false
       this.still.add(m)
     }
     for (const m of world.movers) {
       const light: Light = { up: [1, 1, 1], down: [0.5, 0.5, 0.5], sun: 1 }
       world.probe(new Vector3(...m.light), light)
-      const mesh = new Mesh(m.geometry, makeLook(u, 'mover', { lightUp: { value: new Vector3(...light.up) }, lightDown: { value: new Vector3(...light.down) }, lightSun: { value: light.sun } }))
+      const own: Record<string, IUniform> = { lightUp: { value: new Vector3(...light.up) }, lightDown: { value: new Vector3(...light.down) }, lightSun: { value: light.sun } }
+      const loose = marks.find((k) => LOOSE.includes(k.kind) && k.hole === m.hole && k.mover === m.index)
+      if (loose) {
+        // 旗子往旁邊擺；魚的頭朝 -z，尾巴左右擺
+        const fish = loose.kind === 'swim'
+        own.flap = { value: fish ? new Vector4(1, 0, 0, 0.055) : new Vector4(...(loose.face ?? [0, 0, 1]), loose.size ?? 0.1) }
+        own.beat = { value: fish ? new Vector2(9, 3) : new Vector2(7, 5.5) }
+      }
+      const mesh = new Mesh(m.geometry, makeLook(u, 'mover', own, loose ? [...extra, 'FLAP'] : extra))
       mesh.matrixAutoUpdate = false
       mesh.userData = { hole: m.hole, index: m.index }
       mesh.layers.enable(1)
       this.movers.add(mesh)
     }
     for (const o of this.still.children) o.matrixAutoUpdate = false
+    const pool = marks.find((m) => m.kind === 'lagoon')
+    if (pool) {
+      this.lagoon = new Lagoon(u, pool)
+      this.scene.add(this.lagoon.mesh)
+    }
+    const cave = marks.find((m) => m.kind === 'tears')
+    if (cave) this.tears = new Tears(u, cave, marks.find((m) => m.kind === 'glow'))
     if (mood.air !== 'none') {
       this.air = new Air(u, mood.air, LEVELS[this.quality].air)
       this.scene.add(this.air.mesh)
@@ -457,6 +542,7 @@ export class View {
 
   /** 站在 `at` 拍一圈周圍當作反射（冰面、玻璃、球）；`size` 是周圍大概多大 */
   capture(at: Vector3, size = 14) {
+    this.lookUp()
     const keep = this.uniforms.focus.value.w
     this.uniforms.focus.value.w = 0
     this.uniforms.around.value = null
@@ -465,12 +551,29 @@ export class View {
     this.movers.visible = false
     this.actors.visible = false
     if (this.air) this.air.mesh.visible = false
+    if (this.lagoon) this.lagoon.mesh.visible = false
     this.cube.update(this.renderer, this.scene)
     this.movers.visible = this.actors.visible = true
     if (this.air) this.air.mesh.visible = true
+    if (this.lagoon) this.lagoon.mesh.visible = true
     this.uniforms.around.value = this.cubeTarget.texture
     this.uniforms.aroundAt.value.set(at.x, at.y, at.z, size)
     this.uniforms.focus.value.w = keep
+  }
+
+  /** 有海的地圖：換地圖以後拍一次天空 */
+  private lookUp() {
+    if (!this.world || this.heavenOf === this.world) return
+    this.heavenOf = this.world
+    const { open, heaven } = this.uniforms
+    open.value = this.mood.sea === undefined ? 0 : 1
+    if (!open.value) return
+    const shown = this.scene.children.filter((o) => o !== this.sky && o.visible)
+    for (const o of shown) o.visible = false
+    heaven.value = null
+    this.heaven.update(this.renderer, this.scene)
+    for (const o of shown) o.visible = true
+    heaven.value = this.heaven.renderTarget.texture
   }
 
   resize(w: number, h: number, dpr = window.devicePixelRatio) {
@@ -517,6 +620,7 @@ export class View {
   }
 
   dispose() {
+    this.gone = true
     this.turn++
     this.air = null
     this.scene.traverse((o) => {
@@ -524,8 +628,10 @@ export class View {
       o.geometry.dispose()
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose()
     })
+    for (const m of this.kept.values()) m.material.dispose()
     for (const u of [this.uniforms.skin, this.uniforms.bump, this.uniforms.lightMap, this.uniforms.sunMap]) (u.value as Texture | null)?.dispose()
     this.cubeTarget.dispose()
+    this.heaven.renderTarget.dispose()
     this.shadowTarget.dispose()
     this.post.dispose()
     this.renderer.dispose()

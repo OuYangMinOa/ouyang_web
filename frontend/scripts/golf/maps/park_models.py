@@ -97,9 +97,9 @@ def oval(a, b, n=28, k=2.0, z=0.0, at=(0, 0)):
     return np.column_stack([at[0] + a * np.sign(c) * np.abs(c) ** (2 / k), at[1] + b * np.sign(d) * np.abs(d) ** (2 / k), np.full(n, float(z))])
 
 
-def words(text, high, color=CREAM, deep=0.03, bold=0.012, layer='painted'):
+def words(text, high, color=CREAM, deep=0.03, bold=0.012, layer='painted', fine=3):
     """站著的字：朝 -y，中心在原點"""
-    g = rig.letters(text, high, deep, bold, '#ffffff')
+    g = rig.letters(text, high, deep, bold, '#ffffff', fine)
     g.layer[:] = kit.LAYER[layer]
     g.tint = np.tile(coat(color, layer), (len(g.p), 1))
     return g

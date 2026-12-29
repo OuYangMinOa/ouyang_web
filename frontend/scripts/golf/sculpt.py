@@ -168,6 +168,34 @@ def split(part, planes):
     return q
 
 
+def crisp(part, fn, times=2, gap=0.10):
+    """上色，花紋的邊緣把三角形切細：顏色畫在頂點上，網格太粗的話分界會變成鋸齒。表面不會動"""
+    q = dye(part.copy(), fn)
+    for _ in range(times):
+        e, at = np.unique(np.sort(np.concatenate([q.f[:, [0, 1]], q.f[:, [1, 2]], q.f[:, [2, 0]]]), 1), axis=0, return_inverse=True)
+        half = np.abs(q.tint[e[:, 0]] - q.tint[e[:, 1]]).max(1) > gap
+        at = at.reshape(3, -1).T
+        new = np.where(half, len(q.p) + np.cumsum(half) - 1, -1)[at]          # 每一面三條邊的中點是第幾個頂點，-1 是不切
+        for name in kit.Part.FIELDS:
+            v = getattr(q, name)
+            a, b = v[e[half, 0]], v[e[half, 1]]
+            setattr(q, name, np.concatenate([v, a if v.dtype == np.uint8 else (a + b) / 2]))
+        q.n = unit(q.n)
+        n, F, src = (new >= 0).sum(1), [], []
+        for k in range(4):
+            i = np.nonzero(n == k)[0]
+            # 轉一下：切一條邊的話是第一條，切兩條的話是前兩條
+            r = np.array([np.argmax(new[j] >= 0) if k == 1 else (np.argmin(new[j] >= 0) + 1) % 3 if k == 2 else 0 for j in i], int)
+            g = lambda t, c: t[i, (r + c) % 3]
+            a, b, c, x, y, z = g(q.f, 0), g(q.f, 1), g(q.f, 2), g(new, 0), g(new, 1), g(new, 2)
+            for t in ([(a, b, c)], [(a, x, c), (x, b, c)], [(x, b, y), (a, x, y), (a, y, c)], [(a, x, z), (x, b, y), (z, y, c), (x, y, z)])[k]:
+                F.append(np.column_stack(t)), src.append(i)
+        src = np.concatenate(src)
+        q.f, q.chart, q.rank = np.concatenate(F), q.chart[src], q.rank[src]
+        dye(q, fn)
+    return q
+
+
 def patch(part, which, colors):
     """一塊一塊上色：`which(p, n)` 回傳每個面是第幾種顏色，分界的頂點各用各的"""
     k = np.asarray(which(part.p[part.f].mean(1), unit(part.n[part.f].mean(1))), int)

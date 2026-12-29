@@ -1,4 +1,5 @@
-"""跳島（環島的後半場）：天剛黑，從小琉球開始一座島跳過一座島，最後在澎湖的煙火底下打進雙心石滬。五洞都很遠，靠跳台、飛魚、風獅爺和海浪飛過海。
+"""跳島（環島的後半場）：天剛黑，在五座島上各玩一個把戲：海水為你分開的奎壁山、把球打進海底的綠島、敲醒了就轉順風的風獅爺、
+碰到哪裡才亮哪裡的藍眼淚坑道，最後在澎湖點一支大煙火，跟著它一起飛到雙心石滬。
 
     python scripts/golf/maps/islets.py [--quick] [--only 1,3] [--physics]
 """
@@ -10,6 +11,7 @@ import types
 
 import numpy as np
 import shapely
+from scipy.spatial import cKDTree
 from shapely.affinity import rotate, translate
 from shapely.geometry import LineString, Point, Polygon, box as rect
 
@@ -19,14 +21,14 @@ import kit
 import lane
 import rig
 from kit import V, box, hexa, join, lathe, smooth, spline, surface, tube, unit
-from lane import Hole, gutter_section
+from lane import Hole
 from park import bare, wall_only
 from rig import Frame, pad, turn_to
 import islets_models as m
 import pirate_models as pirate
 import taiwan_models
 import town
-from taiwan import boost, egg, kicker, scoop, show_only, sign_at, stall
+from taiwan import eased, egg, ghost, kicker, piece_of, react, scoop, show_only, sign_at, stall, stencil
 from toys import flush, lip, swept
 from toys_models import coat
 from world import World, log as log_
@@ -34,7 +36,6 @@ from world import World, log as log_
 Z = V(0, 0, 1)
 TURF = V(0.58, 0.98, 0.30)
 WHITE = '#f1ede2'
-BLUE = '#4fd8ff'
 SIZE = ((-92, -84), (92, 88))
 # 傍晚：太陽剛下去，西邊的天還亮著
 SUN = (-0.78, -0.22, 0.42)
@@ -67,186 +68,230 @@ def ground(x, y):
     return out
 
 
-# ── 10 小琉球 ──
+def shaped(q, a, b):
+    """0 → 1，兩頭平平的"""
+    return smooth(a, b, q)
+
+
+# ── 10 摩西分海 ──
+def tide(h, F, name, at, v0, v1, stay=6.0):
+    """平常是海。有球滾到岸邊的 `at`，海水就往兩邊分開，露出 v0～v1 這一段海底，過 `stay` 秒再合起來；還在路上的球會被沖回去"""
+    rise, back = 0.75, 1.1
+    z = -0.28 - F.o[2]
+    h.cue(name, F(0, at, 0.3), (2.4, 0.35, 0.9), F.yaw, least=0.3, fx='sea', size=v1 - v0)
+    h.zones.append(dict(kind='kill', shape='box', at=F(0, (v0 + v1) / 2, z), half=(2.6, (v1 - v0) / 2, 0.32), yaw=F.yaw, limit=1.0, period=1.0, duty=0.0, cue=name, when='unless', since=0.25, until=rise + stay + back * 0.55))
+    h.tides.append((F, name, v0, v1, dict(rise=rise, stay=stay, back=back)))
+
+
 def h1(w):
-    """從珊瑚礁崖上起跳，落在花瓶岩頂；換個方向再跳一次，落到大海龜的背上"""
-    h = Hole(w, '花瓶岩', 3, TURF)
-    F = Frame(-66, -30, 6.8, turn_to((0, 0), (0.80, -0.60)))
-    h.F = F
+    """奎壁山：看起來沒有路，把球往海裡打，海水就在球的前面往兩邊分開；過幾秒又合起來，還在路上的球會被沖回來"""
+    h = Hole(w, '摩西分海', 4, TURF)
+    h.tip = '用力往海裡打，海水會為你分開；幾秒後又會合起來，要一口氣衝到礁石上'
+    F = Frame(-66, -30, 1.0, turn_to((0, 0), (0.80, -0.60)))
+    h.F, h.tides = F, []
     h.tee = F(0, 0)
-    isle(F.shape(shapely.union_all([translate(egg(8.5, 12.5, k=0.10), -1.5, 4.0), rect(-3.4, 8, 3.4, 15.4)])).buffer(0.5), 6.5, 2.6, 0.35)
-    a = h.strip(F.pts([(0, 1.1), (0, 5, -0.15), (0, 9.4, -0.7), (0, 13.0, -0.8)]), 3.4, 'turf', left='coral', right='coral', step=0.5)
-    pad(h, F, 0, 0, 3.6, 2.2, [a.start], edge='coral')
-    boost(w, h, a, 9.4, 11.4)
-    r = kicker(h, F, 13.0, 3.4, 0.80, 3.4, z=-0.8, after=a, left='log', right='log')
-    # 花瓶岩：頂上是一個碗，左前方的木台往下跳
-    I, zi = 29.2, -1.5
-    J = Frame(*F(0, I), F.yaw + np.radians(37))
-    h.J, h.vase = J, J.o
-    bowl = scoop(0.050, 5.8, (-0.60, -0.80), zi - 0.35, zi - 0.05, wide=(30, 70), stretch=2.2)
-    top = shapely.union_all([egg(5.7, 5.9, k=0.03), rect(-1.5, 3, 1.5, 5.8)])
-    r2 = kicker(h, J, 5.6, 2.8, 0.58, 3.0, z=float(bowl(0, 5.6)), left='log', right='log')
-    boost(w, h, r2, 0.9, 8.2, long=1.7, n=2)
-    back = lambda x, y: F.back(x, y)[1] - I
-    h.patch(J.shape(top), J.height(bowl), gates=[r2.start], edge=lambda x, y: 'flush' if back(x, y) < -3.0 else 'coral', grid=0.55, ground=False)
-    # 大海龜的背
-    G = 18.8
-    low = 1.55 - F.o[2]
-    cup = (0.8, G + 1.0)
-    shell = translate(egg(6.2, 6.8, k=0.0), 0, G)
-    h.patch(J.shape(shell), J.height(scoop(0.030, 1, None, low, at=(0, G), stretch=1.1)), cup=tuple(J(*cup)[:2]), edge='shell', grid=0.55, ground=False)
-    h.vase_top, h.shell = (top, bowl), (shell, scoop(0.030, 1, None, low, at=(0, G), stretch=1.1), G)
-    h.ramps = [r, r2]
-    h.guide = [h.tee, F(0, 5, -0.1), F(0, 9.4, -0.6), F(0, 13, -0.75), F(0, 16.4, 0.1), F(0, 20.0, 1.0), F(0, 24.0, 0.4), F(0, 27, zi + 0.2), J(0, 1.0, zi), J(0, 5.6, zi + 0.6), J(0, 8.4, zi + 1.2), J(0, 11.2, zi + 1.4), J(0, 14.6, zi + 0.1), J(0, 17.0, low + 0.2), J(*cup, low)]
-    h.fly = [F(1.6, -4.8, 2.6), F(-7, 20, 3.4), J(8.5, 10, 1.6), J(5.5, 21, 0.6)]
-    sign_at(h, F(-2.8, 1.5), 0.3)
+    isle(F.shape(translate(egg(9.0, 8.5, k=0.10), -1.2, -1.6)), 0.85, 3.4, 0.35)
+    BED, ROCK, LAND_ = -1.42, -0.55, -0.30          # 海底、中間的礁石、對面的島（跟開球台比）
+    look = dict(left='coral', right='coral', step=0.45, look='sand', tint=V(0.60, 0.56, 0.52))
+    a = h.strip(F.pts([(0, v, BED * float(shaped(v, 2.0, 10.0))) for v in np.linspace(1.1, 10.4, 16)]), 3.6, 'stone', **look)
+    pad(h, F, 0, 0, 3.8, 2.2, [a.start], edge='coral')
+    b = h.strip(F.pts([(0, v, BED + (ROCK - BED) * float(shaped(v, 15.6, 19.6))) for v in np.linspace(10.4, 19.8, 17)]), 3.6, 'stone', after=a, **look)
+    # 中間的礁石：在這裡轉個彎
+    R = 23.4
+    J = Frame(*F(0, R, ROCK), F.yaw + np.radians(52))
+    h.J = J
+    far = 5.0
+    c = h.strip([J(0, v, (BED - ROCK) * float(shaped(v, far - 0.6, far + 4.6))) for v in np.linspace(3.9, far + 5.0, 12)], 3.6, 'stone', **look)
+    d = h.strip([J(0, v, BED - ROCK + (LAND_ - BED) * float(shaped(v, 14.6, 19.4))) for v in np.linspace(far + 5.0, 19.6, 17)], 3.6, 'stone', after=c, **look)
+    top = shapely.union_all([J.shape(egg(4.3, 3.9, k=0.05)), Polygon([b.end[0][:2], b.end[-1][:2], J(1.8, 0)[:2], J(-1.8, 0)[:2]]).convex_hull, J.shape(rect(-1.8, 0, 1.8, 3.9))])
+    dish = scoop(0.018, 1, None, -0.02, at=(0, 0))
+    ends = [np.mean(b.end, 0), np.mean(c.start, 0)]
+
+    def rock(x, y):
+        z = J.o[2] + dish(*J.back(x, y))
+        for e in ends:
+            k = smooth(1.2, 2.8, np.hypot(np.asarray(x) - e[0], np.asarray(y) - e[1]))
+            z = z * k + e[2] * (1 - k)
+        return z
+
+    def crag(x, y):
+        """礁石後面的岩壁在哪幾邊（從開球台看過去）"""
+        u, v = F.back(x, y)
+        q = np.degrees(np.arctan2(-u, v - R))
+        return -100 < q < 21 or 84 < q < 122
+    h.patch(top, rock, gates=[b.end, c.start], edge=lambda x, y: 'bare' if crag(x, y) else 'coral', grid=0.55)
+    isle(J.shape(egg(5.6, 5.0, k=0.10)), 0.32, 1.6, 0.18)
+    # 礁石後面是一整面岩壁：衝太快的球撞上去就掉下來，不會飛進海裡
+    ring = np.array(J.shape(egg(4.3, 3.9, k=0.05)).buffer(0.02).exterior.segmentize(0.7).coords)[:-1]
+    h.crag = []
+    for p0, p1 in zip(ring, np.roll(ring, -1, 0)):
+        if crag(*((p0 + p1) / 2)):
+            out = (p0 + p1) / 2 - J.o[:2]
+            out = out / np.hypot(*out) * 0.5
+            rig.hull(h.solid, np.array([[*(c + e), z] for c in (p0, p1) for e in (0 * out, out) for z in (J.o[2] - 1.0, J.o[2] + 2.0)]), 'rough', 24)
+            h.crag.append((p0, p1, out))
+    G = 24.6
+    low = LAND_ - ROCK
+    cup = (1.0, G + 1.2)
+    body = shapely.union_all([translate(egg(5.4, 5.6, k=0.03), 0, G), rect(-1.8, 19.6, 1.8, G)])
+    h.patch(J.shape(body), J.height(eased(scoop(0.022, 1, None, low - 0.06, at=(0, G)), low, 20.4, G + 1.0)), gates=[d.end], cup=tuple(J(*cup)[:2]), edge='coral', grid=0.55)
+    isle(J.shape(translate(egg(9.5, 9.0, k=0.10), 0.6, G + 2.0)), 0.75, 3.0, 0.35)
+    tide(h, F, 'sea1', 2.4, 6.9, 18.6)
+    tide(h, J, 'sea2', 3.6, 5.4, 18.4)
+    h.G, h.beds = G, (a, b, c, d)
+    h.guide = [h.tee, F(0, 6, BED * 0.5), F(0, 10.4, BED), F(0, 15.6, BED), F(0, 19.8, ROCK), J(0, 0, 0), J(0, 5, -0.1), J(0, 9.8, BED - ROCK), J(0, 14.6, BED - ROCK), J(0, 19.6, low), J(*cup, low - 0.02)]
+    h.fly = [F(2.0, -4.8, 2.6), F(-6.5, 11, 4.4), F(7.5, 21, 4.0), J(-7.0, 12, 4.0), J(5.5, G - 3, 1.8)]
+    sign_at(h, F(-2.9, 1.5), 0.3)
     return h
 
 
-# ── 11 蘭嶼 ──
+# ── 11 海底郵筒 ──
+DEEP = -4.2          # 潟湖的底多深
+
+
 def h2(w):
-    """拼板舟的船頭就是跳台：飛進第二艘船裡，再讓飛魚載著跳過整片海"""
-    h = Hole(w, '飛魚', 3, TURF)
-    F = Frame(-13, -58, 1.7, turn_to((0, 0), (0.97, 0.24)))
+    """綠島：從碼頭把球打進潟湖，球慢慢沉到海底，在水裡輕飄飄的；滾進大硨磲貝，會像珍珠一樣被吐過珊瑚礁，落在海底郵筒旁邊"""
+    h = Hole(w, '海底郵筒', 3, TURF)
+    h.tip = '直接打進海裡，洞口在海底的郵筒旁邊；滾進大貝殼會被吐過珊瑚礁'
+    F = Frame(4, -68, 1.2, turn_to((0, 0), (0.97, 0.24)))
     h.F = F
     h.tee = F(0, 0)
-    isle(F.shape(translate(egg(9.0, 10.5, k=0.12), -1.0, 0.5)), 1.45, 4.0, 0.3)
-    a = h.strip(F.pts([(0, 1.1), (0, 4), (0, 7.6)]), 3.2, 'turf', left='stone', right='stone')
-    pad(h, F, 0, 0, 3.4, 2.2, [a.start], edge='stone')
-    N = 6
-    # 第一艘：船尾開著，船頭翹起來
-    t = np.linspace(0, 1, 18)
-    v = 7.6 + 10.0 * t
-    z = 0.95 * np.clip((v - 13.4) / 4.2, 0, 1) ** 2 - 0.12 * np.sin(np.clip((v - 7.6) / 5.8, 0, 1) * np.pi)
-    b = h.strip(F.pts(list(zip(0 * v, v, z))), 3.2, 'wood', section=lambda q, e: gutter_section(q, 0.55 * smooth(0.02, 0.22, e) * (1 - 0.62 * smooth(0.66, 1.0, e)), 0.6, N), after=a, left='gunwale', right='gunwale', ground=False, step=0.35)
-    boost(w, h, b, 5.0, 11.2)
-    # 第二艘：在海上等著接球
-    B0, B1, zb = 23.0, 38.4, -1.05
-    v = np.linspace(B0, B1, 30)
-    z = zb + 0.45 * np.clip((B0 + 2.2 - v) / 2.2, 0, 1) ** 2 + 0.10 * np.clip((v - B1 + 2.0) / 2.0, 0, 1)
-    wide = lambda e: 4.4 + 0.7 * np.sin(np.clip(e, 0, 1) * np.pi) ** 0.7 - 2.4 * smooth(0.66, 1.0, e)
-    c = h.strip(F.pts(list(zip(0 * v, v, z))), 4.4, 'wood', section=lambda q, e: gutter_section(wide(e), 0.85, 0.85, N), left='gunwale', right='gunwale', ground=False, step=0.35)
-    h.boats = [b, c]
-    # 飛魚：在船頭張著嘴等
-    G = 79.5
-    low = 0.95 - F.o[2]
-    ride = [(0, B1 + 0.35, zb + 0.35), (0, B1 + 1.4, zb + 0.1), (0, B1 + 2.8, zb - 1.0), (0, B1 + 4.4, zb - 1.7), (0, 45.0, -1.6), (0, 48.4, 1.2), (0, 51.4, 1.9), (0, 54.4, 0.6), (0, 57.0, -1.9), (0, 59.4, -1.9), (0, 62.4, 1.0), (0, 65.6, 2.3), (0, 68.8, 2.0), (0, 71.6, 1.0)]
-    path = spline(np.array(F.pts(ride)), step=0.4)
-    h.zones.append(dict(kind='carry', shape='box', at=F(0, B1 + 0.05, zb + 0.55), half=(1.0, 0.5, 0.7), yaw=F.yaw, path=[tuple(q) for q in path], speed=11.5, wait=0.55, exit=tuple(F.way(0, 5.6, -1.6))))
-    h.mouth_v, h.mouth_z, h.G = B1 + 0.25, zb + 0.42, G
-    cup = (-0.9, G + 0.6)
-    body = translate(egg(5.6, 7.0, k=0.03), 0, G)
-    h.patch(F.shape(body), F.height(scoop(0.028, 1, None, low, at=(0, G), stretch=1.25)), cup=tuple(F(*cup)[:2]), edge='stone', grid=0.55)
-    isle(F.shape(translate(egg(9.5, 11.5, k=0.10), 1.0, G + 1.0)), 0.8, 3.0, 0.3)
-    h.guide = [h.tee, F(0, 4), F(0, 7.6), F(0, 13.0, 0.0), F(0, 17.6, 1.1), F(0, 21, 2.0), F(0, 25, 1.1), F(0, 28.6, zb + 0.4), F(0, 33, zb + 0.2), F(0, B1, zb + 0.4), *[tuple(q) for q in path[4::9]], F(0, G - 4.0, low + 0.5), F(*cup, low)]
-    h.fly = [F(1.6, -4.8, 2.4), F(6.5, 16, 4.2), F(9, 40, 4.6), F(10, 62, 5.0), F(5, G - 4, 2.0)]
-    sign_at(h, F(-2.8, 1.5), 0.3)
+    isle(F.shape(translate(egg(7.5, 6.0, k=0.10), -0.6, -1.8)), 1.05, 2.6, 0.3)
+    C = 20.0
+    pond = translate(egg(8.4, 13.6, k=0.025), 0, C)
+    isle(F.shape(translate(egg(11.6, 16.6, k=0.05), 0, C)), 0.30, 1.6, 0.35)
+    a = h.pier = h.strip(F.pts([(0, 1.1), (0, 4), (0, 7.6)]), 3.0, 'wood', look='none', left='log', right='log')
+    pad(h, F, 0, 0, 3.4, 2.2, [a.start], edge='log')
+    low = DEEP - F.o[2]
+    cup = (1.2, C + 9.6)
+
+    def bed(u, v):
+        """海底：靠邊的地方慢慢高起來"""
+        u, v = np.asarray(u, float), np.asarray(v, float)
+        r = np.hypot(u / 8.4, (v - C) / 13.6)
+        flat = smooth(0.8, 2.4, np.hypot(u - cup[0], v - cup[1]))
+        return low + 1.5 * np.clip(r - 0.55, 0, 1) ** 2 * flat
+    h.bed_, h.pond, h.C = bed, pond, C
+    h.patch(F.shape(pond), F.height(bed), 'stone', cup=tuple(F(*cup)[:2]), edge='bare', grid=0.75, look='sand', tint=V(0.92, 0.86, 0.74))
+    # 珊瑚礁圍成的牆：從海底一直到水面
+    ring = np.array(pond.buffer(0.02).exterior.coords)[:-1]
+    ring = ring[::max(1, len(ring) // 40)]
+    out = np.array(pond.buffer(0.7).exterior.coords)[:-1]
+    near = lambda q: out[np.hypot(*(out - q).T).argmin()]
+    for p0, p1 in zip(ring, np.roll(ring, -1, 0)):
+        q0, q1 = near(p0), near(p1)
+        rig.hull(h.solid, np.array([F(*q, z) for q in (p0, p1, q0, q1) for z in (low - 0.4, -F.o[2] - 0.12)]), 'rough', 24)
+    # 水：浮力加上阻力
+    h.zones.append(dict(kind='wade', shape='box', at=F(0, C, (low - F.o[2]) / 2 - 0.3), half=(9.4, 14.6, (-F.o[2] - low) / 2 + 0.24), yaw=F.yaw, push=(0, 0, 7.4), limit=0.6))
+    # 中間一道珊瑚礁，右邊留一個缺口
+    REEF = h.reef = C + 1.6
+    h.wall_ = [(-8.2, -5.0, 1.5), (-5.0, -2.2, 1.7), (-2.2, 0.6, 1.5), (0.6, 3.0, 1.3)]
+    for u0, u1, high in h.wall_:
+        rig.hull(h.solid, np.array([F(u, REEF + dv, low + z) for u in (u0, u1) for dv, z in ((-0.55, -0.3), (0.55, -0.3), (-0.28, high), (0.28, high))]), 'rough', 24)
+    # 大硨磲貝：下半片是淺淺的盤子，球滾上去就被吐出來
+    S = Frame(*F(-1.7, C - 3.4, low), F.yaw + np.radians(-6))
+    h.shell_ = S
+    n = 14
+    ang = np.arange(n) * 2 * np.pi / n
+    dish = lambda r: np.array([S(r * np.cos(q) * 1.25, r * np.sin(q), 0.02 + (0.20 if r > 0.9 else 0.10)) for q in ang])
+    lo_, hi_ = dish(1.74), dish(1.36)          # 跟看得到的殼一樣大：邊上一圈斜坡，上面是平的
+    rig.hull(h.solid, np.vstack([lo_ * [1, 1, 0] + [0, 0, S.o[2] - 0.1], hi_ * [1, 1, 0] + [0, 0, S.o[2] + 0.13]]), 'wood', 40)
+    inside = dict(at=S(0, 0, 0.62), half=(1.72, 1.36, 0.45), yaw=S.yaw)          # 從殼面算起：在旁邊沙子上滾過去的不算
+    h.cue('pearl', inside['at'], inside['half'], S.yaw, least=0.05, fx='pearl', size=1, keep=inside)
+    h.zones.append(dict(kind='launch', shape='box', at=S(0, 0, 0.62), half=(1.80, 1.44, 0.46), yaw=S.yaw, exit=tuple(F.way(1.45, 6.6, 6.4)), cue='pearl', when='only', since=1.0, until=1.12))
+    rig.cube(h.solid, (-1.5, 1.08, 0.0), (1.5, 1.3, 1.5), 'rough', S.yaw, S.o)
+    p, _ = kit.ico(1)
+    rig.hull(h.solid, p[:, :3] * 0.20 + S(0, 0.82, 0.34), 'wood', 40)            # 珍珠
+    h.post = (-0.8, C + 11.1)                                                     # 海馬郵筒站在洞口後面
+    rig.prism(h.solid, np.array([F(h.post[0] + 0.58 * np.cos(q), h.post[1] + 0.58 * np.sin(q))[:2] for q in np.arange(12) * np.pi / 6]), DEEP - 0.3, DEEP + 0.30, 'stone')
+    rig.prism(h.solid, np.array([F(h.post[0] + 0.30 * np.cos(q), h.post[1] + 0.34 * np.sin(q))[:2] for q in np.arange(10) * np.pi / 5]), DEEP, DEEP + 2.4, 'rail')
+    w.carve.append((F.shape(pond.buffer(0.35)), DEEP - 0.7))
+    h.guide = [h.tee, F(0, 4), F(0, 7.6), F(0.3, 10.0, -2.2), F(0.8, 12.6, low), F(2.4, C - 3.4, low), F(4.4, REEF, low), F(3.6, C + 5.0, low), F(*cup, low)]
+    h.fly = [F(2.0, -4.8, 2.6), F(5.5, 5, 2.6), F(4.5, 12, -2.2), F(5.0, C + 2, -2.4), F(4.0, C + 6.0, low + 1.7)]
+    sign_at(h, F(-2.5, 0.5), 0.3)
     return h
 
 
-# ── 12 金門 ──
+# ── 12 風獅爺 ──
 def h3(w):
-    """三尊風獅爺站在海裡，一口接一口把球吹過去"""
-    h = Hole(w, '風獅爺', 3, TURF)
-    F = Frame(68, -26, 3.4, turn_to((0, 0), (-0.13, 0.99)))
+    """金門：海上平常吹逆風，怎麼用力都飛不過去。先用球把風獅爺敲醒，牠一吼風向就變了，順風的這段時間大家都飛得過去"""
+    h = Hole(w, '風獅爺', 4, TURF)
+    h.tip = '逆風的時候飛不過去：先打中左邊的風獅爺，牠一吼就轉成順風，再從跳台飛過去'
+    F = Frame(68, -26, 2.4, turn_to((0, 0), (-0.13, 0.99)))
     h.F = F
     h.tee = F(0, 0)
-    isle(F.shape(shapely.union_all([translate(egg(10.5, 10.5, k=0.10), 0.0, 1.0), rect(-3.6, 5, 3.6, 15.4)])).buffer(0.4), 3.15, 2.8, 0.25)
-    a = h.strip(F.pts([(0, 1.1), (0, 6), (0, 13.0)]), 3.4, 'turf', left='brick', right='brick', step=0.6)
-    pad(h, F, 0, 0, 3.6, 2.2, [a.start], edge='brick')
-    boost(w, h, a, 10.4, 11.4)
-    r = kicker(h, F, 13.0, 3.4, 0.85, 3.4, after=a, left='log', right='log')
-    # 風：往上托、往前送，兩邊往中間收
-    rise = [26.0, 40.2, 54.4]
-    for v in rise:
-        h.zones.append(dict(kind='push', shape='box', at=F(0, v, 1.4), half=(3.6, 1.7, 3.2), yaw=F.yaw, push=(0, 0, 72.0), limit=6.6))
-        h.zones.append(dict(kind='push', shape='box', at=F(0, v, 1.4), half=(3.6, 1.7, 3.2), yaw=F.yaw, push=tuple(F.way(0, 30.0)), limit=9.4))
-        for s in (-1, 1):
-            h.zones.append(dict(kind='push', shape='box', at=F(s * 1.95, v, 1.4), half=(1.65, 1.7, 3.2), yaw=F.yaw, push=tuple(F.way(-s * 40.0, 0)), limit=1.0))
-    h.rise = rise
-    G = h.G = 75.0
-    low = 1.0 - F.o[2]
-    cup = (0.8, G + 1.4)
-    body = shapely.union_all([translate(egg(5.6, 6.6, k=0.03), 0, G), Polygon([(-4.2, 61.0), (4.2, 61.0), (5.3, G - 2), (-5.3, G - 2)])])
-    bowl = scoop(0.028, 1, None, low, at=(0, G), stretch=1.25)
-    zf = lambda u, v: np.where(np.asarray(v) < G, np.minimum(bowl(u, v), low + 0.35 + 0.02 * np.asarray(u) ** 2), bowl(u, v))
-    h.patch(F.shape(body), F.height(zf), cup=tuple(F(*cup)[:2]), edge=lambda x, y: 'flush' if F.back(x, y)[1] < 61.4 else 'brick', grid=0.6)
-    isle(F.shape(shapely.union_all([translate(egg(11.0, 10.5, k=0.10), 0.5, G + 1.5), Polygon([(-5.4, 60.0), (5.4, 60.0), (7.5, G), (-7.5, G)])])).buffer(0.8).buffer(-0.3), 0.85, 3.0, 0.3)
-    h.ramps = [r]
-    h.guide = [h.tee, F(0, 6), F(0, 13, 0.05), F(0, 16.4, 0.95)]
-    v0, z0 = 16.4, 0.85
-    for q in rise:
-        h.guide += [F(0, (v0 + q) / 2, 2.2 + 0.4 * (v0 > 20)), F(0, q, 0.4)]
-        v0 = q
-    h.guide += [F(0, 60.6, 2.4), F(0, 66, low + 0.6), F(0, 70, low + 0.4), F(*cup, low)]
-    h.fly = [F(1.6, -4.8, 2.4), F(8, 20, 4.4), F(-10, 38, 5.0), F(11, 56, 4.6), F(5.5, G - 5, 1.6)]
-    sign_at(h, F(-2.8, 1.5), 0.3)
+    isle(F.shape(shapely.union_all([translate(egg(9.0, 10.5, k=0.08), 0.0, 5.0), rect(-3.4, 5, 3.4, 15.4)])).buffer(0.4), 2.2, 2.8, 0.25)
+    U, J0, J1 = 0.0, 12.0, 15.2
+    yard = shapely.union_all([rect(-4.4, 2.6, 4.4, J0 - 2.4), Polygon([(-1.8, 1.05), (1.8, 1.05), (4.4, 3.2), (-4.4, 3.2)]), Polygon([(-4.4, J0 - 2.5), (4.4, J0 - 2.5), (1.4, J0), (-1.4, J0)])]).buffer(-0.3).buffer(0.3, 6)
+    yard = yard.union(rect(-1.8, 1.05, 1.8, 2.5)).union(rect(U - 1.4, J0 - 0.8, U + 1.4, J0))
+    pad(h, F, 0, 0, 3.6, 2.1, [], edge=lambda x, y: 'bare' if F.back(x, y)[1] > 1.0 else 'brick')
+    r = kicker(h, F, J0, J1 - J0, 0.62, 2.8, u=U, left='log', right='log')
+    h.patch(F.shape(yard), F.height(lambda u, v: 0.030 * np.asarray(u, float) ** 2 * shaped(np.asarray(v, float), 1.4, 4.0) * (1 - shaped(np.asarray(v, float), J0 - 2.6, J0 - 0.6))), gates=[r.start], edge=lambda x, y: 'bare' if F.back(x, y)[1] < 1.1 else 'brick', grid=0.7)
+    # 風獅爺：底座加身體
+    L = h.lion = Frame(*F(-3.0, 7.6), F.yaw + np.pi - 0.36)
+    a = np.arange(12) * np.pi / 6
+    rig.prism(h.solid, np.array([L(0.92 * np.cos(q), 0.92 * np.sin(q))[:2] for q in a]), F.o[2] - 0.2, F.o[2] + 3.0, 'rough')
+    h.cue('roar', L(0, 0, 0.5), 1.42, shape='ball', least=0.5, fx='roar', size=20)
+    G = h.G = 37.6
+    low = 0.95 - F.o[2]
+    BLOW = 20.0
+    half = (3.6, (30.6 - J1) / 2, 4.5)
+    mid = F(U * 0.5, (J1 + 30.6) / 2, 2.0)
+    h.zones.append(dict(kind='push', shape='box', at=mid, half=half, yaw=F.yaw, push=tuple(F.way(0, 5.6, 4.6)), limit=11.0, cue='roar', when='only', since=0.8, until=BLOW))
+    for e in (-1, 1):
+        h.zones.append(dict(kind='push', shape='box', at=F(e * 2.2, (J1 + 30.6) / 2, 2.0), half=(1.7, half[1], 4.5), yaw=F.yaw, push=tuple(F.way(-e * 5.0, 0, 0)), limit=0.8, cue='roar', when='only', since=0.8, until=BLOW))
+    h.zones.append(dict(kind='push', shape='box', at=mid, half=half, yaw=F.yaw, push=tuple(F.way(0, -4.5, 0)), limit=0, period=1.0, duty=0.0, cue='roar', when='unless', since=0.8, until=BLOW))
+    h.blow = (J1, 30.6, BLOW)
+    cup = (-0.9, G + 0.8)
+    body = shapely.union_all([translate(egg(5.8, 6.4, k=0.03), 0, G), Polygon([(-3.6, 30.4), (5.0, 30.4), (5.6, G - 1), (-5.4, G - 1)])])
+    bowl = scoop(0.026, 1, None, low, at=(0, G), stretch=1.15)
+    zf = lambda u, v: np.where(np.asarray(v) < G, np.minimum(bowl(u, v), low + 0.30 + 0.02 * np.asarray(u) ** 2), bowl(u, v))
+    h.patch(F.shape(body), F.height(zf), cup=tuple(F(*cup)[:2]), edge=lambda x, y: 'flush' if F.back(x, y)[1] < 30.8 else 'wallbrick' if F.back(x, y)[1] > G + 1.5 else 'brick', grid=0.6)
+    isle(F.shape(shapely.union_all([translate(egg(10.5, 9.5, k=0.10), 0.3, G + 2.0), Polygon([(-4.8, 29.6), (6.2, 29.6), (7.5, G), (-7.5, G)])])).buffer(0.8).buffer(-0.3), 0.85, 3.0, 0.3)
+    h.ramps, h.U, h.yard = [r], U, yard
+    h.guide = [h.tee, F(0, 3.5), F(0, 7.6), F(0, J0), F(0, J1, 0.68), F(0, 19.5, 1.9), F(0, 24.0, 1.7), F(0, 28.5, 0.3), F(0, 32.0, low + 0.4), F(*cup, low + 0.02)]
+    h.fly = [F(1.6, -4.8, 2.4), F(-4.5, 5.0, 2.2), F(7.5, 14, 3.6), F(-6.5, 26, 3.6), F(5.5, G - 5, 1.2)]
+    sign_at(h, F(-2.8, 0.6), 0.3)
     return h
 
 
-# ── 13 馬祖 ──
+# ── 13 藍眼淚 ──
+CAVE = dict(wide=5.2, v0=3.4, v1=37.0, high=4.6)
+PILLARS = [(-2.7, 9.6, 0.55), (1.7, 10.4, 0.55), (-0.7, 14.6, 0.60), (3.5, 15.6, 0.52), (-3.9, 18.4, 0.55), (1.1, 19.8, 0.62), (-2.0, 24.0, 0.58), (3.2, 24.6, 0.55), (0.3, 27.6, 0.50)]
+
+
 def h4(w):
-    """穿過花崗岩坑道，鑽進發著藍光的浪管，一路滑到盡頭飛出去"""
+    """馬祖：挖在花崗岩裡的坑道，裡面一片漆黑；球滾到哪裡、撞到哪裡，那裡的藍眼淚就亮起來，照出旁邊的石柱"""
     h = Hole(w, '藍眼淚', 3, TURF)
-    F = Frame(56, 66, 3.6, turn_to((0, 0), (-1.0, 0.03)))
+    h.tip = '坑道裡一片漆黑，球碰到哪裡，哪裡就會亮；記住石柱在哪裡，一路打到最裡面'
+    F = Frame(56, 66, 1.3, turn_to((0, 0), (-1.0, 0.03)))
     h.F = F
     h.tee = F(0, 0)
-    isle(F.shape(shapely.union_all([translate(egg(9.5, 9.0, k=0.10), 0.0, 1.0), rect(-6.0, 4, 6.0, 20.0)])).buffer(1.2).buffer(-0.6), 3.3, 3.2, 0.4)
-    a = h.strip(F.pts([(0, 1.1), (0, 5, -0.2), (0, 12, -1.3), (0, 18.0, -1.9), (0, 20.0, -1.95)]), 3.2, 'stone', left='granite', right='granite', step=0.5, tint=V(1.25, 1.22, 1.15))
-    pad(h, F, 0, 0, 3.4, 2.2, [a.start], edge='granite')
-    # 坑道的牆
-    T0, T1 = 4.6, 19.4
-    h.tunnel = (T0, T1)
-    line = np.array([(0, 0), (5, -0.2), (12, -1.3), (18, -1.9), (20, -1.95)])
-    fz = lambda q: np.interp(q, line[:, 0], line[:, 1])
-    h.bed = fz
-    for g0, g1 in zip(np.linspace(T0, T1, 7)[:-1], np.linspace(T0, T1, 7)[1:]):
-        for s in (-1, 1):
-            rig.hull(h.solid, np.array([F(s * (1.98 + a_), v_, fz(v_) + z_) for a_ in (0, 0.5) for v_ in (g0, g1) for z_ in (-0.4, 2.0)]), 'rail', 24)
-    # 浪管：往左彎一個大弧，外側的浪一路捲到頭上
-    N, R, turn = 21, 17.0, np.radians(84)
-    lead = 5.0
-    zl = -1.95
-    C = F(-R, 20.0 + lead)[:2]
-    arc = R * turn
-    L = lead + arc
-    base = np.arctan2(*(F(0, 20.0 + lead)[:2] - C)[::-1])
-    pts = []
-    for d in np.arange(0, L + 0.01, 0.4):
-        if d < lead:
-            pts.append(F(0, 20.0 + d, zl))
-        else:
-            e = base + (d - lead) / R
-            pts.append(V(C[0] + R * np.cos(e), C[1] + R * np.sin(e), F.o[2] + zl))
-    pts = np.array(pts)
-    r, ang = 1.5, np.radians(np.linspace(-58, 165, N))
-    px, pz = r * np.sin(ang), r * (1 - np.cos(ang))
-    k = lambda e: smooth(0.2 / L, 7.4 / L, e) * (1 - smooth((L - 7.4) / L, (L - 0.4) / L, e))
-
-    def section(_, e):
-        m = k(e)
-        return px * m + np.linspace(-0.5, 0.5, N) * 3.2 * (1 - m), pz * m
-    b = h.strip(pts, 3.2, 'metal', section=section, step=0.35, look='water', tint='#2f7fc4', snow=0, after=a, ground=False, left=lambda e: 'foam' if k(e) < 0.5 else 'crest', right=lambda e: 'foam' if k(e) < 0.5 else 'crest')
-    boost(w, h, b, 9.0, 10.2, wide=1.5, high=1.8, color=BLUE)
-    boost(w, h, b, L - 3.2, 10.8, wide=1.6, high=1.5, color=BLUE)
-    h.wave, h.curl, h.C, h.outer = b, k, C, np.linalg.norm(b.rings[len(b.rings) // 2, -1, :2] - C) > np.linalg.norm(b.rings[len(b.rings) // 2, 0, :2] - C)
-    end = pts[-1]
-    d = unit(pts[-1] - pts[-2])
-    E = Frame(end[0], end[1], end[2], turn_to((0, 0), d))
-    q = kicker(h, E, 0.0, 3.2, 0.72, 3.2, section=lambda q, e: (np.linspace(-1.6, 1.6, N), np.zeros(N)), after=b, mat='metal', left='foam', right='foam', look='water', tint='#2f7fc4', snow=0)
-    h.E, h.kick = E, q
-    G = h.G = 19.0
-    low = 1.0 - E.o[2]
-    cup = (-0.8, G + 1.0)
-    body = shapely.union_all([translate(egg(5.4, 6.4, k=0.03), 0, G), Polygon([(-3.8, 8.0), (3.8, 8.0), (4.9, G - 2), (-4.9, G - 2)])])
-    bowl = scoop(0.028, 1, None, low, at=(0, G), stretch=1.25)
-    zf = lambda u, v: np.where(np.asarray(v) < G, np.minimum(bowl(u, v), low + 0.35 + 0.02 * np.asarray(u) ** 2), bowl(u, v))
-    h.patch(E.shape(body), E.height(zf), cup=tuple(E(*cup)[:2]), edge=lambda x, y: 'flush' if E.back(x, y)[1] < 8.4 else 'granite', grid=0.6)
-    isle(E.shape(shapely.union_all([translate(egg(10.0, 10.0, k=0.10), 0.5, G + 2.0), Polygon([(-4.6, 7.4), (4.6, 7.4), (7.0, G), (-7.0, G)])])).buffer(0.6).buffer(-0.2), 0.85, 3.0, 0.35)
-    c = [p + Z * 0.05 for p in pts]
-    h.guide = [h.tee, F(0, 5, -0.15), F(0, 12, -1.25), F(0, 18.0, -1.85), *[c[i] for i in np.linspace(4, len(c) - 1, 10).round().astype(int)], E(0, 3.2, 0.85), E(0, 7.0, 1.6), E(0, 10.6, 1.0), E(0, 13.6, low + 0.5), E(*cup, low)]
-    h.fly = [F(1.6, -4.8, 2.4), F(-11, 9, 8.0), F(-12, 22, 6.5), E(8, 2, 4.4), E(5.5, G - 5, 1.8)]
-    sign_at(h, F(-2.7, 1.5), 0.3)
+    W, V0, V1, H = CAVE['wide'], CAVE['v0'], CAVE['v1'], CAVE['high']
+    isle(F.shape(shapely.union_all([translate(egg(10.0, 8.5, k=0.10), 0.0, 0.0), rect(-9.0, 2, 9.0, 35.0), translate(egg(9.6, 8.0, k=0.10), 0.0, 35.0)])).buffer(2.0).buffer(-1.0), 1.1, 3.2, 0.3)
+    G = 32.4
+    cup = (0.7, G + 0.4)
+    hall = shapely.union_all([rect(-W, V0 + 2.0, W, V1 - 3.0), Polygon([(-1.8, V0 - 0.2), (1.8, V0 - 0.2), (W, V0 + 2.6), (-W, V0 + 2.6)]), translate(egg(W, 4.0), 0, V1 - 3.4)]).buffer(-0.5).buffer(0.5, 8)
+    pad(h, F, 0, 0, 3.6, 2.2, [], edge=lambda x, y: 'bare' if F.back(x, y)[1] > 1.02 else 'granite')
+    neck = rect(-1.8, 1.05, 1.8, V0)
+    floor = shapely.union_all([hall, neck])
+    bowl = lambda u, v: -0.10 + 0.012 * (np.asarray(u, float) - cup[0]) ** 2 + 0.012 * (np.asarray(v, float) - cup[1]) ** 2
+    zf = lambda u, v: np.minimum(bowl(u, v), 0.0)
+    h.patch(F.shape(floor), F.height(zf), 'wood', cup=tuple(F(*cup)[:2]), edge=lambda x, y: 'bare' if F.back(x, y)[1] < 1.1 else 'granite' if F.back(x, y)[1] < V0 + 0.3 else 'bare', grid=0.6, look='sand', tint=V(0.42, 0.44, 0.50))
+    ring = np.array(shapely.geometry.polygon.orient(hall).exterior.segmentize(1.6).coords)[:-1]
+    for p0, p1 in zip(ring, np.roll(ring, -1, 0)):
+        if max(p0[1], p1[1]) < V0 + 0.1:
+            continue
+        d = p1 - p0
+        o = np.array([d[1], -d[0]]) / np.hypot(*d) * 0.5
+        rig.hull(h.solid, np.array([F(*(q + e), z) for q in (p0, p1) for e in (0 * o, o) for z in (-0.4, 2.6)]), 'stone', 24)
+    for u, v, r in PILLARS:
+        a = np.arange(12) * np.pi / 6
+        rig.prism(h.solid, np.array([F(u + r * np.cos(q), v + r * np.sin(q))[:2] for q in a]), F.o[2] - 0.3, F.o[2] + 2.6, 'wood')
+    h.hall, h.G, h.zf = hall, G, zf
+    h.guide = [h.tee, F(0, 3), F(-0.4, 9.0), F(1.2, 13.6), F(1.0, 16.4), F(-1.3, 19.0), F(-0.2, 23.0), F(-0.9, 26.6), F(*cup, -0.08)]
+    h.fly = [F(1.6, -4.8, 2.4), F(0.6, 5.0, 1.9), F(-3.4, 14.0, 2.4), F(3.4, 22.0, 2.2), F(-2.2, G - 4.0, 1.6)]
+    sign_at(h, F(-2.8, 1.0), 0.3)
     return h
 
 
@@ -260,34 +305,40 @@ def heart(a, b, n=56):
 
 
 def h5(w):
-    """翻過彩虹橋，從橋腳飛出去，落進雙心石滬；進洞的時候煙火一起放"""
-    h = Hole(w, '花火節', 4, TURF)
+    """澎湖花火節：一開球就點著引線，火花沿著球道旁邊燒過去；十秒之內滾上煙火筒，就會跟著大煙火一起飛到洞口旁邊；晚到的坐小煙火，只飛到外面那顆心"""
+    h = Hole(w, '點火', 4, TURF)
+    h.tip = '一開球引線就點著了，十秒內滾上煙火筒，會直接飛到洞口旁邊；晚到就飛得比較近'
     F = Frame(-46, 60, 1.7, turn_to((0, 0), (0.42, -0.91)))
     h.F = F
     h.tee = F(0, 0)
-    isle(F.shape(translate(egg(10.0, 9.0, k=0.10), 0.0, 0.0)), 1.45, 3.0, 0.3)
-    a = h.strip(F.pts([(0, 1.1), (0, 4), (0, 6.0)]), 3.4, 'turf', left='stone', right='stone')
-    pad(h, F, 0, 0, 3.6, 2.2, [a.start], edge='stone')
-    # 彩虹橋
-    A0, A1, H = 6.0, 33.0, 4.3
-    v = np.linspace(A0, A1, 46)
-    z = H * np.sin(np.pi * (v - A0) / (A1 - A0)) ** 2
-    z = np.where(v > (A0 + A1) / 2, np.maximum(z, 0.0), z)
-    b = h.strip(F.pts(list(zip(0 * v, v, z))), 3.4, 'wood', look='gloss', tint=coat('#e8e4dc', 'gloss'), left='neon', right='neon', after=a, ground=False, step=0.4)
-    boost(w, h, b, 1.6, 11.6)
-    boost(w, h, b, 7.4, 9.0)
-    c = h.strip(F.pts([(0, A1), (0, 35), (0, 37.4)]), 3.4, 'wood', look='gloss', tint=coat('#e8e4dc', 'gloss'), left='neon', right='neon', after=b, ground=False)
-    boost(w, h, c, 2.4, 11.6)
-    r = kicker(h, F, 37.4, 3.4, 0.82, 3.4, after=c, look='gloss', tint=coat('#e8e4dc', 'gloss'), left='neon', right='neon')
-    h.arch, h.ramps, h.span, h.deck = b, [c, r], (A0, A1, H), lambda q, v=v, z=z: np.interp(q, v, z)
+    P, BURN = 26.4, 10.0          # 煙火筒在哪裡、引線燒多久
+    isle(F.shape(shapely.union_all([translate(egg(9.5, 8.0, k=0.10), 0.0, 0.0), rect(-5.0, 0, 5.0, 24), translate(egg(8.0, 7.5, k=0.08), 0.0, P - 0.5)])).buffer(1.5).buffer(-0.8), 1.45, 3.0, 0.3)
+    v = np.linspace(1.1, 21.0, 34)
+    hump = lambda q: 0.42 * np.exp(-((np.asarray(q, float) - 11.0) / 2.0) ** 2)
+    a = h.strip(F.pts([(0, q, float(hump(q)) * (1 if 3 < q < 19 else 0)) for q in v]), 3.6, 'turf', left='stone', right='stone', step=0.5)
+    pad(h, F, 0, 0, 3.8, 2.2, [a.start], edge='stone')
+    # 終點的廣場：正中間是煙火筒。石頭邊緊貼著沙包的外面，沙包後面不留走道，球才不會滾進去出不來
+    R = 2.5
+    yard = shapely.union_all([rect(-1.8, 21.0, 1.8, 24.0), Polygon([(-1.8, 21.0), (1.8, 21.0), (2.86, 25.6), (-2.86, 25.6)]), Point(0, P).buffer(R + 0.46, 24)]).buffer(-0.35).buffer(0.35, 6)
+
+    def zy(u, v):
+        """煙火筒是淺淺的碗，滾上去就停在裡面"""
+        u, v = np.asarray(u, float), np.asarray(v, float)
+        return -0.30 * np.clip(1 - (u**2 + (v - P) ** 2) / R**2, 0, 1)
+    h.patch(F.shape(yard), F.height(zy), 'wood', gates=[a.end], edge='stone', grid=0.45, look='clay', tint=coat('#8f8a80', 'clay'))
+    h.drum, h.zy, h.yard = (P, R), zy, yard
+    # 煙火筒後面圍一圈沙包：太大力的球撞上去就掉回筒子裡
+    h.bags = [(q0, q1) for q0, q1 in zip(np.radians(np.arange(-20, 200, 20)), np.radians(np.arange(0, 220, 20)))]
+    for q0, q1 in h.bags:
+        rig.hull(h.solid, np.array([F(r * np.cos(q), P + r * np.sin(q), z) for q in (q0, q1) for r in (R + 0.12, R + 0.5) for z in (-0.3, 0.95)]), 'deep', 24)
     # 雙心石滬
     low = 0.62 - F.o[2]
     C1, C2 = 54.0, 66.4
     one = translate(heart(7.2, 6.2), 0, C1)
     two = translate(heart(5.8, 5.0), 0, C2)
     h.pure = (one, two)
-    body = shapely.union_all([one, two, rect(-1.5, C1 + 1.0, 1.5, C2 - 1.0), Polygon([(-2.6, 45.5), (2.6, 45.5), (4.4, C1 - 1.5), (-4.4, C1 - 1.5)])]).buffer(0.35).buffer(-0.35)
-    cup = (0.0, C2 + 0.8)
+    body = shapely.union_all([one, two, rect(-1.5, C1 + 1.0, 1.5, C2 - 1.0)]).buffer(0.9, 8).buffer(-0.9, 8)          # 心的凹角磨圓，沿著它排的石頭才不會疊在一起
+    cup = (1.5, C2 + 1.4)
 
     def zf(u, v):
         u, v = np.asarray(u, float), np.asarray(v, float)
@@ -295,12 +346,36 @@ def h5(w):
         r2 = 0.024 * (u**2 + (v - cup[1]) ** 2)
         m = smooth(C1 + 4.0, C2 - 3.0, v)
         return low + 0.18 * (1 - m) + r1 * (1 - m) + r2 * m
-    h.patch(F.shape(body), F.height(zf), cup=tuple(F(*cup)[:2]), edge=lambda x, y: 'flush' if F.back(x, y)[1] < 45.9 else 'weir', grid=0.55, fillet=0, ground=False)
-    h.hearts, h.weirs = (C1, C2), zf
+    # 落點是沙灘，接得住從天上掉下來的球
+    # （裡面那塊整個橫過去：沙灘的邊要直直地碰到牆，貼著牆的話接縫會被當成牆）
+    sands = [translate(egg(3.6, 3.2), 0, C1 - 0.6).intersection(body), Point(0, C2 - 7.1).buffer(6.0, 24).intersection(rect(-6.0, C2 - 4.9, 6.0, C2)).intersection(body)]
+    turf = body.difference(shapely.union_all(sands))
+    rim = body.boundary
+    side = lambda x, y: 'weir' if rim.distance(Point(*[float(q) for q in F.back(x, y)])) < 0.06 else 'bare'
+    for q in getattr(turf, 'geoms', [turf]):        # 沙灘把草皮切成裡外兩塊
+        h.patch(F.shape(q), F.height(zf), cup=tuple(F(*cup)[:2]) if q.contains(Point(*cup)) else None, edge=side, grid=0.55, fillet=0, ground=False)
+    for q in sands:
+        h.patch(F.shape(q), F.height(zf), 'deep', edge=side, grid=0.55, fillet=0, ground=False)
+    h.hearts, h.weirs, h.sands = (C1, C2), zf, sands
     isle(F.shape(shapely.union_all([translate(egg(11.0, 10.5, k=0.08), 0, C1 + 0.5), translate(egg(10.0, 9.0, k=0.08), 0, C2 + 0.5)])), -0.78, 3.0, 0.10)
-    mids = [F(0, q, float(np.interp(q, v, z)) + 0.05) for q in np.linspace(8, A1, 9)]
-    h.guide = [h.tee, F(0, 4), *mids, F(0, 37.4, 0.05), F(0, 40.8, 0.95), F(0, 44.5, 1.5), F(0, 48.5, 0.6), F(0, C1 - 1, low + 0.4), F(0, C1 + 5, low + 0.3), F(*cup, low)]
-    h.fly = [F(1.6, -4.8, 2.6), F(-7, 14, 7.6), F(8, 32, 6.4), F(9, 48, 5.0), F(5.5, C2 - 4, 2.0)]
+
+    def throw(x, y, to, up):
+        """從 (x, y) 往上丟，剛好落在 (0, to)"""
+        t = (up + np.sqrt(up * up - 2 * 10.4 * (float(zf(0, to)) - float(zy(x, y)) - 0.1))) / 10.4
+        return tuple(F.way((0 - x) / t, (to - y) / t, up))
+    h.cue('fuse', F(0, 2.6, 0.4), (2.0, 0.4, 0.8), F.yaw, least=0.4, fx='fuse', size=BURN)
+    drum = dict(at=F(0, P, 0.2), half=(R - 0.15, R - 0.15, 0.7), shape='cylinder')
+    HIGH, NEAR = 21.0, 14.5       # 大的飛二十幾公尺高，小的飛一半高
+    h.sky = 30.0
+    h.zones.append(dict(kind='launch', **drum, exit=throw(0, P, C2 - 3.2, HIGH), cue='fuse', when='only', since=BURN, until=BURN + 0.12))
+    h.cue('mini', drum['at'], (R - 0.5, R - 0.5, 0.6), shape='cylinder', least=0.1, fx='mini', size=3, hush=('fuse', BURN + 0.2))
+    h.zones.append(dict(kind='launch', **drum, exit=throw(0, P, C1 - 0.8, NEAR), cue='mini', when='only', since=3.0, until=3.12))
+    # 落在石滬的淺水裡，水把衝勁擋下來（只有煙火剛飛到的那幾秒）
+    for at, cue, t in ((C2 - 1.6, 'fuse', BURN + 2 * HIGH / 10.4), (C1 + 1.4, 'mini', 3.0 + 2 * NEAR / 10.4)):
+        h.zones.append(dict(kind='push', shape='box', at=F(0, at, low + 0.6), half=(4.6, 3.6, 0.9), yaw=F.yaw, push=tuple(F.way(0, -30.0, 0)), limit=0.05, cue=cue, when='only', since=t - 0.5, until=t + 1.6))
+    arc = [F(0, P + (C1 - 1.0 - P) * k, 10.0 * 4 * k * (1 - k)) for k in (0.2, 0.4, 0.6, 0.8)]
+    h.guide = [h.tee, F(0, 5), F(0, 11, 0.42), F(0, 17), F(0, 21), F(0, P, -0.28), *arc, F(0, C1 - 1.0, float(zf(0, C1 - 1.0)) + 0.1), F(0, C1 + 5.0, float(zf(0, C1 + 5.0)) + 0.1), F(0, C2 - 3.0, float(zf(0, C2 - 3.0)) + 0.1), F(*cup, low)]
+    h.fly = [F(1.6, -4.8, 2.6), F(-5.0, 10, 3.2), F(7.0, 22, 3.6), F(9, 44, 7.0), F(5.5, C2 - 4, 2.0)]
     sign_at(h, F(-2.8, 1.5), 0.3)
     return h
 
@@ -309,16 +384,7 @@ HOLES = [h1, h2, h3, h4, h5]
 
 
 # ── 佈景 ──
-WARM, COOL = (1.0, 0.66, 0.34), (0.22, 0.72, 1.0)
-
-
-def rim_of(F, shape, zf, out=0.30, n=96):
-    """一塊果嶺外緣的一圈點（世界座標、逆時針）：岩石、龜殼從這裡往外長"""
-    r = shapely.geometry.polygon.orient(shape.buffer(out)).exterior
-    q = np.array([r.interpolate(i / n, normalized=True).coords[0] for i in range(n)])
-    e = np.array([shape.exterior.interpolate(shape.exterior.project(Point(*c))).coords[0] for c in q])
-    z = np.asarray(zf(e[:, 0], e[:, 1]), float) * np.ones(n)
-    return np.array([F(u, v, h) for (u, v), h in zip(q, z)])
+WARM = (1.0, 0.66, 0.34)
 
 
 def on(w, F, u, v, dz=0.0):
@@ -366,89 +432,128 @@ def foam(hole, path, out, up, ring, high, thick, skirt, **k):
     swept(look, path, out, up * smooth(0.60, 0.25, lean)[:, None], ring, high, thick, skirt, **k)
 
 
-def swell(edge, way, base, k, out, seed=0, low=-0.12):
-    """水面從球道的邊緣斜斜滑進海裡。`way`：每一點往外的方向，`k`：每一點伸多遠（0～1）"""
-    s = np.linspace(0, 1, 9)
-    n = len(edge)
-    d = out * np.asarray(k)[:, None] * s
-    top = edge[:, 2:3]
-    z = low + (top - low) * (1 - s) ** 1.55
-    p = np.dstack([edge[:, :1] + way[:, :1] * d, edge[:, 1:2] + way[:, 1:2] * d, z])
-    p[..., 2] += 0.09 * kit.N0(p.reshape(-1, 3) * 0.7 + seed, 1, 3).reshape(n, 9) * np.sin(np.pi * s)
-    g = m.up_side(surface(p, 'gloss'))
-    q = np.tile(s, n)
-    c0, c1, c2 = coat('#c9f2ff', 'gloss'), coat('#3fb2dc', 'gloss'), coat('#14507f', 'gloss')
-    a, b = smooth(0.0, 0.30, q + 0.12 * kit.N0(g.p * 1.2, 1, 2))[:, None], smooth(0.25, 0.85, q)[:, None]
-    g.tint = (c0 * (1 - a) + c1 * a) * (1 - b) + c2 * b
-    f = smooth(0.30, 0.52, kit.N0(g.p * [1.0, 1.0, 2.2] + 5, 1, 3))[:, None] * (1 - b) * 0.6
-    g.tint = g.tint * (1 - f) + c0 * f
-    return g.on_vertices()
-
-
 # ── 10 ──
+WAVE = 5.2          # 會分開的那片海往兩邊各多寬
+
+
+def seas(w):
+    """會分開的海（第 10 洞）：平平的兩片，中間淡淡的幾點泡沫；遊戲的著色器照機關的時間把它們往兩邊推高、露出海底。
+    水面的第二層材質用不到，借來當編號：2、3 是第一段的左邊、右邊，4、5 是第二段"""
+    k = 2
+    for i, h in enumerate(w.holes):
+        for F, name, v0, v1, t in getattr(h, 'tides', ()):
+            a, b = v0 - 1.4, v1 + 1.4
+            v = np.linspace(a, b, int((b - a) / 0.28) + 1)
+            for side in (-1, 1):
+                u = side * WAVE * np.linspace(0, 1, 31) ** 1.15
+                U, V_ = np.meshgrid(u, v)
+                p = np.array([F(q, r, -F.o[2] + 0.004) for q, r in zip(U.ravel(), V_.ravel())]).reshape(*U.shape, 3)          # 比旁邊的海高一點點：剛好一樣高的話，邊上會被海面自己擋住光
+                g = m.up_side(surface(p, 'water', np.full((U.size, 2), 0.5)))
+                g.tint, g.mix, _ = w.sea_shade(p[..., 0], p[..., 1])
+                ends = smooth(0, 2.0, V_ - a) * smooth(0, 2.0, b - V_)
+                g.mix = np.maximum(g.mix, (0.20 * np.exp(-(U / 0.30) ** 2) * ends).ravel())
+                g.layer2[:], g.film[:] = k, 1
+                w.add(g.on_vertices())
+                k += 1
+            w.marks.append(dict(kind='sea', at=F(0, a, -F.o[2] + 0.004), face=F.way(0, 1), hole=i, size=b - a, clock=[t['rise'], t['stay'], t['back']]))
+
+
+def gaps(w):
+    """海面上要空出來的地方"""
+    return [F.shape(rect(-WAVE + 0.04, v0 - 1.36, WAVE - 0.04, v1 + 1.36)) for h in w.holes for F, _, v0, v1, _ in getattr(h, 'tides', ())] + [h.F.shape(h.pond.buffer(1.35)) for h in w.holes if hasattr(h, 'pond')]
+
+
 def dress1(w, h):
-    F, J = h.F, h.J
-    top, bowl = h.vase_top
-    shell, back, G = h.shell
+    """奎壁山：黑色的玄武岩柱、咾咕石的矮牆；海底躺著海星、海膽和海草"""
+    F, J, G = h.F, h.J, h.G
+    a, b, c, d = h.beds
+    rng = np.random.default_rng(10)
+    # 貼在路上的海星（不要畫水窪：一灘一灘深色的橢圓，看起來像洞）
+    for st in (a, b, c, d):
+        piece = piece_of(h, st)
+        for i in range(5):
+            q = st.rings[int(rng.integers(3, len(st.rings) - 3))]
+            t = rng.uniform(0.08, 0.92)
+            q = q[0] * (1 - t) + q[-1] * t
+            if q[2] > -0.10:
+                continue
+            r, t0 = rng.uniform(0.10, 0.17), rng.uniform(0, 6)
+            star = Polygon([(q[0] + r * (1 if j % 2 == 0 else 0.42) * np.cos(t0 + j * np.pi / 5), q[1] + r * (1 if j % 2 == 0 else 0.42) * np.sin(t0 + j * np.pi / 5)) for j in range(10)]).buffer(0.012)
+            h.show.append(stencil(piece, star, ('#e2703a', '#d8503f', '#7f8fb8', '#e8a13a')[int(rng.integers(4))], 'clay', 0.008))
 
     def make():
-        # 花瓶岩
-        rim = rim_of(J, top, bowl, 0.10)
-        u, v = J.back(rim[:, 0], rim[:, 1])
-        rim[:, 2] -= 0.45 * smooth(2.3, 1.7, np.abs(u)) * (v > 4.0)     # 岩石不能從出口的木台冒出來
-        w.add(m.vase(rim, seed=3))
-        for i, (a, r, k) in enumerate(((1.9, 6.2, 'hib'), (2.5, 6.3, 'leaf'), (3.9, 6.3, 'leaf'), (-1.15, 6.2, 'hib'), (-0.75, 6.4, 'leaf'), (2.2, 6.6, 'leaf'), (-0.95, 6.7, 'leaf'))):
-            u, v = r * np.cos(a), r * np.sin(a)
-            z = float(bowl(u * 0.92, v * 0.92)) - 0.15
-            g = pirate.hibiscus(0.8, i, '#e0486a') if k == 'hib' else pirate.bigleaf(0.8, i, '#6fae42', 8, 0.25)
-            w.add(g.on_vertices().put(J(u, v, z), i * 1.3))
-        for v in (6.7, 8.1):
-            rig.piles(w, [J(u, v)[:2] for u in (-1.30, 1.30)], J.o[2] + float(bowl(0, 5.6)) + 0.58 * ((v - 5.6) / 2.8) ** 2 - 0.10, 0.10, '#a08868')
-        rig.piles(w, [F(u, v)[:2] for v in (14.4, 16.0) for u in (-1.45, 1.45)], F.o[2] - 0.72, 0.12, '#a08868')
-        # 大海龜：頭朝著發球台那邊，不會撞到跳台
-        w.add(m.scutes(rim_of(J, shell, back)))
-        lean = np.radians(62)
-        T = Frame(*J(0, G)[:2], 0.0, J.yaw - lean)
-        turned = lambda u, v: (u * np.cos(lean) + v * np.sin(lean), v * np.cos(lean) - u * np.sin(lean) + G)
-        w.add(m.lay_lines(T, rotate(translate(shell, 0, -G), np.degrees(lean), origin=(0, 0)).buffer(-0.35), lambda u, v: back(*turned(np.asarray(u), np.asarray(v))) + J.o[2]))
-        neck = T(0, -6.3, 0.62)
-        s = lane.Solid()
-        head = m.turtle_head().turn(-0.10, 0).scale(1.12)
-        rig.hull(s, head.p[head.p[:, 1] < 0.4] @ kit.rot(T.yaw).T + neck, 'rail', 90)
-        h.movers.append(dict(kind='swing', axis=(0, 0, 1), origin=neck, period=9.0, phase=0.0, amount=0.16, solid=rig.pack(s), show=[head.put(neck, T.yaw)], light=T(0, -9.0, 3.4)))
-        for k, (u, v, yaw, long, wide, amount, ph) in enumerate(((6.0, -3.4, 0.10, 5.0, 1.5, 0.20, 0.0), (-6.0, -3.4, -0.10, 5.0, 1.5, 0.20, 0.5), (4.9, 4.6, 0.72, 2.7, 1.1, 0.12, 0.3), (-4.9, 4.6, -0.72, 2.7, 1.1, 0.12, 0.8))):
-            side = 1 if u > 0 else -1
-            o = T(u, v, 0.42)
-            part = m.flipper(long, wide, k, side).put(o, T.yaw + yaw)
-            show_only(h, part, o, T(u * 1.35, v + 1.0, 2.2), kind='swing', axis=tuple(T.way(0, 1)), amount=amount * side, period=4.6, phase=ph)
-        w.add(m.ball((0, 0, 0), 0.5, m.SKIN).put((0, 0, 0)).on_vertices().put(T(0, 7.6, 0.15)))
-        # 小海龜
-        for i, (u, v, r, T, k) in enumerate(((7.5, 12.0, 2.2, 21, 1.1), (-7.0, 21.0, 2.6, 25, 0.95), (6.0, 27.5, 2.0, 19, 0.8), (-6.5, 33.0, 2.4, 23, 1.0))):
-            c = F(u, v)
-            q = np.linspace(0, 2 * np.pi, 41)[:-1] * (1 if i % 2 else -1)
-            path = np.column_stack([c[0] + r * 1.5 * np.cos(q), c[1] + r * np.sin(q), 0.02 + 0.05 * np.sin(q * 5)])
-            show_only(h, m.turtle(i, k).turn(np.pi / 2), (0, 0, 0), [V(c[0], c[1], 1.6)], kind='track', track=path, period=float(T), phase=0.27 * i)
-        # 發球台：衝浪小店、陽傘、椰子樹
-        hut = pirate.hut(3.6, 2.8, 1.9, 0.35, 4, '#5aa7a0', '小琉球', porch=0.9)
-        stand(w, F, whole(hut), -5.6, 3.6, -1.25, 1.0, 0.0, 3.0)
-        stand(w, F, taiwan_models.parasol('#e8623a', 0.95), 4.6, 2.6, 0.6, 1.1, 0.0, 1.2)
-        for i, c in enumerate(('#e8623a', '#f3c23a', '#3aa6b8')):
-            stand(w, F, board(c, i), 3.5 + 0.42 * i, 6.4, 0.25 * i, 1.0, -0.05)
-        w.add(whole(pirate.rowboat(3.4, 0.9, 3, '#d9583a')).put(on(w, F, 9.6, 6.5, 0.05), F.yaw + 0.9))
-        a, b, c, d = F(-2.9, -1.6, 2.5), F(-3.0, 4.6, 2.5), F(-3.0, 9.8, 2.0), F(3.0, 9.8, 2.0)
-        string(w, [a, b, c], 9, 0.45)
-        string(w, [F(3.0, -1.6, 2.5), F(3.0, 4.6, 2.5), d], 9, 0.45)
-        w.lamps.append((F(-4.4, 3.4, 1.7), WARM, 40, 0.3))
-        for i in range(16):
-            u, v = np.random.default_rng(i).uniform((-9, -6), (9, 34))
-            p = F(u, v)
-            z = float(w.height(p[0], p[1]))
-            if -1.4 < z < -0.25:
-                w.add(pirate.coral(0.55, ('#e0584a', '#e8a13a', '#c85aa0')[i % 3], i).on_vertices().put((p[0], p[1], z), i))
-        w.lamps += [(J(0, G, -1.0), (0.75, 0.9, 1.0), 60, 1.2), (J(0, 1.0, 1.6), (0.75, 0.9, 1.0), 50, 1.2)]
+        # 海底兩邊：海草、海星、海膽、貝殼、小螃蟹
+        for st in (a, b, c, d):
+            for side in (0, -1):
+                line = st.rings[:, side]
+                out = unit((line - st.rings[:, -1 - side]) * [1, 1, 0])
+                for i in range(1, len(line) - 1):
+                    if line[i, 2] > -0.10:
+                        continue
+                    for _ in range(2):
+                        k = rng.random()
+                        p = line[i] + out[i] * (0.17 + rng.uniform(-0.10, 0.10)) + rng.normal(0, 0.10, 3) * [1, 1, 0] + Z * 0.27
+                        g = (m.weed(int(rng.integers(40)), 0.55, ('#6f7a2a', '#8a3f3a', '#4f7a3a')[int(rng.integers(3))]) if k < 0.42 else pirate.starfish(0.13, ('#e2703a', '#c8503f', '#7f8fb8')[int(rng.integers(3))], i) if k < 0.58
+                             else m.urchin(0.10, i) if k < 0.70 else pirate.shell(0.09, '#f2d9c4', i) if k < 0.82 else pirate.coral(0.17, ('#e0584a', '#e8a13a', '#c85aa0')[i % 3], i).move(0, 0, -0.06) if k < 0.94 else None)
+                        if g is not None:
+                            w.add(g.put(p, rng.uniform(0, 6)))
+        # 路的兩邊插著竹竿，頂上是玻璃浮球燈：看得出海底下的路往哪裡走
+        for L, rows in ((F, ((-1, 7.2), (1, 10.2), (-1, 13.2), (1, 16.2), (-1, 18.8))), (J, ((1, 5.8), (-1, 8.8), (1, 11.8), (-1, 14.8), (1, 17.8)))):
+            for i, (s, v) in enumerate(rows):
+                p = L(s * 2.42, v)
+                g, at = m.float_lamp(2.15, i + int(v), ('#ffcf7a', '#8fdcff')[i % 2])
+                yaw = L.yaw + (np.pi if s > 0 else 0)
+                o = V(p[0], p[1], 0.0)
+                w.add(g.put(o, yaw))
+                w.lamps.append((o + kit.rot(yaw) @ at, ((1.0, 0.72, 0.40), (0.50, 0.82, 1.0))[i % 2], 46, 0.16))
+        # 礁石後面的岩壁：一根一根的玄武岩柱，靠球道的最齊、往海的那一邊越來越矮
+        dish = J.shape(egg(4.3, 3.9, k=0.05))
+        lanes = shapely.union_all([Polygon(np.vstack([st.rings[:, 0, :2], st.rings[::-1, -1, :2]])).buffer(0.62) for st in (b, c)])
+        wall = shapely.union_all([Polygon([p0, p1, p1 + o * 4.6, p0 + o * 4.6]).buffer(0.03) for p0, p1, o in h.crag]).difference(dish.buffer(0.02)).difference(lanes)
+        for q in getattr(wall, 'geoms', [wall]):
+            at = m.comb(q, 0.22)
+            if len(at):
+                e = shapely.distance(shapely.points(at), dish)
+                n = kit.N0(np.column_stack([at, 0 * e]), 0.45, 2)
+                w.add(m.columns(at, J.o[2] + np.where(e < 0.5, 2.02 + 0.5 * np.abs(n), 2.55 - 0.95 * (e - 0.6) + 1.1 * n), 0.22, -1.4, 3))
+        # 發球台的小山、對面的岩壁
+        hill = F.shape(translate(egg(2.6, 1.7, k=0.08), -6.2, -3.4))
+        at = m.comb(hill, 0.30)
+        e = shapely.distance(shapely.points(at), hill.boundary)
+        w.add(m.columns(at, w.height(at[:, 0], at[:, 1]) + 0.5 + 1.5 * e + 0.5 * kit.N0(np.column_stack([at, 0 * e]), 0.5, 2), 0.30, -0.4, 5))
+        cliff = J.shape(translate(rotate(egg(5.2, 1.5, k=0.05), 6), 0.4, G + 8.4))
+        at = m.comb(cliff, 0.32)
+        u, v = J.back(at[:, 0], at[:, 1])
+        w.add(m.columns(at, w.height(at[:, 0], at[:, 1]) + 2.5 + 0.45 * (v - G - 7.0) + 0.7 * kit.N0(np.column_stack([at, 0 * u]), 0.35, 2) - 0.10 * (u - 0.4) ** 2, 0.32, -0.4, 8))
+        for i in range(26):                      # 掉在水邊的斷柱
+            q, r = rng.uniform(0, 6.28), rng.uniform(5.2, 7.6)
+            p = J(np.cos(q) * r, np.sin(q) * r)
+            if not w.lanes.buffer(0.7).contains(Point(p[0], p[1])) and not any(s_.contains(Point(p[0], p[1])) for s_ in gaps(w)):
+                w.add(m.columns(np.zeros((1, 2)), 0.5, 0.24, -0.5, i).turn(rng.uniform(0.6, 1.5), 0).put((p[0], p[1], max(float(w.height(p[0], p[1])), -0.35) + 0.1), rng.uniform(0, 6)))
+        # 發球台：潮汐時刻表、舢舨、仙人掌冰
+        stand(w, F, m.tide_board(), 3.1, 2.3, -0.42, 1.0, 0.0, 0.9)
+        stand(w, F, stall('#c8286a', '仙人掌冰', 3), -5.2, 1.6, -1.0, 1.15, 0.02, 1.2)
+        stand(w, F, taiwan_models.parasol('#e8623a', 0.95), 5.2, -0.6, 0.6, 1.1, 0.0, 1.2)
+        for i, (u, v, yaw) in enumerate(((5.6, 3.4, 0.7), (-4.4, 5.0, 2.4))):
+            stand(w, F, m.skiff(('#2f6fa8', '#2f8a6a')[i], i), u, v, yaw, 1.0, 0.04, 1.6)
+        string(w, [F(-2.7, -1.8, 2.4), F(-2.9, 3.6, 2.3)], 8, 0.45), string(w, [F(2.7, -1.8, 2.4), F(2.9, 3.6, 2.3)], 8, 0.45)
+        w.lamps += [(F(-4.6, 1.9, 1.5), WARM, 34, 0.3), (F(3.0, 1.4, 1.5), WARM, 26, 0.3), (J(0, 0.6, 2.4), (0.80, 0.90, 1.0), 60, 1.2), (J(0, G, 3.0), (0.85, 0.92, 1.0), 70, 1.2)]
+        # 對面的島：石頭砌的古厝、菜宅
+        for part, u, v, yaw in ((m.minnan(4.0, 2.8, 1.8, 6), -7.4, G + 1.2, -1.25), (m.minnan(3.6, 2.6, 1.7, 9, coarse=True), 8.0, G + 2.2, 1.3)):
+            stand(w, J, part, u, v, yaw, 1.0, 0.0, 2.6)
+        for i, pts in enumerate(([(-5.2, G + 6.8), (-7.6, G + 6.4), (-8.6, G + 4.4)], [(6.0, G + 6.4), (8.0, G + 6.6), (9.2, G + 5.0)])):
+            line = spline(np.array([J(u, v) for u, v in pts]), step=0.3)
+            line[:, 2] = w.height(line[:, 0], line[:, 1])
+            w.add(m.coral_wall(line, i))
+        w.lamps += [(J(-5.2, G + 0.6, 1.2), WARM, 40, 0.3), (J(5.8, G + 1.6, 1.2), WARM, 40, 0.3)]
+        string(w, [J(-5.4, G - 3.4, 1.8), J(-5.8, G + 2.6, 1.9), J(-3.0, G + 6.4, 2.0)], 9, 0.45), string(w, [J(5.4, G - 3.0, 1.8), J(5.9, G + 3.0, 1.9), J(3.4, G + 6.4, 2.0)], 9, 0.45)
+        for i, (u, v) in enumerate(((-3.6, -1.0), (3.6, 4.4), (-3.2, 4.0), (4.2, -2.4), (-7.0, 1.0), (7.4, 1.4))):
+            stand(w, F, m.cactus(i, 1.25), u, v, i * 1.3, 1.0, -0.02, 0.4)
+        for i, (u, v) in enumerate(((-4.6, G + 5.6), (4.8, G + 5.4), (-6.2, G - 2.2), (6.4, G - 2.0), (2.2, G + 7.0), (-2.4, G + 7.0))):
+            stand(w, J, m.cactus(i + 7, 1.3), u, v, i * 1.7, 1.0, -0.02, 0.4)
     w.later.append(make)
-    grow(w, F, [('palm0', -4.2, -2.2, 1.0), ('palm1', 5.0, -1.2, 0.95), ('palm0', 6.4, 5.2, 0.9), ('palm1', -8.0, 6.6, 1.0), ('palm0', -4.4, 8.4, 0.85), ('palm1', 4.8, 9.4, 0.8), ('palm0', -8.6, 0.6, 1.1), ('palm1', 1.8, -5.6, 1.0), ('palm0', -2.6, -6.0, 0.9)])
-    grow(w, F, [('bush0', 3.2, 1.6, 0.9), ('hib', -3.4, 6.6, 1.0), ('hib', 3.0, 4.6, 0.9), ('bush1', 2.9, 11.8, 0.9), ('bush0', -2.9, 12.2, 1.0), ('hib', 5.6, 7.6, 1.1), ('bush1', -6.8, 8.4, 1.2), ('bush0', 7.6, 2.0, 1.2), ('hib', -5.6, -3.4, 1.0), ('bush1', 3.4, -3.6, 1.0)])
+    grow(w, F, [('bush0', 4.6, -3.6, 1.0), ('bush1', -3.4, -4.6, 1.0), ('leaf', -7.8, 2.6, 1.0), ('leaf', 7.2, -2.6, 1.0), ('palm0', 7.4, -4.2, 0.9), ('palm1', -8.4, 0.2, 1.0)])
+    grow(w, J, [('palm0', -9.2, G - 1.6, 1.0), ('palm1', 9.4, G - 0.8, 0.95), ('bush0', -5.4, G - 4.0, 0.9), ('bush1', 5.6, G - 4.4, 0.9)])
 
 
 def board(color, seed=0):
@@ -462,109 +567,147 @@ def board(color, seed=0):
 
 
 # ── 11 ──
-def dugout(F, st, prow, stern, under=np.inf):
-    """照著球道的邊做拼板舟的外殼（局部座標）。`under`：船底至少這麼低（浮在海上的要吃水，船殼也才不會切進球道）"""
-    a, b = st.rings[:, 0], st.rings[:, -1]
-    (u0, v0), (u1, v1) = F.back(a[:, 0], a[:, 1]), F.back(b[:, 0], b[:, 1])
-    mid = st.rings[:, st.rings.shape[1] // 2, 2] - F.o[2]
-    top = np.maximum(a[:, 2], b[:, 2]) - F.o[2] + 0.16
-    return m.tatala((v0 + v1) / 2, np.abs(u1 - u0) / 2 + 0.17, top, np.minimum(np.minimum(mid - 0.42, top - 0.75), under), prow, stern, lid=mid[-1] - 0.05)
-
-
 def dress2(w, h):
-    F = h.F
-    one, two = h.boats
+    """綠島：碼頭外面是一圈珊瑚礁圍起來的潟湖，水面在遊戲裡畫（看得到底），海底有大硨磲貝、魚群、海馬郵筒"""
+    F, S, C, low = h.F, h.shell_, h.C, DEEP - h.F.o[2]
+    rng = np.random.default_rng(11)
+    # 水面
+    w.marks.append(dict(kind='lagoon', at=F(0, C, -F.o[2]), face=F.way(0, 1), hole=1, size=13.6 + 1.3, reach=8.4 + 1.3))
+    # 岩壁和珊瑚：碰得到的都有碰撞
+    ring = np.array(shapely.geometry.polygon.orient(h.pond.buffer(0.02)).exterior.segmentize(0.42).coords)[:-1]
+    w.add(m.grotto(ring, low, -F.o[2] + 0.10, 4).put(F.o, F.yaw))
+    for i, (u0, u1, high) in enumerate(h.wall_):
+        w.add(m.reef(u0, u1, high, i + 1).put(F(0, h.reef, low), F.yaw))
+    kinds = (lambda i, s: m.branch(i, s * 1.5, ('#e0584a', '#e8a13a', '#c85aa0', '#6f8ae0')[i % 4]), lambda i, s: m.brain(i, s, ('#c9a23a', '#5fa88a', '#b8708a')[i % 3]), lambda i, s: m.table_coral(i, s * 1.25, ('#8a6ad0', '#c98a4a', '#5f9ec0')[i % 3]),
+             lambda i, s: m.tube_sponge(i, s, ('#e8b23a', '#d86a4a', '#a06ad0')[i % 3]), lambda i, s: m.sea_fan(i, s * 2.6, ('#b8408a', '#e07a3a', '#c8a03a')[i % 3]), lambda i, s: m.anemone(i, s * 1.15, '#d8b08a', ('#e86aa8', '#7fe0c0', '#c89aff')[i % 3]))
+    n = 34
+    for i in range(n):
+        a = (i + rng.uniform(-0.3, 0.3)) * 2 * np.pi / n
+        r = rng.uniform(0.935, 0.975)
+        u, v = 8.4 * r * np.cos(a), C + 13.6 * r * np.sin(a)
+        if abs(v - h.reef) < 0.9 and u < 3.4 or np.hypot(u - h.post[0], v - h.post[1]) < 1.3:
+            continue
+        s = rng.uniform(0.32, 0.55)
+        z = float(h.bed_(u, v))
+        k = int(rng.integers(6))
+        turn = np.arctan2(v - C, u) + np.pi / 2 if k == 4 else rng.uniform(0, 6)
+        w.add(kinds[k](i, s).put(F(u, v, z - 0.03), F.yaw + turn))
+        c = F(u, v)
+        rig.prism(h.solid, np.array([(c[0] + s * 0.6 * np.cos(q), c[1] + s * 0.6 * np.sin(q)) for q in np.arange(8) * np.pi / 4]), F.o[2] + z - 0.3, F.o[2] + z + s * 0.9, 'rough')
+        w.sunken += [(f'kelp{int(rng.integers(2))}', *F(u + rng.normal(0, 0.45), v + rng.normal(0, 0.45))[:2], F.o[2] + z - 0.05, rng.uniform(0, 6), rng.uniform(0.7, 1.15)) for _ in range(2)]
+    # 大硨磲貝：上面那片平常張開，球滾進去就蓋下來，再猛然打開把球吐出去
+    w.add(m.clam().put(S(0, 0, 0.10), S.yaw))
+    b = m.ball((0, 0, 0), 0.20, '#fff1e2', 'gloss', 2)
+    w.add(b.on_vertices().put(S(0, 0.82, 0.34)))
+    hinge = S(0, 1.22, 0.26)
+    react(h, 'pearl', ghost(), [m.clam(True).turn(-1.02, 0).put(hinge, S.yaw)], hinge, S(0, -0.6, 1.2), kind='swing', axis=tuple(S.way(1, 0)), amount=0.92, rise=0.50, stay=0.38, back=0.12)
+    w.marks.append(dict(kind='clam', at=S(0, 0, 0.5), face=S.way(0, -1), hole=1, size=1.4))
+    # 海馬郵筒
+    w.add(m.seahorse().put(F(*h.post, low), F.yaw - 0.95))
+    # 魚：繞著圈子游，尾巴會擺
+    for i, (kind, n, u, v, a, b_, z, T, turn, wide) in enumerate((('clown', 6, -4.2, C - 6.4, 1.7, 2.1, 0.75, 17, 1, (0.6, 0.45, 0.22)), ('tang', 9, 1.2, C - 1.5, 4.6, 6.8, 2.6, 31, -1, (1.3, 0.8, 0.5)), ('angel', 5, 3.4, C + 5.2, 2.2, 3.4, 1.5, 21, 1, (0.8, 0.5, 0.35)),
+                                                                       ('major', 11, -1.6, C + 5.6, 3.6, 4.0, 2.35, 24, -1, (1.2, 0.7, 0.45)), ('pink', 14, 0.4, C + 1.0, 5.4, 9.2, 3.3, 38, 1, (1.4, 0.9, 0.5)), ('tang', 4, 4.6, C - 7.0, 1.5, 2.6, 1.1, 15, -1, (0.6, 0.4, 0.3)))):
+        q = np.linspace(0, 2 * np.pi, 49)[:-1] * turn
+        path = np.array([F(u + a * np.cos(e), v + b_ * np.sin(e), low + z + 0.22 * np.sin(e * 3)) for e in q])
+        show_only(h, m.shoal(kind, n, i, wide, 1.25).turn(np.pi / 2), (0, 0, 0), [F(u, v, low + z)], kind='track', track=path, period=float(T), phase=0.17 * i)
+        w.marks.append(dict(kind='swim', at=F(u, v, low + z), hole=1, mover=len(h.movers) - 1))
+    q = np.linspace(0, 2 * np.pi, 49)[:-1]
+    path = np.array([F(5.0 * np.cos(e) + 0.6, C + 8.6 * np.sin(e), low + 3.6 + 0.35 * np.sin(2 * e)) for e in q])
+    show_only(h, m.turtle(3, 1.5).turn(np.pi / 2), (0, 0, 0), [F(0, C, low + 3.6)], kind='track', track=path, period=52.0, phase=0.4)
 
     def make():
-        e = float(one.rings[-1, 0, 2]) - F.o[2]
-        w.add(dugout(F, one, (20.4, e + 0.42), None).put(F.o, F.yaw))
-        q = two.rings[0]
-        w.add(dugout(F, two, None, (20.7, float(q[0, 2]) - F.o[2] + 0.62), -F.o[2] - 0.32).put(F.o, F.yaw))
-        # 會載著球跳的大飛魚
-        long, gape = 5.0, 0.2
-        reach = 0.455 * long
-        o = F(0, h.mouth_v + reach, h.mouth_z)
-        fish = m.flyfish(long, gape, 0.9, 2)
-        h.movers.append(dict(kind='slide', axis=(0, 0, 1), origin=o, **{'from': (0, 0, 0)}, to=(0, 0, 0.06), period=3.6, phase=0.0, hold=0.02, solid=tiny(o), show=[fish.put(o, F.yaw + np.pi)], light=o + Z * 1.9))
-        w.marks.append(dict(kind='flyfish', at=o, hole=1, mover=len(h.movers) - 1, zone=len(h.zones) - 1, face=F.way(0, -1), size=reach))
-        # 一群一群跳出水面的飛魚：繞著水底下的軸轉，只有一段路在水面上
-        small = m.flyfish(1.0)
-        for i, (u, v, yaw, r, T, ph) in enumerate(((5.6, 24.0, 0.15, 2.7, 5.2, 0.0), (6.4, 25.2, 0.15, 2.5, 5.2, 0.07), (5.0, 26.6, 0.2, 2.6, 5.2, 0.15), (-5.8, 30.0, -0.2, 2.8, 5.8, 0.5), (-6.8, 31.2, -0.2, 2.5, 5.8, 0.58), (5.2, 50.0, 0.1, 3.0, 5.0, 0.2), (6.3, 51.5, 0.1, 2.7, 5.0, 0.28), (4.4, 52.6, 0.1, 2.6, 5.0, 0.36), (-5.2, 57.0, -0.1, 3.0, 5.4, 0.7), (-6.2, 58.4, -0.1, 2.7, 5.4, 0.78))):
-            B = Frame(*F(u, v)[:2], -1.45, F.yaw + yaw)
-            show_only(h, small.put(B(0, 0, r), B.yaw), B.o, [B(0, 0, r + 1.0)], kind='spin', axis=tuple(-B.way(1, 0)), period=T, phase=ph)
-        # 發球的小島：曬飛魚、涼亭、停在沙灘上的船
-        for u, v, yaw in ((-5.4, 2.0, 0.5), (-5.0, 6.0, 0.1), (5.6, 1.4, -0.3)):
-            stand(w, F, m.fish_rack(9, 3.0, int(v)), u, v, yaw + np.pi / 2, 1.0, 0.0, 1.6)
-        hut = pirate.hut(3.4, 2.8, 1.7, 0.75, 9, '#8a5a3c', None, porch=0.8)
-        stand(w, F, whole(hut), 6.6, -3.6, 0.9, 1.0, 0.0, 3.0)
-        t = np.linspace(0, 1, 12)
-        canoe = m.tatala(np.linspace(-1.1, 1.1, 12), 0.42 + 0.10 * np.sin(np.pi * t), np.full(12, 0.62), np.full(12, 0.02), (2.3, 1.45), (-2.3, 1.45), 3)
-        for u, v, yaw in ((-8.6, -1.6, 0.4), (-8.0, 4.4, 0.7), (8.6, 4.6, -0.5)):
-            stand(w, F, canoe, u, v, yaw, 1.0, 0.02, 1.4)
-        G = h.G
-        for u, v, yaw in ((-7.6, G - 1.0, 0.1), (-7.2, G + 4.0, -0.4), (7.4, G + 3.0, 0.3)):
-            stand(w, F, m.fish_rack(9, 3.0, int(v) + 3), u, v, yaw + np.pi / 2, 1.0, 0.0, 1.6)
-        hut = pirate.hut(3.8, 3.0, 1.8, 0.8, 5, '#a8432f', '飛魚季', porch=0.9)
-        stand(w, F, whole(hut), 0.6, G + 11.0, 0.0, 1.0, 0.0, 3.2)
-        stand(w, F, canoe, 7.8, G - 3.6, -0.7, 1.0, 0.02, 1.4)
-        string(w, [F(-6.1, G - 4.4, 1.6), F(-6.6, G + 2.0, 1.8), F(-4.2, G + 8.0, 1.9), F(1.6, G + 8.9, 1.9), F(5.6, G + 6.6, 1.8)], 9, 0.5)
-        string(w, [F(-2.8, -2.0, 2.4), F(-2.9, 5.2, 2.4)], 10, 0.5), string(w, [F(2.8, -2.0, 2.4), F(2.9, 5.2, 2.4)], 10, 0.5)
-        w.lamps += [(F(0, G, 3.0), (0.8, 0.9, 1.0), 60, 1.2), (F(0, 31, 2.4), (0.8, 0.9, 1.0), 60, 1.2), (F(0, 12.0, 3.0), (0.8, 0.9, 1.0), 40, 1.0), (F(5.2, -2.6, 1.6), WARM, 40, 0.3), (F(0.4, G + 9.2, 0.6), WARM, 40, 0.3)]
-        rig.puff(w, F(0, h.mouth_v - 0.3, h.mouth_z + 0.2), 'Drop', (0, 0, 0.8), (1.0, 0.4, 0.1), 0.5, 0.10, 0.7, ('#e6fbff', '#bfeaf6'), 1.0, 0.7, 5.0, 7)
+        # 碼頭
+        st = h.pier
+        rig.planks(h, st, base='#c9b08f', seed=2)
+        rig.piles(w, [F(e * 1.58, v)[:2] for v in (2.6, 5.0, 7.45) for e in (-1, 1)], F.o[2] + 0.42, 0.11, '#8f7a63', 6.0)
+        for e in (-1, 1):
+            w.add(pirate.torch(1.5, 3 + e).put(F(e * 1.62, 7.2, 0.30), F.yaw))
+            w.lamps.append((F(e * 1.62, 7.2, 1.95), WARM, 40, 0.2))
+        w.add(m.dive_flag(2.7).put(F(2.6, 3.4, float(w.height(*F(2.6, 3.4)[:2])) - F.o[2]), F.yaw + 0.3))
+        stand(w, F, whole(pirate.hut(3.4, 2.8, 1.8, 0.35, 4, '#4a8fae', '潛水', porch=0.9)), -6.1, 1.9, -1.15, 1.0, 0.0, 2.8)
+        for i in range(5):
+            stand(w, F, m.tank(('#e9b83a', '#c8372b', '#2f6fa8')[i % 3]), -4.0 + 0.02 * i, 0.3 + 0.30 * i, 0.3 * i, 1.0, 0.0)
+        for i, c in enumerate(('#e8623a', '#3aa6b8', '#f3c23a')):
+            stand(w, F, board(c, i), 3.6 + 0.42 * i, 0.4, 0.25 * i, 1.0, -0.05)
+        w.add(whole(pirate.rowboat(3.4, 0.9, 5, '#3f8fae')).put(V(*F(-3.4, 9.4)[:2], -0.16), F.yaw + 1.3))
+        w.lamps += [(F(-4.6, 2.2, 1.7), WARM, 44, 0.3), (F(2.4, -0.6, 2.0), WARM, 26, 0.3)]
+        string(w, [F(-2.4, -1.8, 2.4), F(-2.0, 3.4, 2.3), F(-1.7, 7.0, 2.1)], 8, 0.45), string(w, [F(2.4, -1.8, 2.4), F(2.0, 3.4, 2.3), F(1.7, 7.0, 2.1)], 8, 0.45)
+        # 海底的燈光：貝殼、郵筒、珊瑚各有各的顏色，水裡才不會黑黑一片
+        w.lamps += [(S(0, -0.5, 1.7), (0.45, 0.85, 1.0), 34, 0.5), (F(h.post[0] + 0.9, h.post[1] - 2.2, low + 3.0), (1.0, 0.86, 0.66), 130, 0.4), (F(-5.6, C - 5.4, low + 1.6), (1.0, 0.45, 0.75), 60, 0.5), (F(5.8, C - 4.4, low + 1.6), (0.35, 0.9, 0.85), 60, 0.5),
+                    (F(5.8, C + 5.0, low + 1.8), (0.65, 0.5, 1.0), 70, 0.5), (F(-5.4, C + 5.2, low + 1.8), (0.35, 0.8, 1.0), 60, 0.5), (F(0, C - 3.6, -F.o[2] - 0.3), (0.55, 0.88, 1.0), 260, 1.6), (F(0, C + 6.0, -F.o[2] - 0.3), (0.55, 0.88, 1.0), 260, 1.6), (F(2.6, C + 0.6, low + 2.6), (0.6, 0.9, 1.0), 50, 0.6)]
+        # 一串一串的氣泡
+        for i, (u, v) in enumerate(((-5.0, C - 7.0), (5.4, C - 2.0), (-6.0, C + 3.6), (4.0, C + 8.4), (-2.0, C + 8.8))):
+            rig.puff(w, F(u, v, low + 0.3), 'Drop', (0, 0, 1.05), (0.10, 0.10, 0.05), 0.10, 0.05, 3.6, ('#dffaff', '#bfeef8'), 1.0, 0.75, 0.0, 5, (4.6, 0.19 * i, 0.45))
+        # 圍著潟湖的那圈礁石上：石頭、椰子樹、海鳥歇腳的木樁
+        for i in range(30):
+            a = rng.uniform(0, 2 * np.pi)
+            u, v = (8.4 + rng.uniform(1.0, 2.4)) * np.cos(a), C + (13.6 + rng.uniform(1.0, 2.2)) * np.sin(a)
+            p = F(u, v)
+            if v < 9.5 and abs(u) < 3.4 or float(w.height(p[0], p[1])) < -0.2:
+                continue
+            s = rng.uniform(0.22, 0.55)
+            w.add(kit.rock((s, s * 0.85, s * 0.6), i, 2, 12, tint=V(1.9, 1.62, 1.28) * rng.uniform(0.8, 1.1), snow=0).on_vertices().put((p[0], p[1], float(w.height(p[0], p[1])) + s * 0.15), a))
+        # 綠島燈塔
+        p = F(1.0, C + 25.0)
+        w.add(taiwan_models.lighthouse(6.0).put((p[0], p[1], 0.86), F.yaw))
+        w.lamps.append((V(p[0], p[1], 6.4), (1.0, 0.92, 0.7), 60, 0.3))
     w.later.append(make)
-    G = h.G
-    grow(w, F, [('palm0', -4.4, -3.6, 1.0), ('palm1', 3.6, -4.8, 1.0), ('palm1', -7.6, 7.6, 0.9), ('palm0', 5.2, 6.0, 0.8), ('palm0', 8.4, 0.6, 1.0), ('palm1', 7.6, G + 7.6, 1.0), ('palm0', -5.6, G + 8.6, 1.05), ('palm1', -9.0, G + 1.6, 0.9), ('palm0', 9.4, G + 0.6, 0.95)])
-    grow(w, F, [('leaf', 3.2, 2.4, 0.9), ('leaf', -3.2, 3.6, 0.9), ('leaf', -3.4, -2.0, 1.0), ('bush0', 4.2, 4.2, 1.0), ('leaf', 6.6, G + 4.8, 1.1), ('leaf', -6.6, G + 6.2, 1.1), ('bush1', 6.4, G - 5.0, 1.0), ('bush0', -6.4, G - 4.4, 1.0), ('leaf', 3.6, G + 8.8, 1.0), ('leaf', -2.6, G + 9.4, 1.0)])
-
-
-def tiny(o):
-    """幾乎沒有碰撞的殼，埋在很深的地方"""
-    s = lane.Solid()
-    rig.cube(s, (o[0] - 0.05, o[1] - 0.05, -60.0), (o[0] + 0.05, o[1] + 0.05, -59.9), 'rail')
-    return rig.pack(s)
+    isle(F.shape(translate(egg(5.6, 5.0, k=0.10), 1.0, C + 25.0)), 0.9, 2.6, 0.3)
+    grow(w, F, [('palm0', -7.0, -2.4, 1.0), ('palm1', 6.0, -2.0, 0.95), ('palm0', 5.4, 2.8, 0.9), ('palm1', -2.4, -5.6, 1.0), ('palm0', 2.4, -5.8, 0.9), ('palm1', -10.2, C - 4.0, 0.9), ('palm0', 10.2, C + 3.0, 0.95), ('palm1', -9.6, C + 6.4, 0.85), ('palm0', 6.6, C + 13.2, 0.9), ('palm1', -5.0, C + 14.8, 1.0), ('palm1', 10.0, C - 6.0, 0.8)])
+    grow(w, F, [('leaf', 3.4, 1.8, 0.9), ('hib', -2.8, 3.4, 0.9), ('bush0', 4.6, -3.4, 1.0), ('leaf', -6.8, 3.6, 1.0), ('hib', 3.0, -2.8, 0.9), ('bush1', -3.4, -3.4, 1.0), ('leaf', 9.6, C - 2.0, 0.8), ('leaf', -9.8, C + 1.6, 0.8), ('bush1', 3.4, C + 15.2, 0.9)])
 
 
 # ── 12 ──
 def dress3(w, h):
-    F, G = h.F, h.G
+    """金門：睡著的風獅爺、旗子（吼了以後全部轉向）、閩南古厝、高粱田、沙灘上的軌條砦、莒光樓"""
+    F, G, L = h.F, h.G, h.lion
+    J1, V1, BLOW = h.blow
+    # 風獅爺：臉朝開球的人。睡著的時候眼皮蓋著，被敲醒就張開
+    K = 0.555
+    plinth = lathe([(1.0, -0.6), (1.0, 0.10), (0.92, 0.18), (0.0, 0.18)], 28, 'stone', V(1.45, 1.36, 1.2), 40)
+    w.add(plinth.on_vertices().put(L(0, 0, 0.27), L.yaw), m.lion(0.0, 0.085, cape=None, stand=False).scale(K).put(L(0, 0, 0.43), L.yaw + np.pi))
+    cape = m.lion_cape().scale(K).put(L(0, 0, 0.43), L.yaw + np.pi)
+    show_only(h, cape, L(0, 0, 1.6), [L(0, -1.4, 1.6)], kind='slide', **{'from': (0, 0, 0)}, to=(0, 0, 0.0001), period=4.0)
+    w.marks.append(dict(kind='flap', at=L(0, 0, 1.0), face=L.way(0, 1), hole=2, mover=len(h.movers) - 1, size=0.16))
+    face = L.yaw + np.pi
+    for e in (-1, 1):
+        o = Frame(*L(0, 0, 0.43), face)(e * 0.50 * K, -0.55 * K, (3.55 + 1.02) * K)
+        part = m.eyelid().scale(K).put(o, face)
+        react(h, 'roar', ghost(), [part], o, L(0, 2.0, 2.4), kind='swing', axis=tuple(Frame(0, 0, 0, face).way(1, 0)), amount=-1.95, rise=0.25, stay=BLOW - 0.9, back=0.6)
+    w.marks.append(dict(kind='lion', at=Frame(*L(0, 0, 0.43), face)(0, -1.0 * K, 3.5 * K), face=L.way(0, 1), hole=2, size=1.0))
+    w.marks.append(dict(kind='wind', at=F(0, J1, 0.4), face=F.way(0, 1), hole=2, size=V1 - J1, reach=3.4))
+    # 旗子：平常往開球台這邊飄，風獅爺一吼就整面甩過去
+    for i, (u, v, c, word) in enumerate(((-4.9, 11.6, m.RED, '風'), (4.9, 11.6, '#2f6fa8', '獅'), (-3.9, 17.8, '#e9a83a', '爺'), (3.9, 17.8, m.RED, '鎮'), (-4.0, 24.0, '#2f7d4f', '風'), (4.0, 24.0, '#e9a83a', '止'), (-5.2, 30.2, m.RED, '煞'), (6.6, 30.2, '#2f6fa8', '安'))):
+        z = max(float(ground(*F(u, v)[:2])), 0.0) if v > 16 else F.o[2] - 0.1
+        o = V(*F(u, v)[:2], max(z, 0.0) + (2.7 if v < 16 or v > 29 else 3.1))
+        w.add(m.pole(0.42).put(o, 0.0))
+        part = m.banner(c, word, m.GOLD if c != '#e9a83a' else m.RED).put(o, F.yaw - np.pi / 2)
+        react(h, 'roar', ghost(), [part], o, o + F.way(0, 0, 0.9), kind='swing', amount=np.pi * (1 if i % 2 else -1), rise=0.9, stay=BLOW - 1.6, back=1.4, delay=0.15 + 0.02 * v)
+        w.marks.append(dict(kind='flap', at=o, face=F.way(1, 0), hole=2, mover=len(h.movers) - 1, size=0.10))
 
     def make():
-        for i, (v, top) in enumerate(zip(h.rise, (-0.75, 0.90, 2.90))):
-            foot = top - 5.20
-            o = F(0, v + 0.35, foot)
-            g = m.lion(0.75, 0.095, stand=False)
-            w.add(g.put(o, F.yaw))
-            rig.hull(h.solid, kit.thin(g, 0.2).p @ kit.rot(F.yaw).T + o, 'rail', 90)
-            w.add(m.mound(2.7, -2.2 - max(foot + F.o[2], 0), i + 2).put(o + Z * 0.02) if foot + F.o[2] > -0.4 else m.mound(3.0, -1.9, i + 2).put(V(o[0], o[1], -0.35)))
-            a = F(0, v - 0.2, top - 0.2)
-            up = tuple(F.way(0, 1.2, 6.2))
-            rig.puff(w, a, 'Streak', up, (0.55, 0.55, 0.15), 0.9, 0.75, 0.9, ('#ffffff', '#e8f6ff'), 1.1, 0.34, 0.0, 20)
-            rig.puff(w, a, 'Puff', up, (0.45, 0.45, 0.1), 0.9, 0.95, 1.1, ('#ffffff', '#dfeef6'), 1.0, 0.15, 0.0, 9)
-            w.marks += [dict(kind='coil', at=F(0, v, top + 0.8), size=(0, 4, 7)[i], reach=2.4), dict(kind='motor', at=a, size=3.0)]
-            w.lamps.append((F(1.9, v - 4.2, max(top + 0.6, 0.2)), (1.0, 0.86, 0.66), 70, 0.6))
-        # 村子：閩南古厝、高粱田、看家的風獅爺
-        near_ = m.minnan(4.2, 3.0, 1.85, 3)
-        for part, u, v, yaw in ((near_, -6.6, 2.2, -1.35), (m.minnan(3.8, 2.8, 1.8, 5), 6.8, 0.6, 1.45), (m.minnan(3.6, 2.8, 1.8, 8, coarse=True), 7.0, 5.4, 1.6)):
+        # 村子：閩南古厝、石燈、看家的小風獅爺
+        for part, u, v, yaw in ((m.minnan(4.2, 3.0, 1.85, 3), -7.0, 1.6, -1.35), (m.minnan(3.8, 2.8, 1.8, 5), 7.0, 0.8, 1.45), (m.minnan(3.6, 2.8, 1.8, 8, coarse=True), 7.4, 5.6, 1.6)):
             stand(w, F, part, u, v, yaw, 1.0, 0.0, 2.9)
-        stand(w, F, m.lion(0.0, 0.13), 3.3, 1.9, -0.45, 0.42, 0.10, 0.8)
-        for i, (u, v) in enumerate(((-3.3, 5.0), (3.3, 7.6), (-3.3, 10.6))):
+        for i, (u, v) in enumerate(((-4.9, 4.4), (4.9, 7.4))):
             stand(w, F, town.stone_lamp(0.62, i, 1.0).on_vertices(), u, v, 0.0)
-            w.lamps.append((F(u * 0.9, v, 1.0), WARM, 26, 0.2))
-        string(w, [F(-2.7, -2.0, 2.5), F(-2.9, 4.0, 2.4)], 9, 0.5), string(w, [F(2.7, -2.0, 2.5), F(2.9, 6.0, 2.4)], 10, 0.5)
-        # 莒光樓和沙灘上的軌條砦
-        stand(w, F, m.juguang(), 0.6, G + 10.4, 0.0, 1.0, 0.0, 4.6)
-        w.lamps += [(F(0.6, G + 6.4, 1.2), WARM, 120, 0.6), (F(0, G, 2.0), (1.0, 0.9, 0.75), 60, 1.2), (F(-6.0, 2.0, 2.6), WARM, 40, 0.3), (F(6.0, 1.0, 2.6), WARM, 40, 0.3)]
-        for u, v, yaw, n in ((-7.4, 63.5, 0.35, 5), (7.2, 63.0, -0.35, 5), (0.0, 57.6, 0.0, 6), (-10.6, 70.0, 1.0, 4), (10.8, 70.5, -1.0, 4)):
+            w.lamps.append((F(u * 0.92, v, 1.0), WARM, 26, 0.2))
+        stand(w, F, m.lion(0.0, 0.13), 4.0, -0.2, -0.45, 0.40, 0.10, 0.8)
+        string(w, [F(-2.7, -2.0, 2.5), F(-4.8, 3.4, 2.4)], 9, 0.5), string(w, [F(2.7, -2.0, 2.5), F(4.8, 5.0, 2.4)], 10, 0.5)
+        w.lamps += [(L(0, 2.6, 1.0), (1.0, 0.78, 0.5), 70, 0.4), (F(-6.0, 2.0, 2.4), WARM, 40, 0.3), (F(6.0, 1.0, 2.4), WARM, 40, 0.3), (F(0, G, 3.4), (1.0, 0.9, 0.75), 70, 1.2), (F(0.6, G + 6.6, 1.4), WARM, 120, 0.6), (F(0, 11.0, 3.0), (1.0, 0.88, 0.7), 40, 1.0)]
+        for i, (u, v, n) in enumerate(((0.0, 18.6, 5), (0.4, 27.6, 5), (-7.6, 27.0, 4), (7.8, 25.6, 4))):       # 沙灘和海裡的軌條砦
             p = F(u, v)
             z = float(w.height(p[0], p[1]))
-            w.add(m.rails_beach(n, int(v) + n).put((p[0], p[1], max(z, -0.55) + 0.05), F.yaw + yaw))
-        for s, v in ((-1, G + 4.4), (1, G + 4.4)):
-            stand(w, F, m.lion(0.0, 0.13, cape='#d9a53a' if s > 0 else m.RED), s * 6.2, v, -s * 0.5, 0.42, 0.10, 0.8)
+            w.add(m.rails_beach(n, i + 3).put((p[0], p[1], max(z + 0.05, 0.04)), F.yaw + 0.1 * (i - 1)))          # 海裡的也露出水泥墩，不然只看到幾根黑線
+        stand(w, F, m.juguang(), 0.6, G + 10.8, 0.0, 1.0, 0.0, 4.6)
+        for e in (-1, 1):
+            stand(w, F, m.lion(0.0, 0.13, cape='#d9a53a' if e > 0 else m.RED), e * 6.6, G + 4.6, -e * 0.5, 0.42, 0.10, 0.8)
+        w.add(whole(pirate.rowboat(3.4, 0.9, 7, '#4a6f8a')).put(V(*F(9.6, 12.0)[:2], -0.16), F.yaw + 0.4))
     w.later.append(make)
-    grow(w, F, [('pine0', -9.0, -1.6, 1.0), ('pine1', 9.2, 3.0, 1.0), ('pine0', 4.0, -4.6, 1.0), ('pine1', -5.0, -4.0, 1.0), ('pine0', -8.8, 6.6, 0.8), ('pine1', -7.4, G + 6.0, 1.1), ('pine0', 8.4, G + 6.6, 1.1), ('pine0', -9.2, G + 2.6, 0.9), ('pine1', 9.6, G + 2.0, 0.95), ('pine1', -4.8, G + 12.6, 1.0), ('pine0', 6.0, G + 13.0, 1.0)])
-    grow(w, F, [('bush0', 4.4, 3.4, 0.9), ('bush1', -4.0, -1.4, 0.9), ('bush0', -6.4, G - 5.0, 1.0), ('bush1', 6.6, G - 4.0, 1.0), ('hib', -6.2, G + 6.6, 1.0), ('hib', 6.6, G + 6.4, 1.0)])
+    grow(w, F, [('pine0', -9.2, -1.8, 1.0), ('pine1', 9.4, 3.2, 1.0), ('pine0', 4.4, -4.8, 1.0), ('pine1', -5.2, -4.2, 1.0), ('pine0', -9.0, 5.6, 0.8), ('pine1', -7.6, G + 6.0, 1.1), ('pine0', 8.6, G + 6.6, 1.1), ('pine0', -9.4, G + 2.6, 0.9), ('pine1', 9.8, G + 2.0, 0.95), ('pine1', -4.8, G + 13.0, 1.0), ('pine0', 6.0, G + 13.4, 1.0)])
+    grow(w, F, [('bush0', 5.2, 3.4, 0.9), ('bush1', -4.2, -1.6, 0.9), ('bush0', -7.0, G - 4.6, 1.0), ('bush1', 7.0, G - 3.6, 1.0), ('hib', -6.8, G + 6.8, 1.0), ('hib', 7.0, G + 6.6, 1.0)])
     rng = np.random.default_rng(12)
-    for side, (a, b, c, d) in ((-1, (-7.6, 5.4, -3.2, 12.4)), (1, (3.0, 9.0, 5.4, 13.0))):
+    for a, b, c, d in ((-8.4, 5.6, -5.4, 13.0), (5.4, 8.4, 8.2, 13.4)):
         for u in np.arange(a, c, 0.62):
             for v in np.arange(b, d, 0.62):
                 grow(w, F, [(f'corn{rng.integers(3)}', u + rng.uniform(-0.12, 0.12), v + rng.uniform(-0.12, 0.12), rng.uniform(0.8, 1.1))])
@@ -572,145 +715,146 @@ def dress3(w, h):
 
 # ── 13 ──
 def dress4(w, h):
-    F, E, G = h.F, h.E, h.G
-    T0, T1 = h.tunnel
-    b, c = h.wave, h.kick
-    w.marks += [dict(kind='stream', at=b.rings[int(len(b.rings) * q)].mean(0), size=4.0) for q in (0.15, 0.5, 0.85)]
+    """馬祖的北海坑道：黑漆漆的水面（只有一兩公分深），球碰到哪裡哪裡就亮；外面是芹壁的石頭屋"""
+    F, G, zf = h.F, h.G, h.zf
+    V0, V1 = CAVE['v0'], CAVE['v1']
+    # 地上的一層水：遊戲的著色器在球碰過的地方畫藍眼淚（第二層材質借來當記號：6）
+    holes = shapely.union_all([Point(u, v).buffer(r * 0.9) for u, v, r in PILLARS])
+    p, f, d = rig.sheet(h.hall.union(rect(-1.8, V0 + 0.6, 1.8, V0 + 1.4)).difference(holes), 0.0, 0.42, (0.2,), True)
+    p[:, 2] = zf(p[:, 0], p[:, 1]) + 0.014          # 地板的格子比較粗，碗邊會差到一公分
+    g = kit.Part(np.array([F(*q) for q in p]), f, np.tile(Z, (len(p), 1)), np.full((len(p), 2), 0.5), 'water', hexa('#0b2c40'), mix=0.30 * (1 - smooth(0, 0.35, d)))
+    g.layer2[:], g.film[:] = 6, 1
+    w.add(g.on_vertices())
+    w.marks.append(dict(kind='tears', at=F(0, (V0 + V1) / 2, 0.0), face=F.way(0, 1), hole=3, size=(V1 - V0) / 2 + 0.8, reach=CAVE['wide'] + 0.6))
+    w.marks.append(dict(kind='glow', at=h.cup + Z * 0.05, hole=3, size=1.0))
 
     def make():
-        w.add(m.granite_tunnel(T0, T1, h.bed, seed=2).put(F.o, F.yaw))
-        for v in (6.6, 10.6, 14.6, 18.2):
-            z = float(h.bed(v))
-            for s in (-1, 1):
-                w.add(m.ball((0, 0, 0), 0.09, '#7fe4ff', 'glow', 1).scale(1.0).put(F(s * 1.84, v, z + 0.62)))
-            w.lamps.append((F(0, v, z + 2.0), COOL, 34, 0.5))
-        # 坑道兩旁發光的水
-        for s in (-1, 1):
-            q = np.linspace(T0 + 0.3, T1 - 0.3, 24)
-            p = np.stack([np.array([F(s * (1.62 + 0.0), v, float(h.bed(v)) + 0.335) for v in q]), np.array([F(s * 1.96, v, float(h.bed(v)) + 0.335) for v in q])], 1)
-            g = m.up_side(surface(p, 'glow', tint=hexa('#35c9ff') * 1.3))
-            w.add(g.on_vertices())
-        # 大浪
-        e = np.linspace(0, 1, len(b.rings))
-        k = h.curl(e)
-        out_, in_ = (b.rings[:, -1], b.rings[:, 0]) if h.outer else (b.rings[:, 0], b.rings[:, -1])
-        way = unit(np.column_stack([b.rings[:, b.rings.shape[1] // 2, :2] - h.C, 0 * e]))
-        # 兩邊的水面往跳台多蓋一點，交接的地方才不會露出縫
-        far = c.rings[1:9]
-        more = lambda q, j: np.vstack([q, far[:, j]])
-        o, i = (-1, 0) if h.outer else (0, -1)
-        side = np.vstack([way, way[-1:].repeat(len(far), 0)])
-        fade = smooth(0, 1, np.linspace(0, 1, len(far) + 1)[1:])          # 收進跳台旁邊的水面底下
-        w.add(m.billow((more(out_, o), side, np.r_[np.maximum(k, 0.30), 0.30 - 0.72 * fade]), 4))
-        w.add(swell(more(in_, i), -side, None, np.r_[0.55 + 0.45 * k, 0.55 - 0.40 * fade], 4.2, 7))
-        w.add(m.froth(out_[k > 0.30], Z * 0.06, 0.15, 5))
-        # 浪裡一條一條的藍光
+        hill = m.cave_hill(V0 - 0.2, V1 + 3.2, 7.4, 7.8, 1)
+        roof = hill.p[hill.n[:, 2] > 0.55].copy()
+        peak = float(np.quantile(roof[np.hypot(roof[:, 0] - 0.6, roof[:, 1] - 30.0) < 1.1, 2], 0.2))
+        w.add(m.cavern(h.hall, V0 + 0.4, V1 + 0.2, CAVE['high'], 2).put(F.o, F.yaw), hill.put(F.o, F.yaw), m.cave_gate().put(F(0, V0 - 0.42), F.yaw))
+        for i, (u, v, r) in enumerate(PILLARS):
+            w.add(m.cave_pillar(r, 4.9, i).put(F(u, v), F.yaw))
+
+        def spot(rng):
+            v = rng.uniform(V0 + 3.0, V1 - 1.5)
+            a = rng.uniform(0.25, np.pi - 0.25)
+            return F(-np.cos(a) * 5.0, v, 1.75 + 2.75 * np.sin(a))
+        w.add(m.glowworms(spot, 4, 150))
+        w.lamps += [(F(0, V0 + 0.4, 2.3), (1.0, 0.78, 0.5), 20, 0.3), (F(h.G * 0 + 0.7, G + 0.4, 1.6), (0.25, 0.65, 1.0), 20, 0.4), (F(0, 13.0, 3.4), (0.22, 0.55, 1.0), 60, 0.8), (F(0, 22.0, 3.4), (0.22, 0.55, 1.0), 60, 0.8), (F(0.4, 31.0, 3.0), (0.22, 0.55, 1.0), 50, 0.8), (F(0, V0 - 2.0, 2.6), WARM, 40, 0.4)]
+        # 芹壁的石頭屋：一棟一棟疊在開球台兩邊
+        for i, (u, v, yaw, L, D, k) in enumerate(((-5.8, 0.4, -1.2, 3.0, 2.5, 2), (-5.6, -3.8, -0.9, 2.6, 2.4, 2), (5.8, 0.0, 1.3, 3.2, 2.5, 2), (5.4, -4.2, 1.0, 2.7, 2.3, 3), (-0.6, -6.8, np.pi, 3.4, 2.6, 2))):
+            stand(w, F, m.qinbi(L, D, k, i), u, v, yaw, 1.0, 0.0, 2.2)
+        string(w, [F(-2.6, -2.0, 2.5), F(-2.8, 2.6, 2.4)], 8, 0.45), string(w, [F(2.6, -2.0, 2.5), F(2.8, 2.6, 2.4)], 8, 0.45)
+        w.lamps += [(F(-4.0, 0.6, 1.6), WARM, 34, 0.3), (F(4.0, 0.2, 1.6), WARM, 34, 0.3)]
+        # 山頂的草叢和松樹、山腳的礁石
+        tree, rng = cKDTree(roof[:, :2]), np.random.default_rng(31)
+        for i in range(52):
+            u, v = rng.uniform(-6.6, 6.6), rng.uniform(V0 + 1.4, V1 + 1.6)
+            d, j = tree.query((u, v))
+            if d < 0.5 and roof[j, 2] > 5.8 and np.hypot(u - 0.6, v - 30.0) > 2.2:
+                k = ('bush0', 'bush1', 'leaf', 'bush0', 'pine0', 'hib', 'pine1')[i % 7]
+                w.sunken.append([k, *F(u, v)[:2], F.o[2] + roof[j, 2] - 0.12, rng.uniform(0, 6.28), rng.uniform(0.75, 1.1) * (0.8 if k[0] == 'p' else 1.0)])
+        for i, (u, v, s) in enumerate(((-9.4, 33.0, 1.5), (9.2, 37.4, 1.7), (-7.0, 41.4, 1.3), (3.4, 44.6, 1.6), (9.8, 21.0, 1.2), (-9.8, 14.0, 1.2))):
+            q = F(u, v)
+            w.add(pirate.crag((s, s * 0.8, s * 1.4), i + 13, 0.42, 0.6, V(1.05, 0.98, 0.90), 0.15).put((q[0], q[1], 0.0), i * 1.3))
+        # 山頂的燈塔
+        w.add(taiwan_models.lighthouse(5.2).put(F(0.6, 30.0, peak - 0.15), F.yaw))
+        w.lamps.append((F(0.6, 30.0, peak + 5.15), (1.0, 0.94, 0.75), 90, 0.3))
+        # 靠岸的海面也有一點一點的藍眼淚
         rng = np.random.default_rng(3)
-        n = b.rings.shape[1]
-        for i in range(26):
-            j = rng.integers(3, n - 3)
-            a0 = rng.integers(4, len(e) - 16)
-            r = b.rings[a0:a0 + int(rng.integers(8, 15)), j]
-            nrm = np.cross(np.gradient(b.rings[:, j], axis=0)[a0:a0 + len(r)], (b.rings[a0:a0 + len(r), j + 1] - b.rings[a0:a0 + len(r), j - 1]))
-            nrm = unit(nrm) * np.sign((unit(nrm) * Z).sum(1).mean() if j < n * 0.6 else 1)
-            t = np.linspace(0, 1, len(r))
-            side = unit(b.rings[a0:a0 + len(r), j + 1] - b.rings[a0:a0 + len(r), j - 1])
-            wd = 0.045 * np.sin(np.pi * t)[:, None] + 0.004
-            up = nrm if (nrm * (b.rings[a0:a0 + len(r)].mean(1) - r)).sum() > 0 else -nrm
-            w.add(m.both_sides(surface(np.stack([r - side * wd + up * 0.03, r + side * wd + up * 0.03], 1), 'glow', tint=hexa(('#1fa8ff', '#38d8ff', '#1f7dff')[i % 3]) * 1.25), 1.0, 0.004).on_vertices())
-        for i in range(2, len(e) - 2, 9):
-            mid = b.rings[i, n // 2]
-            w.lamps.append((mid + Z * 1.3 + (in_[i] - mid) * 0.3, COOL, 34, 0.4))
-            rig.puff(w, out_[i] + Z * 0.1, 'Drop', tuple(-way[i] * 1.0 + Z * 0.8), (0.4, 0.4, 0.1), 0.7, 0.11, 0.9, ('#dffaff', '#7fe0ff'), 1.2, 0.8, 6.0, 8)
-        q = c.rings
-        l, r, n = q[:, 0], q[:, -1], q.shape[1]
-        side, front = unit((r[-1] - l[-1]) * [1, 1, 0]), E.way(0, 1)
-        turn = lambda s, k: np.array([unit(s * side * np.cos(a) + front * np.sin(a)) for a in np.linspace(0, np.pi / 2, k)])
-        edge = np.vstack([l - side * 0.24, np.repeat(l[-1:] - side * 0.12, 7, 0), q[-1, ::4], np.repeat(r[-1:] + side * 0.12, 7, 0), (r + side * 0.24)[::-1]])
-        ways = np.vstack([np.tile(-side, (len(l), 1)), turn(-1, 7), np.tile(front, (len(q[-1, ::4]), 1)), turn(1, 7)[::-1], np.tile(side, (len(r), 1))])
-        w.add(swell(edge, ways, None, np.ones(len(edge)), 2.6, 9))
-        # 藍眼淚：靠岸的水面一閃一閃
-        for i in range(34):
-            u, v = rng.uniform((-9, 6), (13, 46)) if i < 20 else rng.uniform((-9, -4), (9, 30))
-            p = (F if i < 20 else E)(u, v)
-            z = float(w.height(p[0], p[1]))
-            if -3.0 < z < -0.1:
-                rig.puff(w, V(p[0], p[1], 0.06), 'Star', (0, 0, 0.12), (1.5, 1.5, 0.02), 0.10, 0.22, 1.8, ('#3fc8ff', '#7ff0ff'), 1.7, 0.9, 0.0, 4)
-        # 芹壁的石頭屋
-        for i, (u, v, yaw, L, D, f) in enumerate(((-5.6, 1.0, -1.2, 3.0, 2.5, 2), (-5.4, -3.2, -0.9, 2.6, 2.4, 2), (5.6, 0.4, 1.3, 3.2, 2.5, 2), (5.2, -3.8, 1.0, 2.7, 2.3, 3), (-0.6, -6.4, np.pi, 3.4, 2.6, 2), (-8.2, 4.8, -1.4, 2.6, 2.2, 1), (8.2, 4.2, 1.5, 2.6, 2.4, 2))):
-            stand(w, F, m.qinbi(L, D, f, i), u, v, yaw, 1.0, 0.0, 2.2)
-        string(w, [F(-2.6, -2.0, 2.4), F(-2.7, 3.4, 2.2)], 8, 0.45), string(w, [F(2.6, -2.0, 2.4), F(2.7, 3.4, 2.2)], 8, 0.45)
-        # 燈塔
-        stand(w, E, taiwan_models.lighthouse(6.0), 0.8, G + 9.6, 0.0, 0.92, 0.0, 3.6)
-        w.lamps += [(E(0, G, 3.2), (0.85, 0.92, 1.0), 60, 1.2), (E(0.8, G + 5.4, 2.4), WARM, 60, 0.5)]
-        for i, (u, v, yaw, L, D, f) in enumerate(((-7.4, G + 3.4, -1.3, 2.8, 2.4, 2), (7.6, G + 4.0, 1.3, 2.8, 2.4, 1), (-5.6, G + 8.0, -0.6, 2.6, 2.2, 1))):
-            stand(w, E, m.qinbi(L, D, f, i + 20), u, v, yaw, 1.0, 0.0, 2.2)
+        for i in range(46):
+            u, v = rng.uniform((-13, -9), (13, 44))
+            q = F(u, v)
+            z = float(w.height(q[0], q[1]))
+            if -2.2 < z < -0.1:
+                rig.puff(w, V(q[0], q[1], 0.06), 'Star', (0, 0, 0.12), (1.5, 1.5, 0.02), 0.10, 0.22, 1.8, ('#3fc8ff', '#7ff0ff'), 1.7, 0.9, 0.0, 4)
+        w.add(whole(pirate.rowboat(3.4, 0.9, 9, '#3f6f8a')).put(V(*F(9.8, 2.0)[:2], -0.16), F.yaw + 0.4))
     w.later.append(make)
-    grow(w, F, [('pine0', 8.8, 0.0, 0.9), ('pine1', -8.6, 0.6, 0.9), ('pine0', 2.6, -7.8, 0.9), ('pine1', -4.0, -7.4, 0.9)])
-    grow(w, F, [('bush0', 3.2, 2.6, 0.9), ('bush1', -3.2, 3.2, 0.9), ('bush0', 3.4, -2.2, 0.9), ('hib', -3.4, -1.6, 0.9)])
-    grow(w, E, [('pine0', 5.4, G + 9.0, 1.0), ('pine1', -8.8, G + 0.0, 0.9), ('pine0', 9.0, G + 0.6, 0.9), ('pine1', 4.2, G + 13.0, 0.9), ('bush0', -6.6, G - 3.0, 1.0), ('bush1', 6.8, G - 2.6, 1.0), ('hib', -4.6, G + 6.6, 1.0), ('hib', 4.8, G + 6.4, 1.0)])
+    w.taken.append(F.shape(rect(-8.4, V0 - 0.6, 8.4, V1 + 4.0)))
+    grow(w, F, [('pine0', 8.6, -2.4, 0.9), ('pine1', -8.6, -1.6, 0.9), ('pine0', 2.8, -8.0, 0.9), ('pine1', -4.0, -7.6, 0.9)])
+    grow(w, F, [('bush0', 3.6, 2.4, 0.9), ('bush1', -3.6, 2.6, 0.9), ('bush0', 3.4, -2.6, 0.9), ('hib', -3.4, -2.0, 0.9)])
 
 
 # ── 14 ──
+def flat_text(F, word, at, high, turn, zf, tint, layer='painted', lift=0.010):
+    """平躺在碗裡、坡上的字：每個點照 `zf(u, v)` 的高度"""
+    p, f = rig._glyphs(word, 0.004)
+    p = np.asarray(p, float)[:, :2] * high / rig._font[1]
+    c, s_ = np.cos(turn), np.sin(turn)
+    q = np.column_stack([at[0] + p[:, 0] * c - p[:, 1] * s_, at[1] + p[:, 0] * s_ + p[:, 1] * c])
+    z = zf(q[:, 0], q[:, 1]) + lift
+    g = kit.Part(np.array([F(u, v, h) for (u, v), h in zip(q, z)]), np.asarray(f), np.tile(Z, (len(q), 1)), q / 2, layer, tint)
+    a = g.p[g.f]
+    down = np.cross(a[:, 1] - a[:, 0], a[:, 2] - a[:, 0])[:, 2] < 0
+    g.f[down] = g.f[down][:, ::-1]
+    g.film[:] = 1
+    return g.on_vertices()
+
+
 def dress5(w, h):
-    F = h.F
+    """澎湖花火節：火柴點著的引線沿著球道燒到大煙火筒；對面是雙心石滬、彩虹橋，海上停著放煙火的船"""
+    F, zf, zy = h.F, h.weirs, h.zy
     C1, C2 = h.hearts
-    A0, A1, H = h.span
+    P, R = h.drum
+    # 引線：從開球台前面的火柴頭，貼著左邊的石頭一路燒到煙火筒
+    hump = lambda q: 0.42 * np.exp(-((q - 11.0) / 2.0) ** 2) * (3 < q < 19)
+    line = [F(-1.66, 2.6, 0.05)] + [F(-1.66, q, 0.04 + float(hump(q))) for q in np.arange(3.6, 21.2, 1.0)] + [F(-2.02, 22.6, 0.04), F(-2.34, 24.0, 0.04), F(-2.50, 24.9, 0.05), F(-2.30, 25.45, 0.05)]
+    path = spline(np.array(line), step=0.6)
+    w.marks.append(dict(kind='fuse', at=F(0, P, -0.2), face=F.way(0, 1), hole=4, size=10.0, reach=R, path=[q for q in path]))
+    w.marks.append(dict(kind='party', at=h.cup + Z * 0.4, hole=4, size=1.6))
 
     def make():
-        deck = lambda v: float(h.deck(v))
-        w.add(m.rainbow(A0 - 1.2, A1 + 2.0, 2.45, 8.6, -F.o[2] + 0.6).put(F.o, F.yaw), m.cables(A0 - 1.2, A1 + 2.0, deck, 2.45, 8.6, -F.o[2] + 0.6, 17).put(F.o, F.yaw))
-        # 橋面底下的橋墩
-        for v in (11.0, 15.4, 23.6, 28.0, 36.4, 40.0):
-            z = deck(v) - 0.16 if v < 37 else 0.20
-            p = F(0, v)
-            g = [box((-1.75, -0.26, -0.26), (1.75, 0.26, 0.0), 'gloss', coat('#dfe3e6', 'gloss'), 0.04)] + [lathe([(0.17, -z - 4.0), (0.17, -0.2)], 12, 'gloss', coat('#dfe3e6', 'gloss'), 60).put((s * 1.2, 0, 0)) for s in (-1, 1)]
-            w.add(join(g).on_vertices().put(F(0, v, z), F.yaw))
-        for st in (h.arch, *h.ramps):
-            under(w, st)
-        # 發球台：觀音亭、攤子、燈籠
-        stand(w, F, town.pavilion(1.5, 2.2, 6, '#c9542f', 2, True, True).on_vertices(), -5.8, 0.6, 0.3, 1.0, 0.05, 2.4)
-        for i, (c, t, u, v, yaw) in enumerate((('#c8372b', '仙人掌冰', 4.8, -2.2, 1.25), ('#2f7d4f', '炸粿', 5.0, 0.2, 1.4), ('#e9b83a', '燒酒螺', 5.0, 2.6, 1.6))):
+        w.add(m.fuse(line, 0.045), m.match(2.6).put(F(-1.72, 2.36, 0.10), F.yaw + 2.75), m.matchbox().put(F(-4.1, 3.7, float(w.height(*F(-4.1, 3.7)[:2])) - F.o[2]), F.yaw + 0.55, 1.15))
+        # 煙火筒的頂：一圈金、一圈紅，中間一朵煙火，寫著四個字
+        disc = lambda r: Point(0, P).buffer(r, 40)
+        a = np.linspace(0, 2 * np.pi, 33)[:-1]
+        burst = Polygon(np.column_stack([np.cos(a) * np.where(np.arange(32) % 2, 0.42, 0.98), P + np.sin(a) * np.where(np.arange(32) % 2, 0.42, 0.98)]))
+        for q, c in ((disc(R).difference(disc(R - 0.14)), m.GOLD), (disc(R - 0.14).difference(disc(R - 0.72)), '#b5241e'), (disc(R - 0.72).difference(disc(R - 0.80)), m.GOLD), (disc(R - 0.80).difference(burst), '#27305a'), (burst.difference(disc(0.26)), '#ffd35a'), (disc(0.26), '#e8437a')):
+            g = m.painted_on(F, q, zy, coat(c, 'gloss'), 'gloss', 0.007, 0.3)
+            g.film[:] = 1
+            w.add(g)
+        for i, ch in enumerate('萬紫千紅'):
+            q = np.pi * (0.75 - 0.5 * i)
+            w.add(flat_text(F, ch, (np.cos(q) * (R - 0.43), P + np.sin(q) * (R - 0.43)), 0.40, q - np.pi / 2, zy, coat('#ffe9a8', 'gloss'), 'gloss', 0.022))
+        for r_, z0, k in ((R + 0.31, 0.0, 0), (R + 0.31, 0.30, 1), (R + 0.31, 0.60, 2)):       # 三層沙包
+            for i, q in enumerate(np.arange(np.radians(-20) + 0.13 * (k % 2), np.radians(200), 0.262)):
+                w.add(m.sandbag(i + k * 20, 0.80).put(F(r_ * np.cos(q), P + r_ * np.sin(q), z0 - 0.02), F.yaw + q + np.pi / 2))
+        for i, (u, v, yaw) in enumerate(((-4.4, 22.0, 0.4), (4.5, 22.4, -0.3), (4.9, 25.2, 1.2), (-4.7, 26.8, 0.9), (-3.4, 12.6, 0.2), (3.4, 9.0, -0.4), (3.5, 16.0, 0.3))):
+            stand(w, F, m.rockets(i), u, v, yaw, 1.15, 0.0, 0.7)
+        # 觀音亭、攤子、燈串
+        stand(w, F, town.pavilion(1.5, 2.2, 6, '#c9542f', 2, True, True).on_vertices(), -5.6, -2.0, 0.3, 1.0, 0.05, 2.4)
+        for i, (c, t, u, v, yaw) in enumerate((('#c8372b', '花枝丸', 4.9, -2.4, 1.25), ('#2f7d4f', '炸粿', 5.1, 0.0, 1.4), ('#e9b83a', '燒酒螺', 5.1, 2.4, 1.6))):
             stand(w, F, stall(c, t, i + 3), u, v, yaw, 1.15, 0.03, 1.0)
-        w.lamps += [(F(4.0, 0.2, 1.4), WARM, 60, 0.4), (F(-5.8, 0.6, 1.6), WARM, 40, 0.3)]
-        string(w, [F(-2.8, -2.0, 2.5), F(-2.9, 5.0, 2.5)], 10, 0.5, ('#ff7a5a', '#ffd38a', '#7fd0ff', '#ff9ad0')), string(w, [F(2.8, -2.0, 2.5), F(2.9, 5.0, 2.5)], 10, 0.5, ('#7fd0ff', '#ffd38a', '#ff7a5a', '#9af0b0'))
-        # 兩顆心：貼在裡面的粉紅色霓虹線
+        colors = ('#ff7a5a', '#ffd38a', '#7fd0ff', '#ff9ad0')
+        string(w, [F(-2.8, -2.0, 2.5), F(-3.0, 5.0, 2.5), F(-2.8, 12.0, 2.9), F(-3.0, 19.4, 2.5)], 11, 0.5, colors), string(w, [F(2.8, -2.0, 2.5), F(3.0, 5.0, 2.5), F(2.8, 12.0, 2.9), F(3.0, 19.4, 2.5)], 11, 0.5, colors[::-1])
+        w.lamps += [(F(4.0, 0.0, 1.5), WARM, 60, 0.4), (F(-5.6, -2.0, 1.6), WARM, 40, 0.3), (F(0, P - 0.4, 3.4), (1.0, 0.82, 0.6), 90, 0.8), (F(-2.6, 3.0, 1.4), (1.0, 0.6, 0.3), 14, 0.2)]
+        # 彩虹橋：橫跨在球飛過去的路上
+        A = Frame(*F(0, 41.5)[:2], 0.0, F.yaw + np.pi / 2)
+        w.add(m.rainbow(-12.5, 12.5, 1.9, 7.6, 0.2).put(A.o, A.yaw), m.deck_bridge(11.8, 2.2).put(A.o, A.yaw))
+        for i in range(9):
+            y = -10 + i * 2.5
+            w.lamps.append((A(0, y, 1.6 + 2.2 * (1 - (abs(y) / 11.8) ** 2.2)), tuple(hexa(m.NEON[i % 7]) * 0.7 + 0.3), 16, 0.5))
+        # 兩顆心：貼在裡面的粉紅色霓虹線；伸到岸邊的長堤
         for shape, col in zip(h.pure, ('#ff5fa2', '#ff7a5f')):
-            line = shape.buffer(-0.62).buffer(0.25).buffer(-0.25)
-            w.add(m.painted_on(F, line.difference(line.buffer(-0.13)), h.weirs, hexa(col) * 1.35, 'glow'))
-        # 石滬：兩顆心旁邊伸到岸邊的長堤
+            ring = shape.buffer(-0.62).buffer(0.25).buffer(-0.25)
+            w.add(m.painted_on(F, ring.difference(ring.buffer(-0.13)), zf, hexa(col) * 1.35, 'glow'))
         for pts in ([(-6.0, C1 + 3.6), (-9.2, C1 + 6.4), (-11.0, C1 + 11.0), (-10.4, C1 + 16.5)], [(4.6, C2 + 2.6), (7.6, C2 + 5.2), (8.6, C2 + 9.5)]):
             c = spline(np.array([F(u, v, 0) for u, v in pts]), step=0.3)
             c[:, 2] = 0.10
             weir(w, c)
         w.lamps += [(F(0, C1, 4.6), (0.8, 0.9, 1.0), 80, 1.4), (F(0, C2, 4.0), (0.85, 0.92, 1.0), 70, 1.4)]
-        for i in range(9):
-            v = A0 + 2 + i * 3.0
-            w.lamps.append((F(0, v, deck(v) + 1.5), tuple(hexa(m.NEON[i % 7]) * 0.7 + 0.3), 16, 0.5))
-        w.marks.append(dict(kind='party', at=h.cup + Z * 0.4, hole=4, size=1.6))
         # 放煙火的平臺船
-        for i, (u, v, yaw) in enumerate(((-15.0, C2 + 6.0, 0.3), (0.0, C2 + 17.0, 0.0), (15.0, C2 + 5.0, -0.3), (-17.0, C1 - 10.0, 0.8), (18.0, C1 - 8.0, -0.7))):
+        for i, (u, v, yaw) in enumerate(((-15.0, C2 + 6.0, 0.3), (0.0, C2 + 17.0, 0.0), (15.0, C2 + 5.0, -0.3), (-19.0, C1 - 12.0, 0.8), (20.0, C1 - 10.0, -0.7))):
             p = F(u, v)
             w.add(m.barge(i).put((p[0], p[1], 0), F.yaw + yaw))
             w.marks.append(dict(kind='firework', at=V(p[0], p[1], 0.9), size=(11.0, 14.5, 12.0, 13.0, 12.5)[i]))
-        for i, (u, v) in enumerate(((-3.4, 9.0), (3.4, 14.0), (-3.6, 40.0), (3.6, 44.0), (-7.6, 47.0), (7.8, 50.0))):
+        for i, (u, v) in enumerate(((-4.6, 34.0), (4.4, 36.0), (-4.2, 46.0), (4.6, 46.4), (-9.6, 50.0), (9.8, 52.0))):
             p = F(u, v)
             w.add(m.buoy(m.RED if i % 2 else '#2f7d4f', 0.9).put((p[0], p[1], 0.02)))
+        w.add(m.skiff('#c8372b', 4).put(V(*F(7.4, 9.6)[:2], -0.18), F.yaw + 1.2), m.skiff('#2f8a6a', 6).put(V(*F(-7.8, 14.0)[:2], -0.18), F.yaw + 1.9))
     w.later.append(make)
-    grow(w, F, [('pine0', -7.6, 4.6, 0.9), ('pine1', 7.4, 5.0, 0.9), ('palm0', -3.8, -4.4, 0.9), ('palm1', 3.4, -5.0, 0.9), ('palm0', -8.4, -2.4, 0.9), ('palm1', 8.0, -1.0, 0.9), ('bush0', -3.4, 3.4, 0.9), ('hib', 3.4, 4.4, 0.9), ('hib', -3.6, -1.2, 0.9)])
-
-
-def under(w, st):
-    """橋面的側面和底：白色的箱型梁"""
-    a, b = st.rings[:, 0], st.rings[:, -1]
-    d = unit((b - a) * [1, 1, 0])
-    a, b = a - d * 0.13, b + d * 0.13
-    p = np.stack([a - Z * 0.10, a - Z * 0.34, a + d * 0.6 - Z * 0.52, b - d * 0.6 - Z * 0.52, b - Z * 0.34, b - Z * 0.10], 1)
-    g = kit.mesh(p.reshape(-1, 3), np.array([(i * 6 + j, i * 6 + j + 1, (i + 1) * 6 + j + 1, (i + 1) * 6 + j) for i in range(len(p) - 1) for j in range(5)]), 'gloss', 35, coat('#dfe3e6', 'gloss'))
-    k = np.argmin(np.linalg.norm(g.p[:, None, :2] - ((a + b) / 2)[None, ::4, :2], axis=2), 1)
-    if (g.n * (g.p - (((a + b) / 2)[::4][k] - Z * 0.2))).sum() < 0:
-        m.flip(g)
-    w.add(g.on_vertices())
+    grow(w, F, [('pine0', -8.4, 1.6, 0.9), ('pine1', 7.8, 4.6, 0.9), ('palm0', -3.8, -4.8, 0.9), ('palm1', 3.4, -5.2, 0.9), ('palm0', -8.6, -3.4, 0.9), ('palm1', 8.2, -1.0, 0.9), ('palm0', -6.4, 24.0, 0.85), ('palm1', 8.4, 21.6, 0.9), ('bush0', -3.6, 6.6, 0.9), ('hib', 3.6, 5.0, 0.9), ('hib', -3.6, -1.2, 0.9), ('bush1', 3.8, 12.6, 0.9), ('bush0', -3.8, 16.4, 0.9)])
 
 
 def weir(w, c, seed=0):
@@ -734,7 +878,7 @@ def plants(w):
     w.kinds |= {f'pine{i}': taiwan_models.fir(4.6 + 0.8 * i, 0.95, 5 + i, ('#6fa26c', '#7fb074')[i]) for i in range(2)}
     w.kinds |= {'bush0': town.crown((0, 0, 0.32), 0.52, 60, '#7fae4a', 3, 1.0, 0.3, 0.8, 0).on_vertices(), 'bush1': town.crown((0, 0, 0.26), 0.42, 50, '#96b84e', 8, 1.0, 0.3, 0.8, 0).on_vertices(),
                 'hib': pirate.hibiscus(0.9, 4, '#e0486a').on_vertices(), 'leaf': pirate.bigleaf(0.9, 6, '#6fae42', 8, 0.25).on_vertices()}
-    w.kinds |= {f'corn{i}': m.sorghum(i) for i in range(3)}
+    w.kinds |= {f'corn{i}': m.sorghum(i) for i in range(3)} | {f'kelp{i}': m.kelp(i) for i in range(2)}
     no = shapely.union_all([w.lanes.buffer(0.55), *w.taken])
     trees = []
     for k, x, y, a, s in w.planted:
@@ -762,7 +906,7 @@ def plants(w):
     # 從發球的鏡頭看過去，洞牌前面不能有東西
     clear = shapely.union_all([LineString([h.sign[0][:2], (h.tee - unit((np.asarray(h.guide[1], float) - h.tee) * [1, 1, 0]) * 3.6)[:2]]).buffer(0.62) for h in w.holes])
     clear = clear.union(rig.behind_tees(w))
-    w.trees = [t for t in trees if not clear.contains(Point(t[1], t[2]))]
+    w.trees = [t for t in trees if not clear.contains(Point(t[1], t[2]))] + [list(t) for t in w.sunken]
     log_('樹', len(w.trees))
 
 
@@ -816,15 +960,16 @@ def build(pick=None, bare_only=False):
     w.snowy, w.cover, w.rough, w.moss = False, 'grass', 0.10, 0.0
     w.shore, w.sea, w.ground_layers, w.cling = (0.30, 0.70), 0.0, ('cliff', 'sand'), 0.80
     w.tune = dict(glow=2.2, tree=True, cover=(0.50, 0.72, 0.36))
+    w.sheets = (2, 3, 4, 5)                     # `seas` 裡會分開的四片海
     w.lamps, w.clear, w.planted, w.lakes = [], [], [], []
-    w.streets, w.taken, w.sky, w.fields = [], [], [], []
+    w.streets, w.taken, w.sky, w.fields, w.sunken = [], [], [], [], []
     stone = lambda **k: functools.partial(curbs.stone, high=0.30, thick=0.34, snow=0, **k)
     w.styles.update(
         coral=stone(lo=0.35, hi=0.8, tint=V(1.25, 1.12, 0.92), cap=None), stone=stone(lo=0.4, hi=0.8, tint=V(0.80, 0.80, 0.82), cap=None), granite=stone(lo=0.5, hi=1.0, tint=V(1.35, 1.22, 1.05), cap=None),
         brick=functools.partial(curbs.stone, high=0.28, thick=0.32, snow=0, lo=0.45, hi=0.75, tint='#ffffff', layer='brick', cap=None), weir=functools.partial(curbs.stone, high=0.42, thick=0.62, skirt=1.45, snow=0, lo=0.4, hi=0.8, tint=V(0.72, 0.70, 0.68), cap=None),
         log=functools.partial(curbs.timber, high=0.26, thick=0.20, skirt=0.26, snow=0, base='#b08a62'), gunwale=functools.partial(swept, high=0.20, thick=0.14, skirt=0.10, color='#f1ede2', layer='painted'),
         shell=functools.partial(swept, high=0.34, thick=0.55, skirt=0.6, color='#7a8f4a', layer='gloss'), foam=functools.partial(foam, high=0.46, thick=0.24, skirt=0.3, color='#dff4ff', layer='gloss'), crest=functools.partial(lip, color='#e6f7ff'),
-        neon=neon, flush=functools.partial(flush, skirt=0.5, color='#b59a78'), bare=bare, wall=wall_only)
+        wallbrick=functools.partial(curbs.stone, high=0.75, thick=0.36, snow=0, lo=0.45, hi=0.75, tint='#ffffff', layer='brick', cap=None), neon=neon, flush=functools.partial(flush, skirt=0.5, color='#b59a78'), bare=bare, wall=wall_only)
     w.sun = dict(toward=SUN, power=2.0, color=(1.0, 0.62, 0.42), angle=9.0)
     w.sun_flat = unit(V(*SUN))[2]
     w.sky_light = dusk
@@ -839,7 +984,8 @@ def build(pick=None, bare_only=False):
     shapely.prepare(w.lanes)
     w.solve()
     w.settle()
-    rig.ocean(w, 0.0, OCEAN, reef=0.5)
+    rig.ocean(w, 0.0, OCEAN, reef=0.5, cut=gaps(w))
+    seas(w)
     if not bare_only:
         plants(w)
         waters(w)

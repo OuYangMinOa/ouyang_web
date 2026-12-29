@@ -1,10 +1,11 @@
 //! 球怎麼滾。每一步 1/240 秒：先受力前進，再從最深的接觸點開始一個一個推開、彈開或貼著滾。
 //!
 //! `Sim` 是某一洞在某一步的完整狀態，加上「還沒發生的桿」。要倒帶就留一份舊的，補上晚到的那一桿再往前算（`advance`）。
+//! 球碰到開關、割過稻子留下的樣子在 `Sim::scene`，也是狀態的一部分。
 
 use std::sync::Arc;
 
-use crate::course::{Hole, Pose, ZoneKind};
+use crate::course::{Hole, Pose, Scene, ZoneKind};
 use crate::math::{V3, sincos, v3};
 use crate::mesh::{Touch, Tri};
 use crate::surface::{self, surface};
@@ -46,6 +47,15 @@ const GENTLE: f64 = 0.9925;
 const LOST: u16 = 45 * HZ as u16;
 /// 停著的、滾太久的球多出來的摩擦力：斜坡上停住了就不會自己又滾下去
 const GRIP: f64 = 2.5;
+/// 打水漂：貼著水面至少要這麼快、往下的速度最多是往前的幾成才跳得起來；每跳一下剩幾成，
+/// 往上彈回幾成，太平的話至少往上這麼多（往前速度的幾成）
+const SKIP: f64 = 3.4;
+const STEEP: f64 = 0.8;
+const SKIPPED: f64 = 0.935;
+const LIFT: f64 = 0.55;
+const FLOAT: f64 = 0.13;
+/// 比這個慢就割不動稻子
+const REAP: f64 = 0.35;
 /// 一直沒離開原地（水平、上下各幾公尺）這麼多步，也算停好：卡在夾縫裡的球會一直抖
 const STUCK: f64 = 0.02;
 const JITTER: f64 = 0.12;
@@ -282,6 +292,8 @@ pub enum What {
     Clack = 9,
     /// 停好了
     Rest = 10,
+    /// 碰到開關（`other` 是第幾個）
+    Cue = 11,
 }
 
 /// 發生了什麼事，給音效、特效和計分用
@@ -303,14 +315,17 @@ pub struct Sim {
     pub balls: Vec<Ball>,
     /// 球會不會互撞
     pub collide: bool,
-    /// 當作沒有會動的機關（電腦玩家找路線用）
+    /// 當作沒有自己會動的機關（電腦玩家找路線用）；跟著開關動的還在，球就是走在那上面
     pub bare: bool,
+    /// 開關、割過的稻子
+    pub scene: Scene,
     /// 還沒發生的桿，照時間排
     shots: Vec<Shot>,
     pub events: Vec<Event>,
     /// 這一步（含）以前的事件不記：倒帶重算時才不會把聲音再放一次
     pub heard: u32,
-    poses: Vec<(Pose, Pose)>,
+    /// 每個機關這一步和上一步的位置，有球靠近才算
+    poses: Vec<Option<(Pose, Pose)>>,
 }
 
 /// 力道換成球速
@@ -338,13 +353,14 @@ const NEARBY: usize = 128;
 
 impl Sim {
     pub fn new(hole: Arc<Hole>, seats: usize, collide: bool) -> Self {
-        let tee = hole.tee;
+        let (tee, scene) = (hole.tee, Scene::new(&hole));
         Self {
             hole,
             tick: 0,
             balls: vec![Ball::at(tee); seats],
             collide,
             bare: false,
+            scene,
             shots: Vec::new(),
             events: Vec::new(),
             heard: 0,
@@ -388,18 +404,18 @@ impl Sim {
     /// 現在往哪邊掉：重力加上球所在的重力區（鏡頭要知道哪一邊是下面）
     pub fn pull(&self, seat: usize) -> V3 {
         let (p, t) = (self.balls[seat].pos, f64::from(self.tick) * DT);
-        let zones = self.hole.zones.iter().filter(|z| z.on(t) && z.holds(p));
+        let zones = self.hole.zones.iter().filter(|z| z.on(t, &self.scene) && z.holds(p));
         zones.fold(v3(0.0, -GRAVITY, 0.0), |sum, z| match z.kind {
-            ZoneKind::Field => sum + z.push,
+            ZoneKind::Field | ZoneKind::Wade => sum + z.push,
             ZoneKind::Well => sum + z.pull(p),
             _ => sum,
         })
     }
 
-    /// 停在不會動的地方（不是停在車上、也不在風裡）
+    /// 停在不會動的地方（不是停在車上、也不在風裡）；沒有人碰就不會動的機關不算
     pub fn settled(&self, seat: usize) -> bool {
         let b = &self.balls[seat];
-        b.still() && calm(&self.hole, b.pos)
+        b.still() && calm(&self.hole, b.pos, false)
     }
 
     /// 沒有任何東西會讓球動起來
@@ -407,7 +423,7 @@ impl Sim {
         self.shots.first().is_none_or(|s| s.tick > self.tick)
             && self.balls.iter().all(|b| match b.phase {
                 Phase::Tee | Phase::Cup | Phase::Gone => true,
-                Phase::Live => b.rest > REST && calm(&self.hole, b.pos),
+                Phase::Live => b.rest > REST && calm(&self.hole, b.pos, true),
                 _ => false,
             })
     }
@@ -416,10 +432,8 @@ impl Sim {
         let hole = Arc::clone(&self.hole);
         let mut poses = std::mem::take(&mut self.poses);
         poses.clear();
+        poses.resize(hole.movers.len(), None);
         let t = f64::from(self.tick + 1) * DT;
-        if !self.bare {
-            poses.extend(hole.movers.iter().map(|m| (m.pose(t), m.pose(t - DT))));
-        }
         // 先往前一步再打：這一步發生的事都算在新的時間，`heard` 才分得清楚聽過了沒
         self.tick += 1;
         while self.shots.first().is_some_and(|s| s.tick < self.tick) {
@@ -428,13 +442,21 @@ impl Sim {
         }
         for seat in 0..self.balls.len() {
             let mut ball = self.balls[seat];
-            self.roll(&hole, &poses, &mut ball, seat as u8, t);
+            self.roll(&hole, &mut poses, &mut ball, seat as u8, t);
             self.balls[seat] = ball;
         }
         if self.collide {
             self.clack(&hole);
         }
         self.poses = poses;
+        if !hole.cues.is_empty() {
+            let live = self.balls.iter().enumerate().filter(|(_, b)| b.phase == Phase::Live);
+            let live: Vec<(u8, V3, f64)> = live.map(|(i, b)| (i as u8, b.pos, b.vel.len())).collect();
+            for (cue, seat) in self.scene.touch(&hole, self.tick, &live) {
+                let b = &self.balls[usize::from(seat)];
+                self.say(What::Cue, seat, cue as u8, b.vel.len(), b.pos);
+            }
+        }
     }
 
     fn say(&mut self, what: What, seat: u8, other: u8, force: f64, at: V3) {
@@ -465,7 +487,7 @@ impl Sim {
         self.say(What::Shot, shot.seat, 0, speed, b.pos);
     }
 
-    fn roll(&mut self, hole: &Hole, poses: &[(Pose, Pose)], b: &mut Ball, seat: u8, t: f64) {
+    fn roll(&mut self, hole: &Hole, poses: &mut [Option<(Pose, Pose)>], b: &mut Ball, seat: u8, t: f64) {
         match b.phase {
             Phase::Tee | Phase::Cup | Phase::Gone => return,
             Phase::Sunk => {
@@ -494,7 +516,7 @@ impl Sim {
                 }
                 return;
             }
-            Phase::Live if b.rest > REST && calm(hole, b.pos) => return,
+            Phase::Live if b.rest > REST && calm(hole, b.pos, true) => return,
             Phase::Live | Phase::Out => {}
         }
 
@@ -512,13 +534,21 @@ impl Sim {
             self.back(hole, b, seat, t, OUT_SHOW);
             return;
         }
+        if let Some(crop) = hole.crop.as_ref().filter(|_| b.on == surface::RICE && b.vel.len2() > REAP * REAP) {
+            // 割一格花一份力氣：第一個過去的人最辛苦，後面的人走他割出來的路
+            let cut = crop.mow(b.pos, &mut self.scene.mown);
+            if cut > 0 {
+                let l2 = b.vel.len2();
+                b.vel = b.vel * ((l2 - 2.0 * crop.cost * f64::from(cut)).max(0.0) / l2).sqrt();
+            }
+        }
         let moved = b.pos - b.spot;
         if moved.flat() > STUCK || moved.y.abs() > JITTER {
             (b.spot, b.dwell) = (b.pos, 0);
         } else {
             b.dwell = b.dwell.saturating_add(1);
         }
-        if b.rest >= SETTLED || b.dwell >= SETTLED || (b.rest == REST && calm(hole, b.pos)) {
+        if b.rest >= SETTLED || b.dwell >= SETTLED || (b.rest == REST && calm(hole, b.pos, true)) {
             b.timer = 0;
             if b.out == 0 {
                 b.steady();
@@ -532,7 +562,7 @@ impl Sim {
             && !hole.zones.iter().any(|z| z.fickle() && z.holds(b.pos))
         {
             if b.dwell == STUCK_FOR {
-                if firm {
+                if firm && !hole.floods(b.pos) {
                     b.settle();
                 }
                 self.say(What::Rest, seat, b.on, 0.0, b.pos);
@@ -573,7 +603,7 @@ impl Sim {
             return;
         }
         let late = b.timer - due;
-        let blocked = |p: V3| !self.bare && swept(hole, p, t);
+        let blocked = |p: V3| !self.bare && swept(hole, &self.scene, p, t);
         if late == 0 && b.skip == LOOSE {
             // 放回去還沒停穩、也沒打，就又弄丟：那裡站不住，再放回去只會一直掉。再往前退一步
             (b.home, b.prev) = (if b.prev == b.home { hole.tee } else { b.prev }, hole.tee);
@@ -590,7 +620,15 @@ impl Sim {
     }
 
     /// 一小段（`dt` 秒）：受力、前進、處理接觸。回傳球是不是穩穩停在不會動的地上
-    fn part(&mut self, hole: &Hole, poses: &[(Pose, Pose)], b: &mut Ball, seat: u8, t: f64, dt: f64) -> bool {
+    fn part(
+        &mut self,
+        hole: &Hole,
+        poses: &mut [Option<(Pose, Pose)>],
+        b: &mut Ball,
+        seat: u8,
+        t: f64,
+        dt: f64,
+    ) -> bool {
         let mut force = v3(0.0, -GRAVITY, 0.0);
         let playing = b.phase == Phase::Live;
         if playing {
@@ -645,10 +683,14 @@ impl Sim {
                     consider(touch, V3::ZERO, false);
                 }
             }
-            for (m, (now, then)) in hole.movers.iter().zip(poses) {
+            for (m, pose) in hole.movers.iter().zip(poses.iter_mut()) {
                 if p.x < m.lo.x || p.y < m.lo.y || p.z < m.lo.z || p.x > m.hi.x || p.y > m.hi.y || p.z > m.hi.z {
                     continue;
                 }
+                if self.bare && !m.cued() {
+                    continue;
+                }
+                let (now, then) = pose.get_or_insert_with(|| (m.pose(t, &self.scene), m.pose(t - DT, &self.scene)));
                 let q = now.undo(p);
                 m.mesh.near(q - around, q + around, |tri| {
                     if let Some(touch) = tri.touch(q, RADIUS + SKIN) {
@@ -660,7 +702,19 @@ impl Sim {
             }
             let Some(c) = worst else { break };
 
-            if c.mat == surface::WATER {
+            if c.mat == surface::LAKE {
+                let into = -v.dot(c.n);
+                let flat = v + c.n * into;
+                let l = flat.len();
+                if l > SKIP && into < STEEP * l {
+                    p += c.n * c.depth.max(0.0);
+                    v = flat * SKIPPED + c.n * (into * LIFT).max(l * FLOAT);
+                    before = v;
+                    self.say(What::Kick, seat, c.mat, l, p);
+                    continue;
+                }
+            }
+            if c.mat == surface::WATER || c.mat == surface::LAKE {
                 b.phase = Phase::Sunk;
                 b.timer = 0;
                 b.pos = p;
@@ -742,7 +796,7 @@ impl Sim {
                 } else if g.n.y > 0.5 {
                     b.out = 0;
                 }
-                if still && firm && playing && b.rest + 1 == REST && g.mat != surface::OUT {
+                if still && firm && playing && b.rest + 1 == REST && g.mat != surface::OUT && !hole.floods(p) {
                     b.pos = p;
                     b.settle();
                 }
@@ -771,7 +825,7 @@ impl Sim {
             if b.skip as usize == i + 1 && !inside {
                 b.skip = 0;
             }
-            if !inside || !z.on(t) {
+            if !inside || !z.on(t, &self.scene) {
                 continue;
             }
             match z.kind {
@@ -793,6 +847,7 @@ impl Sim {
                     }
                 }
                 ZoneKind::Field => *force += z.push,
+                ZoneKind::Wade => *force += z.push - b.vel * z.limit,
                 ZoneKind::Well => *force += z.pull(b.pos),
                 ZoneKind::Carry => {
                     if b.skip as usize != i + 1 {
@@ -804,11 +859,23 @@ impl Sim {
                         return;
                     }
                 }
+                ZoneKind::Launch => {
+                    if (b.vel - z.exit).len2() > 1.0 {
+                        self.say(What::Leave, seat, i as u8, z.exit.len(), b.pos);
+                    }
+                    b.vel = z.exit;
+                    b.rest = 0;
+                }
                 ZoneKind::Kill => {
-                    b.phase = Phase::Out;
                     b.timer = 0;
                     b.rest = 0;
-                    self.say(What::Out, seat, 0, 0.0, b.pos);
+                    if z.limit > 0.0 {
+                        b.phase = Phase::Sunk;
+                        self.say(What::Splash, seat, 0, b.vel.len(), b.pos);
+                    } else {
+                        b.phase = Phase::Out;
+                        self.say(What::Out, seat, 0, 0.0, b.pos);
+                    }
                     return;
                 }
             }
@@ -818,7 +885,7 @@ impl Sim {
     /// 球撞球：一樣重，彈回九成多。只是靠在一起的不算撞，待在原地多久照樣算下去：
     /// 每一步都當成剛被撞到的話，貼在一起的球永遠停不好，那幾個人就打不了了
     fn clack(&mut self, hole: &Hole) {
-        let asleep = |b: &Ball| b.phase == Phase::Live && b.rest > REST && calm(hole, b.pos);
+        let asleep = |b: &Ball| b.phase == Phase::Live && b.rest > REST && calm(hole, b.pos, true);
         for i in 0..self.balls.len() {
             for j in i + 1..self.balls.len() {
                 let (mut a, mut b) = (self.balls[i], self.balls[j]);
@@ -869,17 +936,19 @@ fn inside(p: V3, lo: V3, hi: V3) -> bool {
     p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y && p.z >= lo.z && p.z <= hi.z
 }
 
-/// 停在這裡的球不會被機關或風碰到
-fn calm(hole: &Hole, p: V3) -> bool {
-    !hole.movers.iter().any(|m| inside(p, m.lo, m.hi)) && !hole.zones.iter().any(|z| z.stirs() && z.holds(p))
+/// 停在這裡的球不會被機關或風碰到。`cued`：跟著開關動的機關、壓著的開關也算
+fn calm(hole: &Hole, p: V3, cued: bool) -> bool {
+    !hole.movers.iter().any(|m| (cued || !m.cued()) && inside(p, m.lo, m.hi))
+        && !hole.zones.iter().any(|z| z.stirs() && z.holds(p))
+        && !(cued && hole.cues.iter().any(|c| c.kept(p)))
 }
 
 /// 有沒有機關剛掃過、或是馬上要掃過放在 `p` 的球（第 `t` 秒的前半秒到後一秒多）
-fn swept(hole: &Hole, p: V3, t: f64) -> bool {
+fn swept(hole: &Hole, scene: &Scene, p: V3, t: f64) -> bool {
     let room = v3(RADIUS, RADIUS, RADIUS);
     hole.movers.iter().filter(|m| inside(p, m.lo, m.hi)).any(|m| {
         (-30..72).any(|k| {
-            let q = m.pose(t + f64::from(k) / 60.0).undo(p);
+            let q = m.pose(t + f64::from(k) / 60.0, scene).undo(p);
             let mut hit = false;
             m.mesh.near(q - room, q + room, |tri| hit |= tri.touch(q, RADIUS).is_some());
             hit

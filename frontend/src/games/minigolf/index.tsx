@@ -42,7 +42,7 @@ export default function MiniGolf() {
   const [error, setError] = useState<string | null>(null)
   const [got, setGot] = useState(0)
   /** 現在畫面上的場景；換場景的時候蓋著載入中 */
-  const [shown, setShown] = useState<{ world: WorldId; names: string[] } | null>(null)
+  const [shown, setShown] = useState<{ world: WorldId; holes: { name: string; tip?: string }[] } | null>(null)
   const [map, setMap] = useState<MapId>(() => MAPS.find((m) => m.id === load<string>('golf:map', 'frost'))?.id ?? 'frost')
   const [touch, setTouch] = useState(coarse)
   const [locked, setLocked] = useState(false)
@@ -50,7 +50,7 @@ export default function MiniGolf() {
   const [board, setBoard] = useState(false)
   const [chat, setChat] = useState(false)
   const [big, setBig] = useState<Big | null>(null)
-  const [note, setNote] = useState<{ id: number; text: string } | null>(null)
+  const [note, setNote] = useState<{ id: number; text: string; good: boolean; wide: boolean } | null>(null)
   /** 最後一洞的煙火正在放：成績表等幾毫秒再出來 */
   const [show, setShow] = useState<{ id: number; ms: number } | null>(null)
   const [focus, setFocus] = useState<number | null>(null)
@@ -91,8 +91,9 @@ export default function MiniGolf() {
     setBoard(false)
   }
 
-  function say(text: string) {
-    setNote({ id: nextId.current++, text })
+  /** 畫面上說一句話。`wide`：直拿的手機上橫著放，不擠在右上角 */
+  function say(text: string, good = false, wide = text.length > 9) {
+    setNote({ id: nextId.current++, text, good, wide })
   }
 
   function onKey(code: string) {
@@ -122,6 +123,7 @@ export default function MiniGolf() {
       else if (s.type === 'focus') setFocus(s.seat)
       else if (s.type === 'key') onKey(s.code)
       else if (s.type === 'show') setShow({ id: nextId.current++, ms: s.ms })
+      else if (s.type === 'say') say(s.seat === undefined || s.seat === me ? s.text : `${seatName(party, s.seat)} ${s.text}`, s.good, true)
     }
   })
 
@@ -172,7 +174,7 @@ export default function MiniGolf() {
     const tick = window.setInterval(() => setGot(Math.floor(progress() * 100)), 200)
     let old = false
     game.show(want).then(
-      (done) => done && setShown({ world: want, names: game.holeNames() }),
+      (done) => done && setShown({ world: want, holes: game.holes() }),
       (e: unknown) => {
         console.error(e)
         if (!old) setError('地圖下載不下來，檢查一下網路，再重新整理試試。')
@@ -277,7 +279,7 @@ export default function MiniGolf() {
   }, [big])
   useEffect(() => {
     if (!note) return
-    const t = window.setTimeout(() => setNote((n) => (n?.id === note.id ? null : n)), 2600)
+    const t = window.setTimeout(() => setNote((n) => (n?.id === note.id ? null : n)), 2600 + Math.max(0, note.text.length - 12) * 90)
     return () => window.clearTimeout(t)
   }, [note])
   useEffect(() => {
@@ -329,7 +331,7 @@ export default function MiniGolf() {
   }
 
   const exitLabel = lobby.code ? '回到遊戲室' : '回到小遊戲'
-  const course = view && shown?.world === want ? shown.names[first % FRONT] : undefined
+  const course = view && shown?.world === want ? shown.holes[first % FRONT] : undefined
   const loading = !error && (!ready || shown?.world !== want)
   const askClick = hands && !loading && !touch && !free && !locked
   const watching = live && view !== null && (me === null || seat?.done === true) && focus !== null && focus !== me
@@ -354,7 +356,7 @@ export default function MiniGolf() {
         >
           <Glyph d={playing ? LIST : LEFT} />
         </button>
-        {view && live && <Sign party={party} view={view} name={course ?? ''} />}
+        {view && live && <Sign party={party} view={view} name={course?.name ?? ''} />}
         <div className="gf-top-end">
           {view && <Clock view={view} at={party.viewAt} />}
           {live && (
@@ -372,8 +374,9 @@ export default function MiniGolf() {
       {live && view?.stage === 'intro' && course && (
         <div className={`gf-intro${moved ? ' later' : ''}`} key={`hole ${holeKey}`}>
           <b>{first + 1}</b>
-          <strong>{course}</strong>
+          <strong>{course.name}</strong>
           <span>標準桿 {view.pars[view.hole]}</span>
+          {course.tip && <p>{course.tip.replace(/(\d) (?=\S)/g, '$1\u00a0')}</p>}
         </div>
       )}
       {live && view?.stage === 'intro' && moved && <Chapter key={`half ${holeKey}`} world={want} from={view.stageMs} />}
@@ -384,7 +387,7 @@ export default function MiniGolf() {
         </div>
       )}
       {live && note && (
-        <div className="gf-note" key={`note ${note.id}`} role="status">
+        <div className={`gf-note${note.good ? ' good' : ''}${note.wide ? ' wide' : ''}`} key={`note ${note.id}`} role="status">
           {note.text}
         </div>
       )}

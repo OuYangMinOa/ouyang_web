@@ -252,6 +252,16 @@ def unbury(part, dark, amb, sun):
     return full[:, :3], full[:, 3]
 
 
+def under(w, part):
+    """水面伸進岸邊地底下的頂點：地只有薄薄一片，埋得淺的會漏到一點光，看亮不亮分不出來，直接比高度"""
+    at = np.flatnonzero((part.layer == kit.LAYER['water']) & (part.n[:, 2] > 0.95))
+    (x0, y0), (x1, y1) = w.size
+    x, y, z = part.p[at].T
+    out = np.zeros(len(part.p), bool)
+    out[at] = (x > x0) & (x < x1) & (y > y0) & (y < y1) & (w.height(x, y) > z + 0.004)
+    return out
+
+
 def named(p):
     """位置當名字：同一個地方的頂點不管屬於哪個三角形，名字都一樣"""
     q = np.round(p / 1e-4).astype(np.int64).astype(np.uint64)
@@ -379,6 +389,8 @@ def scene(world, samples):
     b = halves(w.dotted, 'dotted') if len(w.dotted.f) else []
     models = {k: stage.add(p, k) for k, p in w.kinds.items()}
     for k, x, y, z, yaw, s in w.trees:
+        if k.startswith('crop'):          # 會被割掉的稻子不留影子，不然割完地上還是黑的
+            continue
         o = bpy.data.objects.new(k, models[k].data)
         o.location, o.rotation_euler, o.scale = (x, y, z), (0, 0, yaw), (s, s, s)
         sc.collection.objects.link(o)
@@ -422,9 +434,14 @@ def bake(world, size=2048, samples=128):
     for ob, idx, q in b:
         amb, lit = k.light(ob, None, 1.5)
         lum = amb.mean(-1)
-        amb, w.dot_sun[idx] = unbury(q, k.buried(ob) | (lum < np.median(lum) * 0.03), amb, lit)
+        amb, w.dot_sun[idx] = unbury(q, k.buried(ob) | under(w, q) | (lum < np.median(lum) * 0.03), amb, lit)
         w.dot_amb[idx] = calm(q, amb)
     w.dotted, w.dot_amb, w.dot_sun = reveal(k, w.dotted, w.dot_amb, w.dot_sun)
+    for code_ in getattr(w, 'sheets', ()):
+        # 會掀起來的水面（第二層材質是編號）：岸邊石頭的影子不要留在上面，不然掀起來以後那一塊是黑的
+        at = (w.dotted.layer2 == code_) & (w.dotted.film > 0)
+        for light in (w.dot_amb, w.dot_sun):
+            light[at] = np.maximum(light[at], 0.85 * np.median(light[at], 0))
     w.probe_at = w.probes()
     (w.probe_up, w.probe_sun), (w.probe_down, _) = (k.spots(w.probe_at, V(0, 0, z)) for z in (1, -1))
     log('頂點和量光點算好')

@@ -5,27 +5,41 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use crate::course::{Course, Hole};
+use crate::course::{Course, Hole, Lit, Scene};
 use crate::math::v3;
 use crate::sim::{Ball, PACKED, Shot, Sim};
 
 /// 一個事件攤成幾個數字：第幾步、什麼事、誰、另一個、多大力、x、y、z
 const EVENT: usize = 8;
 const SEATS: usize = 8;
+/// 一個開關攤成幾個數字：從第幾步、到第幾步、第幾次
+const LIT: usize = 3;
 
 struct World {
     /// 地圖檔，和裡面的每一洞
     file: Vec<u8>,
     holes: Vec<Arc<Hole>>,
+    /// 正在打第幾洞
+    at: usize,
     base: Option<Sim>,
     live: Option<Sim>,
+    /// 沒有在打的洞的開關（第幾洞、第幾步）：畫面會連著問同一洞的每個機關
+    parade: (usize, u32, Scene),
     /// 跟 JavaScript 交換數字的地方
     desk: Vec<f64>,
 }
 
 thread_local! {
     static WORLD: RefCell<World> =
-        const { RefCell::new(World { file: Vec::new(), holes: Vec::new(), base: None, live: None, desk: Vec::new() }) };
+        RefCell::new(World {
+            file: Vec::new(),
+            holes: Vec::new(),
+            at: 0,
+            base: None,
+            live: None,
+            parade: (usize::MAX, 0, Scene::default()),
+            desk: Vec::new(),
+        });
 }
 
 fn with<T>(f: impl FnOnce(&mut World) -> T) -> T {
@@ -76,11 +90,18 @@ pub extern "C" fn open(index: usize, seats: usize, collide: u32) -> u32 {
         let sim = Sim::new(Arc::clone(hole), seats.min(SEATS), collide != 0);
         w.live = Some(sim.clone());
         w.base = Some(sim);
+        w.at = index;
         1
     })
 }
 
-/// 桌上有每一顆球的狀態（伺服器在第 `tick` 步的），當成新的起點；還沒發生的桿之後用 `shot` 補
+/// 不打了，回大廳
+#[unsafe(no_mangle)]
+pub extern "C" fn close() {
+    with(|w| (w.base, w.live) = (None, None));
+}
+
+/// 桌上有伺服器在第 `tick` 步的狀態，當成新的起點：每一顆球、每一個開關、割過的稻子。還沒發生的桿之後用 `shot` 補
 #[unsafe(no_mangle)]
 pub extern "C" fn load(tick: u32) {
     with(|w| {
@@ -89,6 +110,14 @@ pub extern "C" fn load(tick: u32) {
             if let Some(n) = desk.get(i * PACKED..(i + 1) * PACKED) {
                 *b = Ball::unpack(n.try_into().unwrap());
             }
+        }
+        let rest = desk.get(SEATS * PACKED..).unwrap_or_default();
+        for (lit, n) in base.scene.lit.iter_mut().zip(rest.chunks_exact(LIT)) {
+            *lit = Lit { from: n[0] as u32, last: n[1] as u32, count: n[2] as u32 };
+        }
+        let rest = rest.get(base.scene.lit.len() * LIT..).unwrap_or_default();
+        for (word, n) in base.scene.mown.iter_mut().zip(rest) {
+            *word = *n as u32;
         }
         base.tick = tick;
         base.clear_shots();
@@ -142,13 +171,60 @@ pub extern "C" fn events(limit: usize) -> usize {
     })
 }
 
+/// 第 `hole` 洞的每一個開關在第 `tick` 步的樣子放到桌上，回傳幾個
+#[unsafe(no_mangle)]
+pub extern "C" fn lit(hole: usize, tick: u32) -> usize {
+    with(|w| {
+        let World { holes, live, at, parade, desk, .. } = w;
+        let Some(h) = holes.get(hole) else { return 0 };
+        let scene = scene(live.as_ref(), *at, parade, h, hole, tick);
+        let count = scene.lit.len().min(desk.len() / LIT);
+        for (l, n) in scene.lit.iter().zip(desk.chunks_exact_mut(LIT)) {
+            n.copy_from_slice(&[f64::from(l.from), f64::from(l.last), f64::from(l.count)]);
+        }
+        count
+    })
+}
+
+/// 割過的稻子放到桌上（一個數字 32 格），回傳幾個數字
+#[unsafe(no_mangle)]
+pub extern "C" fn mown() -> usize {
+    with(|w| {
+        let World { live: Some(live), desk, .. } = w else { return 0 };
+        for (word, n) in live.scene.mown.iter().zip(desk.iter_mut()) {
+            *n = f64::from(*word);
+        }
+        live.scene.mown.len().min(desk.len())
+    })
+}
+
+/// 第 `hole` 洞在第 `tick` 步的開關：正在打的是球碰出來的，其他的輪流自己動（`parade` 記著上一次算好的）
+fn scene<'a>(
+    live: Option<&'a Sim>,
+    at: usize,
+    parade: &'a mut (usize, u32, Scene),
+    h: &Hole,
+    hole: usize,
+    tick: u32,
+) -> &'a Scene {
+    if let Some(live) = live.filter(|_| at == hole) {
+        return &live.scene;
+    }
+    if (parade.0, parade.1) != (hole, tick) {
+        *parade = (hole, tick, Scene::parade(h, tick));
+    }
+    &parade.2
+}
+
 /// 第 `hole` 洞的第 `index` 個機關在第 `tick` 步（可以有小數）的位置：桌上放 4x4 矩陣（直排，跟 three.js 一樣）
 #[unsafe(no_mangle)]
 pub extern "C" fn pose(hole: usize, index: usize, tick: f64) -> u32 {
     with(|w| {
-        let World { holes, desk, .. } = w;
-        let Some(m) = holes.get(hole).and_then(|h| h.movers.get(index)) else { return 0 };
-        let pose = m.pose(tick / f64::from(crate::sim::HZ));
+        let World { holes, live, at, parade, desk, .. } = w;
+        let Some(h) = holes.get(hole) else { return 0 };
+        let Some(m) = h.movers.get(index) else { return 0 };
+        let scene = scene(live.as_ref(), *at, parade, h, hole, tick as u32);
+        let pose = m.pose(tick / f64::from(crate::sim::HZ), scene);
         let at = pose.apply(v3(0.0, 0.0, 0.0));
         let t = pose.turn;
         let Some(out) = desk.get_mut(..16) else { return 0 };
