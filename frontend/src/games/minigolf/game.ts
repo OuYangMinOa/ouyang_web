@@ -776,7 +776,7 @@ export class GolfGame {
       ball.mesh.visible = shown && scale > 0.01
       ball.roll(vel, up, p.on(i) !== Mat.Air, moving ? dt : 0)
       ball.place(a, scale)
-      this.view.world!.probe(a, ball.light)
+      this.view.world!.probe(a, ball.light, true)
       ball.lit()
       ball.trail.update(moving && phase !== Phase.Sunk ? a : null, vel.length(), time)
       // 不會互撞的時候，疊在自己的球上的別人變半透明

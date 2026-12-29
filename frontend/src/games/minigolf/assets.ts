@@ -116,8 +116,8 @@ export interface World {
   trees: { geometry: BufferGeometry; places: number; name: string }[]
   light: Texture
   sun: Texture
-  /** `at` 附近有多亮 */
-  probe(at: Vector3, out: Light): Light
+  /** `at` 附近有多亮；`seen`：再暗也看得到（球和推桿） */
+  probe(at: Vector3, out: Light, seen?: boolean): Light
 }
 
 type Reader = ReturnType<typeof unpack<WorldHead>>
@@ -167,6 +167,9 @@ function mesh(r: Reader, h: MeshHead, extra: (add: (name: string, a: BufferAttri
 const glow = (r: Reader, h: MeshHead) => mesh(r, h, (add) => add('glow', new BufferAttribute(r.read(h.count, 4, false), 4, true)))
 const shaded = (r: Reader, h: MeshHead) => mesh(r, h, (add) => add('sky', new BufferAttribute(r.read(h.count, 1, false), 1, true)))
 
+/** 球和推桿再暗，也有這張地圖一般亮度的幾成：空心木頭、烤吐司機裡面幾乎全黑，球會看不見 */
+const DIM = 0.2
+
 /** 每一個量光點放進格子裡，找附近的幾個照距離混合 */
 function probes(r: Reader, head: WorldHead) {
   const { count, lo, hi } = head.probes
@@ -177,7 +180,16 @@ function probes(r: Reader, head: WorldHead) {
   const size = 1.5
   const grid = new Map<string, number[]>()
   const key = (x: number, z: number) => `${Math.floor(x / size)},${Math.floor(z / size)}`
+  // 埋在牆或地形裡的量光點：上下都全黑，太陽也照不到。用了的話，球從旁邊飛過會突然變黑
+  const buried = (i: number) => {
+    let sum = sun[i]
+    for (let k = i * 3; k < i * 3 + 3; k++) sum += up[k] + down[k]
+    return sum <= 12
+  }
+  const sky: number[] = []
   for (let i = 0; i < count; i++) {
+    if (buried(i)) continue
+    sky.push(up[i * 3] + up[i * 3 + 1] + up[i * 3 + 2])
     const k = key(at[i * 3], at[i * 3 + 2])
     const list = grid.get(k)
     if (list) list.push(i)
@@ -185,7 +197,8 @@ function probes(r: Reader, head: WorldHead) {
   }
   // 存的時候開過根號
   const light = (a: ArrayLike<number>, i: number) => (a[i] / 255) ** 2 * head.range
-  return (p: Vector3, out: Light) => {
+  const dim = (sky.sort((a, b) => a - b)[sky.length >> 1] / 765) ** 2 * head.range * DIM
+  return (p: Vector3, out: Light, seen = false) => {
     let total = 0
     const u = [0, 0, 0]
     const d = [0, 0, 0]
@@ -213,6 +226,13 @@ function probes(r: Reader, head: WorldHead) {
         out.down[k] = d[k] / total
       }
       out.sun = s / total
+    }
+    const lack = seen ? dim - (out.up[0] + out.up[1] + out.up[2]) / 3 : 0
+    if (lack > 0) {
+      for (let k = 0; k < 3; k++) {
+        out.up[k] += lack
+        out.down[k] += lack * 0.5
+      }
     }
     return out
   }
