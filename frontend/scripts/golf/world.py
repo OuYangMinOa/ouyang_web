@@ -69,6 +69,7 @@ class World:
         self.shore = None         # 海邊的地圖：(低於這裡是沙灘, 高於這裡是草地)
         self.cling = 0.75         # 法線的 z 低於這個的沙灘變成岩石（越小、沙子可以待在越陡的地方）
         self.sea = None           # 海面多高：水底下的地形不用畫
+        self.bank = None          # 球道旁邊幾公尺內的土坡最多比球道高多少、再出去每公尺可以多高：站在山腳下推桿，鏡頭才不會埋進山裡
         self.sand = V(1.08, 1.20, 1.72)      # 沙子的顏色倍數（貼圖本身偏橘）
         self.paint = None         # 地形再上一次色（火山灰、岩漿旁邊）：(零件, 點, 0 草地或岩石／1 路或沙灘)
 
@@ -137,6 +138,19 @@ class World:
                 want[ii] = (np.asarray(pts)[idx, 2] * k).sum(1) / k.sum(1)
         for shape, z in self.carve:
             cap = np.where(shapely.contains_xy(shape, X, Y), np.minimum(cap, z), cap)
+        for h in self.holes if self.bank else ():
+            reach, high, steep = self.bank
+            for poly, pts, _ in h.outlines:
+                a, b, c, d = poly.bounds
+                more = reach + 4.0
+                i, j = np.nonzero((X > a - more) & (X < c + more) & (Y > b - more) & (Y < d + more) & np.isnan(want))
+                away = shapely.distance(poly, shapely.points(X[i, j], Y[i, j]))
+                i, j, away = i[away < more], j[away < more], away[away < more]
+                if len(i):
+                    from scipy.spatial import cKDTree
+                    # 隧道、管子的邊緣比中間高：從附近最低的地方算起
+                    z = np.array([pts[q, 2].min() for q in cKDTree(pts[:, :2]).query_ball_point(np.column_stack([X[i, j], Y[i, j]]), away + 2.2)])
+                    cap[i, j] = np.minimum(cap[i, j], z + high + steep * np.maximum(away - reach, 0))
         for x, y, r, z in self.pads:
             m = np.hypot(X - x, Y - y) < r
             want[m & np.isnan(want)] = z

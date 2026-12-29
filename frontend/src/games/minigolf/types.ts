@@ -1,8 +1,8 @@
 import type { PartyTypes } from '../shared/useParty'
 
-export type MapId = 'frost' | 'lantern' | 'pirate' | 'toys' | 'park' | 'moon'
+export type MapId = 'frost' | 'lantern' | 'pirate' | 'toys' | 'park' | 'moon' | 'taiwan'
 /** 場景（`maps/` 底下的資料夾）：每張地圖有前後半場兩個 */
-export type WorldId = MapId | 'aurora' | 'terrace' | 'volcano' | 'kitchen' | 'manor' | 'abyss'
+export type WorldId = MapId | 'aurora' | 'terrace' | 'volcano' | 'kitchen' | 'manor' | 'abyss' | 'islets'
 
 /** 前半場幾洞，第 10 洞開始是後半場（後端 `minigolf/maps.rs` 的 FRONT） */
 export const FRONT = 9

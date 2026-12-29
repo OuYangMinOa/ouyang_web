@@ -805,7 +805,7 @@ GET  /api/games/lobby/{code}/ws?player=<id>&name=<暱稱>
 - **操作**：移動滑鼠瞄準，按住左鍵往後拉蓄力，放開打出去；推回去或按右鍵取消。視角可以壓到貼著地板，再壓就往上看。滾輪調鏡頭遠近，Tab 計分卡，Enter 聊天，Esc 選單。
   鍵盤也能打（方向鍵轉、按住空白鍵蓄力）。手機拖畫面轉視角、按住右邊的力道條往下拉。力道條上的黃線是上一桿的力道。
   蓄力的時候左右移也會轉方向（手機是拉著力道條的手指左右移，或用另一隻手指拖畫面）；往後拉時手歪一點、畫弧線不算（`input.ts` 的 `split`）。
-- **六張地圖**，各有前九洞和比較難的後五洞；後五洞在另一個場景。後兩張（選單上標「較難」）的前九洞就跟前四張的後五洞一樣難，後五洞又更難（標準桿）：
+- **七張地圖**，各有前九洞和後五洞；後五洞在另一個場景。前四張的後五洞比較難；遊樂園和月球基地（選單上標「較難」）的前九洞就跟那些後五洞一樣難，後五洞又更難；環島（標「長距離」）每一洞都很遠，但不難（標準桿）：
   - 霜嶺村：村口 2、冰河 4、水車 4、滑雪跳台 3、半管 3、屋頂 4、木材場 3、纜車 4、鐘樓 4。
     後半場「極光嶺」：冰裂谷 4、水晶洞 3、風車 4、雪橇道 3、雪怪 4。
   - 燈籠山城：石階 3、茶壺 3、燈籠巷 3、礦車 4、屋瓦 3、水圳 3、鼓樓 4、舞龍 2、天燈 4。
@@ -818,6 +818,8 @@ GET  /api/games/lobby/{code}/ws?player=<id>&name=<暱稱>
     後半場「幽靈古堡」：墓園 5、會動的樓梯 5、圖書室 5、管風琴 5、女巫的大鍋 5。
   - 月球基地（重力只有四成）：登月 3、環形山 4、太陽能板 3、月兔 4、氣密艙 4、衛星天線 4、溫室 5、電磁砲 5、太空電梯 4。
     後半場「黑洞邊緣」：行星環 5、引力彈弓 5、顛倒艙 5、蟲洞 5、事件視界 5。重力會把球拉彎，還有一段路的重力上下顛倒，球在天花板上滾。
+  - 環島（縮小的台灣打一圈，路上的箭頭會幫忙加速）：台北101 3、高鐵 3、日月潭 3、阿里山 4、龍虎塔 3、落山風 3、伯朗大道 4、太魯閣 4、雪隧 3。
+    後半場「跳島」：花瓶岩 3、飛魚 3、風獅爺 3、藍眼淚 3、花火節 4。島和島之間用跳的，或是坐在飛魚嘴裡、讓風獅爺吹過去。
 - 房主的選項：地圖、球會不會互撞（會）、3／6／9／14 洞或只打後 5 洞（9）、一洞 1／2／3 分鐘（2）。
   14 洞的局一開打就在背景下載後半場，第 10 洞換場景時不用等；9 洞以下的局不會下載。
 - 飛出球道或掉進水裡就回到原位，不多加桿（打出去的那一桿還是算）；打滿 13 桿或時間到還沒進洞記 14 桿。
@@ -844,7 +846,7 @@ GET  /api/games/lobby/{code}/ws?player=<id>&name=<暱稱>
 
 ```
 cd frontend
-python scripts/golf/maps/frost.py              # 重建一個場景：碰撞、模型、光（frost／lantern／pirate／toys／park／moon，後半場 aurora／terrace／volcano／kitchen／manor／abyss）
+python scripts/golf/maps/frost.py              # 重建一個場景：碰撞、模型、光（frost／lantern／pirate／toys／park／moon／taiwan，後半場 aurora／terrace／volcano／kitchen／manor／abyss／islets）
 python scripts/golf/maps/frost.py --quick      # 光算得粗一點，先看樣子
 python scripts/golf/maps/frost.py --physics    # 只重算球道的碰撞
 python scripts/golf/fetch.py                   # 下載貼圖用的照片（放在 node_modules/.cache/golf/）
@@ -853,11 +855,11 @@ python scripts/golf/props.py                   # 旗桿、旗子、推桿和球
 python scripts/golf-sfx.py cup                 # 重做名字開頭是 cup 的音效（需要 ffmpeg）
 ```
 
-- 每一洞是 `maps/<場景>.py` 裡的一個函數：球道、矮牆、機關、加速區、洞口和模型寫在一起，畫面和碰撞從同一份形狀產生；後半場比較大的模型放在 `maps/<場景>_models.py`。共用的零件看 `lane.py`（球道）、`curbs.py`（矮牆）、`rig.py`（機關、水面、遠山）、`kit.py`（基本形狀）。
+- 每一洞是 `maps/<場景>.py` 裡的一個函數：球道、矮牆、機關、加速區、洞口和模型寫在一起，畫面和碰撞從同一份形狀產生；比較大的模型放在 `maps/<場景>_models.py`。共用的零件看 `lane.py`（球道）、`curbs.py`（矮牆）、`rig.py`（機關、水面、遠山）、`kit.py`（基本形狀）。
 - 前後兩個場景的配對在後端 `minigolf/maps.rs` 的 `source` 和前端 `minigolf/maps.ts` 的 `back`；色調、霧、天空、選單背景的鏡頭在 `moods.ts`。
 - 會動、會響的裝飾用 `w.marks` 標在地圖上（種類看 `assets.ts` 的 `Mark`）：`beat` 照機關的節奏出聲（菜刀、石像的牙齒），`puff` 一直冒煙、火、風，
-  `stream` 是流水（大廚房的是平底鍋滋滋響、古堡的是大鍋），`carp`／`rocket` 載球飛，`crater`／`party` 在有人打進那一洞時爆發（火山、生日蛋糕的彩帶），
-  `pipe` 是球滾進去會響的風琴音管，`coil`／`zap` 是電磁砲的線圈和砲口。
+  `stream` 是流水（大廚房的是平底鍋滋滋響、古堡的是大鍋），`carp`／`flyfish`／`rocket` 載球飛，`crater`／`party` 在有人打進那一洞時爆發（火山、生日蛋糕的彩帶），
+  `pipe` 是球滾進去會響的風琴音管，`coil`／`zap` 是電磁砲的線圈和砲口（地上的加速箭頭也是 `coil`），`firework` 是澎湖放煙火的船（`toys.ts` 的 `Fireworks`）。
 - 場景自己的聲音叫 `<場景>_<名字>-1.mp3`，放進 `sfx/` 就會用；`enter`／`leave`／`out`／`splash`／`stream`／`motor` 這些有的話就代替共用的。
 - 機關的種類在 `course.rs`：`Mover` 有轉、擺、滑、沿著軌道走、一開一關的門、摩天輪的車廂；`Zone` 有加速、載著走、輸送帶、固定方向的力（重力顛倒的地方）、往中心拉（星球、黑洞），
   加上 `period`／`duty` 就會一陣一陣的。
@@ -869,11 +871,11 @@ python scripts/golf-sfx.py cup                 # 重做名字開頭是 cup 的�
 | --- | --- | --- |
 | [Poly Haven](https://polyhaven.com) 的照片材質（清單在 `golf/fetch.py`） | 石頭、木頭、樹皮、灰泥、雪、沙、金屬的底，再重新上色、畫出筆觸 | CC0 |
 | Kenney 的 Impact Sounds、Casino Audio、RPG Audio | 擊球、撞牆、球互撞、進洞、木輪的吱嘎聲 | CC0 |
-| rubberduck 的 100 CC0 SFX、100 CC0 SFX #2、100 CC0 metal and wood SFX、40 CC0 water / splash / slime SFX、30 CC0 SFX loops、80 CC0 creature SFX、80 CC0 RPG SFX、50 CC0 sci-fi SFX | 撞木頭和石頭、水花、滾動、機器；遊樂園的地鼠、古堡的鐵門和鎖鏈、月球和黑洞的機器 | CC0 |
+| rubberduck 的 100 CC0 SFX、100 CC0 SFX #2、100 CC0 metal and wood SFX、40 CC0 water / splash / slime SFX、30 CC0 SFX loops、80 CC0 creature SFX、80 CC0 RPG SFX、50 CC0 sci-fi SFX | 撞木頭和石頭、水花、滾動、機器；遊樂園的地鼠、古堡的鐵門和鎖鏈、月球和黑洞的機器、環島的火車和鞭炮 | CC0 |
 | Benjamin Burnes（[abstraction](https://abstractionmusic.com)）的 Retail Therapy Sample Pack、Bottle Plops、Small Can、Kitchen Knives、Cat Meows、Slide Whistle、Smol Mechanisms、Fans and Drones、Organic Wooshes | 進洞、掉水裡、在硬地上滾；大廚房的菜刀、烤吐司機、貓叫；遊樂園的滑哨和夾娃娃機、古堡的斧頭、太空艙的風聲 | CC0 |
-| Versilian Studios 的 VCSL 和 VSCO 2 CE | 每張地圖自己的短旋律（雪村手鐘、燈籠山城越南箏、海盜灣馬林巴、玩具房鐵琴、遊樂園和古堡的管風琴、月球的電鋼琴、黑洞用弓拉的鐵琴）、響板、鈴、火車的汽笛 | CC0 |
-| 美國國家公園管理局（National Park Service） | 溪流、蟋蟀、海浪、海鷗、風、大砲、清晨的鳥叫、泥漿泉、間歇泉、柴火的劈啪聲、古堡的貓頭鷹和狼 | 公有領域 |
-| [wyzowl/sfx-kit](https://github.com/wyzowl/sfx-kit) | 掌聲、拉炮；古堡的鐵門、月球的電磁砲、黑洞的星門 | CC0 |
+| Versilian Studios 的 VCSL 和 VSCO 2 CE | 每張地圖自己的短旋律（雪村手鐘、燈籠山城越南箏、海盜灣馬林巴、玩具房鐵琴、遊樂園和古堡的管風琴、月球的電鋼琴、黑洞用弓拉的鐵琴、環島和跳島的豎琴）、響板、鈴、鑼、火車的汽笛、垃圾車的〈給愛麗絲〉（貝多芬，公有領域） | CC0 |
+| 美國國家公園管理局（National Park Service） | 溪流、蟋蟀、海浪、海鷗、風、大砲、清晨的鳥叫、泥漿泉、間歇泉、柴火和煙火的劈啪聲、古堡的貓頭鷹和狼、龍虎塔的吼聲（短吻鱷、灰熊） | 公有領域 |
+| [wyzowl/sfx-kit](https://github.com/wyzowl/sfx-kit) | 掌聲、拉炮；古堡的鐵門、月球的電磁砲、黑洞的星門、煙火的爆炸聲 | CC0 |
 
 ### 吃哪家
 

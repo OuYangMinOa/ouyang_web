@@ -51,6 +51,8 @@ export default function MiniGolf() {
   const [chat, setChat] = useState(false)
   const [big, setBig] = useState<Big | null>(null)
   const [note, setNote] = useState<{ id: number; text: string } | null>(null)
+  /** 最後一洞的煙火正在放：成績表等幾毫秒再出來 */
+  const [show, setShow] = useState<{ id: number; ms: number } | null>(null)
   const [focus, setFocus] = useState<number | null>(null)
   const [stale, setStale] = useState(false)
   const [sensitivity, setSensitivity] = useState(() => load('golf:sensitivity', 1))
@@ -84,6 +86,7 @@ export default function MiniGolf() {
     setLastHole(holeKey)
     setRead(view?.hole ? (party.chat.at(-1)?.id ?? -1) : -1)
     setBig(null)
+    setShow(null)
     setFocus(null)
     setBoard(false)
   }
@@ -118,6 +121,7 @@ export default function MiniGolf() {
       else if (s.type === 'stale') setStale(true)
       else if (s.type === 'focus') setFocus(s.seat)
       else if (s.type === 'key') onKey(s.code)
+      else if (s.type === 'show') setShow({ id: nextId.current++, ms: s.ms })
     }
   })
 
@@ -276,6 +280,11 @@ export default function MiniGolf() {
     const t = window.setTimeout(() => setNote((n) => (n?.id === note.id ? null : n)), 2600)
     return () => window.clearTimeout(t)
   }, [note])
+  useEffect(() => {
+    if (!show) return
+    const t = window.setTimeout(() => setShow((s) => (s?.id === show.id ? null : s)), show.ms)
+    return () => window.clearTimeout(t)
+  }, [show])
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -441,7 +450,7 @@ export default function MiniGolf() {
         </div>
       )}
 
-      {view && (view.stage === 'hole' || view.stage === 'end') && <Summary party={party} view={view} onLeave={leave} />}
+      {view && (view.stage === 'hole' || (view.stage === 'end' && !show)) && <Summary party={party} view={view} onLeave={leave} />}
 
       {menu && playing && (
         <Pause
