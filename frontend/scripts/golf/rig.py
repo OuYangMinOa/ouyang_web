@@ -336,11 +336,11 @@ def bell(s=1.0, tint='#a8793a'):
 _font = []
 
 
-def _glyphs(text, bold):
-    """一行字的平面網格：(點, 三角形)，中心在原點"""
+def _glyphs(text, bold, fine=3):
+    """一行字的平面網格：(點, 三角形)，中心在原點。`fine`：彎的地方切多細"""
     import bpy
     c = bpy.data.curves.new('t', 'FONT')
-    c.body, c.font, c.size, c.extrude, c.resolution_u = text, _font[0], 1.0, 0.0, 3
+    c.body, c.font, c.size, c.extrude, c.resolution_u = text, _font[0], 1.0, 0.0, fine
     c.align_x, c.align_y = 'CENTER', 'CENTER'
     c.offset = bold
     o = bpy.data.objects.new('t', c)
@@ -353,7 +353,7 @@ def _glyphs(text, bold):
     return p - (p.min(0) + p.max(0)) / 2, f
 
 
-def letters(text, high=0.3, deep=0.012, bold=0.004, tint='#f7efdc'):
+def letters(text, high=0.3, deep=0.012, bold=0.004, tint='#f7efdc', fine=3):
     """字的網格：站在 x-z 平面上、朝 -y，中心在原點；`high` 是一個國字多高"""
     import bpy
     if not _font:
@@ -362,7 +362,7 @@ def letters(text, high=0.3, deep=0.012, bold=0.004, tint='#f7efdc'):
         _font.append(bpy.data.fonts.load(str(file)))
         q = _glyphs('國', 0.0)[0]
         _font.append(float(np.ptp(q[:, 1])))
-    p, f = _glyphs(text, bold)
+    p, f = _glyphs(text, bold, fine)
     p = np.column_stack([p[:, 0], np.full(len(p), -deep), p[:, 1]]) * [high / _font[1], 1, high / _font[1]]
     q = kit.Part(p, f, np.tile(V(0, -1, 0), (len(p), 1)), p[:, [0, 2]], 'clay', hexa(tint))
     a = p[f]
@@ -606,16 +606,13 @@ def bar_gate(w, h, F, u, v, z, wide, period, phase, hold, tint='#b9382f', pole='
 SEA = ((0.0, '#c9efdd'), (0.4, '#8fe0d0'), (1.2, '#3fc3c4'), (2.6, '#1b9bb4'), (5.0, '#10709a'), (12.0, '#0c4f80'))
 
 
-def ocean(w, level=0.0, tints=SEA, step=1.25, reach=520, reef=0.0, foam=0.42):
-    """熱帶的海：照水深上色，淺的地方透出沙子，靠岸有泡沫。`reef`：海底的珊瑚讓顏色一塊一塊變深"""
+def ocean(w, level=0.0, tints=SEA, step=1.25, reach=520, reef=0.0, foam=0.42, cut=None):
+    """熱帶的海：照水深上色，淺的地方透出沙子，靠岸有泡沫。`reef`：海底的珊瑚讓顏色一塊一塊變深。`cut`：這塊地方不要鋪水面（會分開的海、看得到底的潟湖）"""
     (x0, y0), (x1, y1) = w.size
     at, col = np.array([t[0] for t in tints]), np.array([hexa(t[1]) for t in tints])
 
-    def grid(xs, ys, keep):
-        X, Y = np.meshgrid(xs, ys)
-        g = kit.surface(np.stack([X, Y, np.full(X.shape, float(level))], -1), 'water', np.full((X.size, 2), 0.5))
-        if g.n[:, 2].mean() < 0:
-            g.f, g.n = g.f[:, ::-1], -g.n
+    def shade(X, Y):
+        """這一點的海是什麼顏色、多少泡沫、多深"""
         near = (X >= x0) & (X <= x1) & (Y >= y0) & (Y <= y1)
         depth = level - np.where(near, w.height(X, Y), w.base(X, Y))
         p2 = np.stack([X, Y], -1)
@@ -624,12 +621,32 @@ def ocean(w, level=0.0, tints=SEA, step=1.25, reach=520, reef=0.0, foam=0.42):
         if reef:
             k = reef * smooth(0.10, 0.34, kit.N0(p2 + 31, 0.14, 3)) * smooth(0.7, 1.6, depth) * (1 - smooth(4, 8, depth))
             c = c * (1 - k[..., None] * V(0.45, 0.42, 0.30))
-        g.tint = c.reshape(-1, 3)
-        g.mix = (1 - smooth(0.0, foam, depth)).ravel()
+        return c.reshape(-1, 3), (1 - smooth(0.0, foam, depth)).ravel(), depth
+    w.sea_shade = shade
+
+    def grid(xs, ys, keep):
+        X, Y = np.meshgrid(xs, ys)
+        g = kit.surface(np.stack([X, Y, np.full(X.shape, float(level))], -1), 'water', np.full((X.size, 2), 0.5))
+        if g.n[:, 2].mean() < 0:
+            g.f, g.n = g.f[:, ::-1], -g.n
+        g.tint, g.mix, depth = shade(X, Y)
         mid = g.p[g.f].mean(1)
         return g.only((depth.ravel()[g.f].max(1) > -0.05) & keep(mid[:, 0], mid[:, 1])).on_vertices()
     xs, ys = np.linspace(x0, x1, int((x1 - x0) / step) + 1), np.linspace(y0, y1, int((y1 - y0) / step) + 1)
-    w.add(grid(xs, ys, lambda x, y: x > -9e9))
+    hole = shapely.union_all(cut) if cut else None
+    if hole is None:
+        w.add(grid(xs, ys, lambda x, y: x > -9e9))
+    else:
+        # 碰到缺口的那幾格拿掉，照著缺口的形狀重新鋪；格子的頂點對齊，中間才沒有縫
+        dx, dy = xs[1] - xs[0], ys[1] - ys[0]
+        i, j = np.meshgrid(np.arange(len(xs) - 1), np.arange(len(ys) - 1))
+        cells = shapely.box(xs[i], ys[j], xs[i + 1], ys[j + 1])
+        hit = shapely.intersects(cells, hole)
+        w.add(grid(xs, ys, lambda x, y: ~hit[np.clip(((y - y0) / dy).astype(int), 0, len(ys) - 2), np.clip(((x - x0) / dx).astype(int), 0, len(xs) - 2)]))
+        p, f, _ = sheet(shapely.union_all(cells[hit]).difference(hole), level, 2.001 * max(dx, dy), (0.35,), True)
+        g = kit.Part(p, f, np.tile(V(0, 0, 1), (len(p), 1)), np.full((len(p), 2), 0.5), 'water', 1.0)
+        g.tint, g.mix, depth = shade(p[:, 0], p[:, 1])
+        w.add(g.only(depth[g.f].max(1) > -0.05).on_vertices())
     far = lambda a, b: np.unique(np.r_[a - (np.geomspace(4, reach, 15) - 4)[::-1], np.linspace(a, b, 13), b + np.geomspace(4, reach, 15) - 4])
     w.add(grid(far(x0, x1), far(y0, y1), lambda x, y: ~((x > x0) & (x < x1) & (y > y0) & (y < y1))))
 

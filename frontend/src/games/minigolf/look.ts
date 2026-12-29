@@ -20,6 +20,9 @@ export interface Shared {
   /** 這一洞周圍的樣子（反射用），和拍的時候站在哪裡、周圍大概多大 */
   around: IUniform<CubeTexture | Texture | null>
   aroundAt: IUniform<Vector4>
+  /** 只有天空的反射，和這張地圖用不用得到（有海的才用） */
+  heaven: IUniform<CubeTexture | Texture | null>
+  open: IUniform<number>
   fogNear: IUniform<Color>
   fogSun: IUniform<Color>
   /** 濃度、從哪個高度開始變薄、變薄多快 */
@@ -37,7 +40,23 @@ export interface Shared {
   /** 每一顆球的位置（w 是半徑，0 是沒有）和顏色：貼地的陰影、冰上的倒影 */
   balls: IUniform<Vector4[]>
   ballTint: IUniform<Vector3[]>
+  /** 看得到底的潟湖：中心（y 是水面多高），w 是 1 才有；朝哪個方向（x、z）、半長、半寬 */
+  lagoon: IUniform<Vector4>
+  lagoonWay: IUniform<Vector4>
+  /** 會分開的海：從哪裡開始（y 是海面多高）、多長；往前的方向（x、z）、開始分開幾秒了、開始合起來幾秒了（還沒是負的） */
+  tideAt: IUniform<Vector4[]>
+  tideWay: IUniform<Vector4[]>
+  /** 自己會亮的小東西（藍眼淚、引線的火花）：位置、多亮；什麼顏色；離 `sparkArea` 的中心多近才照得到 */
+  sparks: IUniform<Vector4[]>
+  sparkColor: IUniform<Vector3>
+  sparkArea: IUniform<Vector4>
+  /** 水面上往外擴的光圈：中心的 x、z、半徑、多亮 */
+  rings: IUniform<Vector4[]>
 }
+
+/** 同時最多幾個會亮的小東西、幾個光圈 */
+export const SPARKS = 14
+export const RINGS = 4
 
 export const shared = (): Shared => ({
   skin: { value: null },
@@ -51,6 +70,8 @@ export const shared = (): Shared => ({
   sunColor: { value: new Color(1, 1, 1) },
   around: { value: null },
   aroundAt: { value: new Vector4(0, 0, 0, 0) },
+  heaven: { value: null },
+  open: { value: 0 },
   fogNear: { value: new Color(0.6, 0.72, 0.9) },
   fogSun: { value: new Color(1, 0.86, 0.68) },
   fog: { value: new Vector3(0.006, 0, 0.05) },
@@ -63,6 +84,14 @@ export const shared = (): Shared => ({
   wind: { value: new Vector2(0.6, 0.3) },
   balls: { value: Array.from({ length: 8 }, () => new Vector4()) },
   ballTint: { value: Array.from({ length: 8 }, () => new Vector3()) },
+  lagoon: { value: new Vector4() },
+  lagoonWay: { value: new Vector4(0, 1, 1, 1) },
+  tideAt: { value: Array.from({ length: 2 }, () => new Vector4()) },
+  tideWay: { value: Array.from({ length: 2 }, () => new Vector4(0, 1, -1, -1)) },
+  sparks: { value: Array.from({ length: SPARKS }, () => new Vector4()) },
+  sparkColor: { value: new Vector3() },
+  sparkArea: { value: new Vector4() },
+  rings: { value: Array.from({ length: RINGS }, () => new Vector4()) },
 })
 
 const VERTEX = /* glsl */ `
@@ -88,7 +117,50 @@ in vec4 top;
 out vec4 vGlow;
 uniform vec2 wind;
 #endif
+#ifdef CROP
+in float cut;
+uniform vec4 balls[8];
+#endif
+#ifdef FLAP
+/** 哪個方向擺、多大；多快、從頭到尾差幾個弧度 */
+uniform vec4 flap;
+uniform vec2 beat;
+#endif
 uniform float time;
+#if defined(ISLES) && defined(DOTTED)
+uniform vec4 tideAt[2];
+uniform vec4 tideWay[2];
+/** 分開的海：原本的位置（x、z）、沿著路走多遠、從牆腳到頂幾成高 */
+out vec4 vTide;
+/** 開了多少、是不是面對路的那一面 */
+out vec2 vOpen;
+
+/** 海分開的樣子：離中線 \`u\` 的水面會到哪裡（往外多遠、多高）。前面三成是立起來的牆，後面慢慢斜回海面 */
+vec2 heap(float u, float open, float ends) {
+  float s = clamp(u / 5.2, 0.0, 1.0), high = 1.22 * ends;
+  vec2 to;
+  if (s < 0.30) {
+    float t = s / 0.30;
+    to = vec2(2.10 + 0.62 * sin(3.14159265 * t) * (1.0 - 0.35 * t) + 0.12 * t, -0.50 + (high + 0.50) * pow(t, 0.85));
+  } else {
+    float q = (s - 0.30) / 0.70;
+    to = vec2(2.22 + 2.98 * (0.10 * sqrt(q) + 0.90 * q), high * (1.0 - q * q * (3.0 - 2.0 * q)) + 0.10 * ends * sin(3.14159265 * clamp(q * 4.0, 0.0, 1.0)));
+  }
+  return vec2(mix(u, to.x, open), to.y * (to.y < 0.0 ? clamp(open * 5.0, 0.0, 1.0) : open));
+}
+
+/** 沿著路走 \`v\`、離中線 \`u\` 的那一點現在在哪裡 */
+vec3 tide(int i, float side, float u, float v, out float open) {
+  float size = tideAt[i].w;
+  float ends = smoothstep(0.0, 2.4, v) * smoothstep(0.0, 2.4, size - v);
+  open = smoothstep(0.0, 0.55, tideWay[i].z - v / 26.0) * (1.0 - smoothstep(0.0, 1.1, tideWay[i].w));
+  vec2 at = heap(u, open, ends);
+  // 牆面自己也在晃
+  at += open * ends * smoothstep(-0.4, 0.8, at.y) * vec2(0.06, 0.05) * sin(time * vec2(2.3, 3.1) + v * vec2(1.7, 2.6) + side);
+  vec2 way = tideWay[i].xy;
+  return tideAt[i].xyz + vec3(way.x, 0.0, way.y) * v + vec3(-way.y, 0.0, way.x) * side * at.x + vec3(0.0, at.y, 0.0);
+}
+#endif
 out vec3 vPos;
 out vec3 vNormal;
 out vec2 vUv;
@@ -102,6 +174,11 @@ void main() {
   vec3 n = normal;
 #ifdef TREE
   vec3 local = p;
+#ifdef CROP
+  // 割過的只剩短短的稻稈
+  float gone = cut > 0.0 ? clamp((time - cut) * 6.0, 0.0, 1.0) : 0.0;
+  p.y *= mix(1.0, 0.17, gone);
+#endif
   p = p * spot.w;
   p = vec3(p.x * turn.x + p.z * turn.y, p.y, -p.x * turn.y + p.z * turn.x) + spot.xyz;
   n = vec3(n.x * turn.x + n.z * turn.y, n.y, -n.x * turn.y + n.z * turn.x);
@@ -109,6 +186,14 @@ void main() {
   float gust = sin(time * 0.9 + spot.x * 0.35 + spot.z * 0.21) * 0.6 + sin(time * 2.3 + spot.x + local.y * 1.7) * 0.25;
   p.xz += wind * gust * w * 0.10 * spot.w;
   p.y += sin(time * 1.7 + local.x * 3.0 + local.z * 2.0 + spot.z) * w * 0.02;
+#ifdef CROP
+  // 球擠過去的時候往兩邊倒
+  for (int i = 0; i < 8; i++) {
+    vec2 off = p.xz - balls[i].xz;
+    float push = balls[i].w <= 0.0 ? 0.0 : 1.0 - smoothstep(0.10, 0.55, length(off));
+    p.xz += normalize(off + 1e-4) * push * 0.20 * clamp(local.y, 0.0, 1.0);
+  }
+#endif
   vGlow = mix(low, top, clamp(local.y / 6.0, 0.0, 1.0));
 #else
 #ifdef CLOTH
@@ -118,9 +203,39 @@ void main() {
   p.y += sin(beat * 0.8 + 0.6) * 0.02 * far - far * far * 0.05;
   n = normalize(n + vec3(cos(beat) * 0.75 * far * sign(n.z), 0.0, 0.0));
 #endif
+#ifdef FLAP
+  // 旗子、披風、魚尾巴：離固定的那一頭越遠擺得越大
+  float loose = kind.w / 255.0;
+  float roll = time * beat.x - loose * beat.y;
+  p += flap.xyz * (sin(roll) + 0.35 * sin(roll * 1.7 + 1.0)) * loose * flap.w;
+  n = normalize(n + vec3(flap.z, 0.0, -flap.x) * cos(roll) * loose * flap.w * beat.y * 0.8 * sign(dot(n, flap.xyz) + 1e-4));
+#endif
   vec4 at = modelMatrix * vec4(p, 1.0);
   p = at.xyz;
   n = mat3(modelMatrix) * n;
+#endif
+#if defined(ISLES) && defined(DOTTED)
+  vTide = vec4(0.0);
+  vOpen = vec2(0.0);
+  if (kind.x > 15.5 && kind.x < 16.5 && kind.y > 1.5 && kind.y < 5.5) {
+    // 第二層材質借來當記號：2、3 是第一段的左邊、右邊，4、5 是第二段的
+    int code = int(kind.y + 0.5) - 2;
+    int i = code / 2;
+    float side = code % 2 == 0 ? -1.0 : 1.0;
+    vec2 way = tideWay[i].xy, off = p.xz - tideAt[i].xz;
+    float v = dot(off, way), u = abs(dot(off, vec2(-way.y, way.x)));
+    vTide = vec4(p.xz, v, 0.0);
+    vec3 at0 = tide(i, side, u, v, vOpen.x);
+    vOpen.y = 1.0 - smoothstep(1.50, 1.85, u);
+    if (vOpen.x > 0.0) {
+      float spare;
+      vec3 a = tide(i, side, u + 0.05, v, spare) - at0, b = tide(i, side, u, v + 0.05, spare) - at0;
+      n = cross(a, b) * side;
+      n = dot(n, n) > 1e-12 ? normalize(n) : vec3(0.0, 1.0, 0.0);
+      p = at0;
+      vTide.w = clamp((p.y - tideAt[i].y + 0.50) / 1.72, 0.0, 1.0);
+    }
+  }
 #endif
 #ifdef MAPPED
   vLm = lm;
@@ -153,11 +268,28 @@ uniform highp sampler2D shadowMap;
 uniform mat4 shadowMatrix;
 uniform samplerCube around;
 uniform vec4 aroundAt;
+uniform samplerCube heaven;
+uniform float open;
+uniform vec4 lagoon;
+uniform vec4 lagoonWay;
+
+/** 這一點到鏡頭的路上有幾公尺是潟湖的水 */
+float soak(vec3 p) {
+  if (lagoon.w <= 0.0 || p.y > lagoon.y + 0.02) return 0.0;
+  vec2 d = p.xz - lagoon.xz;
+  vec2 q = vec2(dot(d, lagoonWay.xy) / lagoonWay.z, dot(d, vec2(-lagoonWay.y, lagoonWay.x)) / lagoonWay.w);
+  if (dot(q, q) > 1.15) return 0.0;
+  float far = distance(p, cameraPosition);
+  return cameraPosition.y <= lagoon.y ? far : far * (lagoon.y - p.y) / max(cameraPosition.y - p.y, 1e-3);
+}
 
 vec3 haze(vec3 color, vec3 p) {
   vec3 way = p - cameraPosition;
   float far = length(way);
   way /= max(far, 1e-3);
+  float wet = soak(p);
+  // 水裡：紅色先不見，遠的地方是一片藍綠色
+  if (wet > 0.0) color = mix(vec3(0.010, 0.115, 0.150), color * exp(-wet * vec3(0.20, 0.045, 0.035)), exp(-wet * 0.055));
   // 越高越薄
   float thick = fog.x * exp(-max(0.0, mix(cameraPosition.y, p.y, 0.5) - fog.y) * fog.z);
   float k = 1.0 - exp(-far * thick - far * far * thick * 0.004);
@@ -192,16 +324,23 @@ float shade(vec3 p, float bias) {
 }
 
 /** 周圍的反射：從拍照的地方校正視差 */
-vec3 mirror(vec3 p, vec3 r, float rough) {
+vec3 nearby(vec3 p, vec3 r, float rough) {
   float size = aroundAt.w;
+  vec3 q = r;
   if (size > 0.0) {
     vec3 o = p - aroundAt.xyz;
     float b = dot(o, r);
-    float c = dot(o, o) - size * size;
-    float t = -b + sqrt(max(b * b - c, 0.0));
-    r = o + r * t;
+    q = o + r * (-b + sqrt(max(b * b - dot(o, o) + size * size, 0.0)));
   }
-  return textureLod(around, r, rough * 6.0).rgb;
+  return textureLod(around, q, rough * 6.0).rgb;
+}
+
+/** 有海的地圖，離拍照的地方太遠就只映著天空，不然遠處的海會照出近的房子（坑道裡用上面那個，不會照到天空） */
+vec3 mirror(vec3 p, vec3 r, float rough) {
+  vec3 o = p - aroundAt.xyz;
+  float away = aroundAt.w > 0.0 ? open * smoothstep(0.5, 1.0, dot(o, o) / (aroundAt.w * aroundAt.w)) : 0.0;
+  vec3 near = away < 1.0 ? nearby(p, r, rough) : vec3(0.0);
+  return away > 0.0 ? mix(near, textureLod(heaven, vec3(r.x, max(r.y, 0.02), r.z), rough * 4.0).rgb, away) : near;
 }
 
 float ggx(float nh, float a) {
@@ -247,6 +386,16 @@ uniform float wall;
 uniform vec2 pane;
 uniform vec4 balls[8];
 uniform vec3 ballTint[8];
+#ifdef ISLES
+uniform vec4 sparks[SPARKS];
+uniform vec3 sparkColor;
+uniform vec4 sparkArea;
+uniform vec4 rings[RINGS];
+#ifdef DOTTED
+in vec4 vTide;
+in vec2 vOpen;
+#endif
+#endif
 out vec4 outColor;
 ${COMMON}
 
@@ -331,9 +480,145 @@ vec4 cascade(vec3 ambient, float sun) {
   return vec4(c * (ambient * 1.15 + sunColor * sun), strand - (vMix - 0.35) * 0.62);
 }
 
-/** 水面：兩層波紋往不同方向漂，靠岸的地方顏色淡、有泡沫 */
-vec3 pond(vec3 eye, vec3 ambient, float sun) {
+#ifdef ISLES
+/** 藍眼淚、引線的火花照過來的光 */
+vec3 sparkle(vec3 p, vec3 n) {
+  vec3 o = p - sparkArea.xyz;
+  if (sparkArea.w <= 0.0 || dot(o, o) > sparkArea.w * sparkArea.w) return vec3(0.0);
+  float sum = 0.0;
+  for (int i = 0; i < SPARKS; i++) {
+    if (sparks[i].w <= 0.0) continue;
+    vec3 d = sparks[i].xyz - p;
+    float l2 = dot(d, d) + 0.10;
+    sum += sparks[i].w * max(dot(n, d) * inversesqrt(l2) * 0.75 + 0.25, 0.0) / l2;
+  }
+  // 光圈擴到哪裡，牆和柱子的下半截就亮到哪裡
+  for (int i = 0; i < RINGS; i++) {
+    if (rings[i].w <= 0.0) continue;
+    float d = distance(p.xz, rings[i].xy) - rings[i].z;
+    sum += rings[i].w * exp(-d * d * 1.6 - max(p.y - sparkArea.y, 0.0) * 1.1) * 0.9;
+  }
+  return sparkColor * sum;
+}
+
+/** 藍眼淚：黑漆漆的水面，被碰到的地方一點一點亮起來，像把手伸進滿是星星的水裡 */
+vec3 tears(vec3 eye, vec3 ambient) {
   vec2 q = vPos.xz;
+  vec2 a = relief(q * 0.31 + time * vec2(0.020, 0.013), 1).xy * 2.0 - 1.0;
+  vec2 b = relief(q.yx * 0.72 + time * vec2(-0.017, 0.024), 1).xy * 2.0 - 1.0;
+  // 前後兩點靠得夠近就連成一段：一路的光才不會變成一串珠子
+  float lit = 0.0, core = 0.0;
+  for (int i = 0; i < SPARKS; i++) {
+    vec4 s = sparks[i];
+    if (s.w <= 0.0) continue;
+    vec2 d = q - s.xz;
+    if (i + 1 < SPARKS) {
+      vec4 t = sparks[i + 1];
+      vec2 e = t.xz - s.xz;
+      float l2 = dot(e, e);
+      if (t.w > 0.0 && l2 < 1.0) {
+        float k = clamp(dot(d, e) / max(l2, 1e-4), 0.0, 1.0);
+        d -= e * k;
+        s.w = mix(s.w, t.w, k);
+      }
+    }
+    float l2 = dot(d, d);
+    lit = max(lit, s.w * exp(-l2 * 1.5));
+    core = max(core, s.w * exp(-l2 * 15.0));
+  }
+  lit = 1.0 - exp(-lit * 2.3);
+  core = 1.0 - exp(-core * 1.2);
+  float crest = 0.0;
+  for (int i = 0; i < RINGS; i++) {
+    if (rings[i].w <= 0.0) continue;
+    float d = distance(q, rings[i].xy) - rings[i].z + (a.x + b.y) * 0.16;
+    crest += rings[i].w * (exp(-d * d * 26.0) + 0.26 * exp(-max(-d, 0.0) * 0.9) * step(d, 0.0));
+  }
+  float far = length(cameraPosition - vPos);
+  vec3 n = normalize(vec3((a.x + b.x) * 0.5, 2.6 + far * 0.10, (a.y + b.y) * 0.5));
+  vec3 c = vTint * 0.10 * ambient + nearby(vPos, reflect(-eye, n), 0.05) * (0.04 + 0.96 * edge5(max(dot(n, eye), 0.0))) * 0.7;
+  // 一縷一縷被水帶開的光，不是一塊均勻的亮
+  float wisp = relief(q * 0.95 + b * 0.10 + time * vec2(0.03, -0.02), 1).y, veil = relief(q.yx * 2.1 + a * 0.12, 1).y;
+  float smoke = smoothstep(0.34, 0.78, wisp * 0.62 + veil * 0.38);
+  // 亮的是一顆一顆的小點：有大有小、各閃各的。遠到比一個畫素還小就化成一片
+  float grain = 0.0;
+  vec2 px = fwidth(q);
+  for (int k = 0; k < 2; k++) {
+    float size = k == 0 ? 13.0 : 29.0;
+    vec2 w = q * size + 0.8 * (a + b), g = floor(w);
+    float r = hash(vec3(g, 2.0 + float(k)));
+    vec2 o = w - g - 0.5 - 0.3 * vec2(sin(r * 40.0), cos(r * 57.0));
+    float dot_ = 1.0 - smoothstep(0.0, 0.03 + 0.07 * r * r, dot(o, o));
+    float wink = 0.55 + 0.45 * sin(time * (1.5 + 2.5 * r) + r * 60.0);
+    float seen = 1.0 - smoothstep(0.25, 0.9, max(px.x, px.y) * size);
+    grain += mix(0.05, dot_ * wink * step(0.35, fract(r * 9.0)), seen) * (k == 0 ? 1.0 : 0.7);
+  }
+  float all = lit * (0.30 + 0.95 * smoke) + crest * (0.45 + 0.55 * smoke);
+  // 水一下一下拍在柱腳和岩壁上，那裡一直淡淡地亮著：再暗也看得出柱子在哪裡
+  float lap = clamp(vMix / 0.30, 0.0, 1.0);
+  all += lap * lap * (0.16 + 0.12 * sin(time * 1.1 + 5.0 * veil + q.x * 0.6 + q.y * 0.4)) * (0.5 + smoke);
+  c += sparkColor * (all * 0.40 + all * grain * 2.4) + mix(sparkColor, vec3(0.75, 0.95, 1.0), 0.45) * core * (0.30 + 0.75 * smoke);
+  float foam = smoothstep(0.50, 0.66, vMix + (relief(q * 0.62 + a * 0.05, 1).y - 0.5) * 0.85);
+  return mix(c, sparkColor * (0.025 + all * 1.1) + 0.02 * ambient, foam * 0.8);
+}
+
+/** 水底的光紋：兩層細細的亮線疊在一起，慢慢漂 */
+float caustic(vec2 p) {
+  vec2 a = plates(swirl(p * 0.85 + time * vec2(0.09, 0.06)));
+  vec2 b = plates(swirl(p.yx * 1.05 + time * vec2(-0.07, 0.08) + 5.0));
+  return exp(-a.x * 7.5) * 0.75 + exp(-b.x * 8.5) * 0.60 + exp(-(a.x + b.x) * 5.0) * 1.1;
+}
+
+#ifdef DOTTED
+/** 分開的海：透著光的水牆，水一絲一絲往下流，頂上和牆腳是白色的浪花，裡面有魚游過去 */
+vec3 parted(vec3 water, vec3 geo, vec3 eye, vec3 ambient, float sun) {
+  float wall = vOpen.x * max(vOpen.y, 1.0 - smoothstep(0.35, 0.85, geo.y));
+  float high = vTide.w, along = vTide.z;
+  float a = relief(vec2(along * 0.33, high * 0.42 + time * 0.30), 1).y, b = relief(vec2(along * 0.90 + 0.37, high * 0.75 + time * 0.52), 1).y;
+  float strand = clamp((a * 0.55 + b * 0.45 - 0.5) * 3.2 + 0.5, 0.0, 1.0);
+  vec3 lit = ambient * 1.35 + sunColor * (0.22 + 0.55 * sun);
+  // 越靠近頂上水越薄，光透得過來
+  vec3 glass = mix(vec3(0.012, 0.115, 0.150), vec3(0.150, 0.560, 0.530), pow(high, 1.5)) * (0.72 + 0.50 * strand) * lit;
+  // 一小群一小群的魚：遠近兩層，背是暗的、肚子亮一點，水晃得牠們糊糊的
+  for (int i = 0; i < 2; i++) {
+    float k = float(i), dir = i == 0 ? 1.0 : -1.0;
+    vec2 f = vec2(along * (1.05 + 0.45 * k) - dir * time * (0.46 + 0.16 * k), high * (5.0 + 1.6 * k) + k * 0.5 + 0.16 * sin(along * 0.8 + time * 0.7));
+    vec2 g = floor(f);
+    float r = hash(vec3(g, 3.0 + k)), herd = hash(vec3(floor(g.x / 5.0), floor(g.y / 2.0), 9.0 + k));
+    vec2 o = (f - g - vec2(0.30 + 0.4 * r, 0.32 + 0.36 * fract(r * 7.0))) * vec2(dir, 1.0);
+    o.y += (0.05 * sin(time * 8.0 + r * 30.0) + 0.05 * (a - 0.5)) * smoothstep(0.06, -0.30, o.x);
+    float body = length(o / vec2(0.23, 0.115 - 0.05 * o.x)), tail = max(abs(o.y) * 0.95 + o.x + 0.155, -o.x - 0.33);
+    float soft = 0.10 + 0.10 * k;
+    float shape = max(1.0 - smoothstep(1.0 - soft, 1.0 + soft, body), 1.0 - smoothstep(-0.03, 0.04, tail));
+    float fish = shape * step(0.42, r) * step(0.45, herd) * smoothstep(0.12, 0.30, high) * (1.0 - smoothstep(0.74, 0.88, high));
+    vec3 skin = mix(vec3(0.16, 0.36, 0.38), vec3(0.010, 0.060, 0.085), smoothstep(-0.05, 0.03, o.y));
+    if (herd > 0.80) skin = mix(vec3(0.62, 0.30, 0.10), vec3(0.42, 0.10, 0.03), smoothstep(-0.03, 0.05, o.y));
+    glass = mix(glass, skin * lit * (0.8 + 0.4 * strand), fish * (0.66 - 0.24 * k));
+  }
+  // 牆上照到的是天空，不是牆腳邊的沙子
+  vec3 n = normalize(geo + vec3(a - 0.5, 0.0, b - 0.5) * 0.7);
+  vec3 r = reflect(-eye, n);
+  glass += mirror(vPos, normalize(vec3(r.x, abs(r.y) + 0.45, r.z)), 0.10) * (0.03 + 0.97 * edge5(max(dot(n, eye), 0.0))) * 0.6;
+  float foam = smoothstep(0.80, 0.98, high + (strand - 0.5) * 0.34) + smoothstep(0.24, 0.02, high + (strand - 0.5) * 0.20);
+  glass = mix(glass, vec3(0.88, 0.95, 0.97) * lit, clamp(foam + smoothstep(0.80, 1.0, strand) * 0.30, 0.0, 1.0) * 0.86);
+  // 牆後面斜下去的地方也有一條一條的浪
+  float crest = vOpen.x * (1.0 - wall) * smoothstep(0.62, 0.95, high + (relief(vTide.xy * 0.5 + time * 0.05, 1).y - 0.5) * 0.7);
+  return mix(mix(water, vec3(0.88, 0.95, 0.97) * lit, crest * 0.8), glass, wall);
+}
+#endif
+#endif
+
+/** 水面：兩層波紋往不同方向漂，靠岸的地方顏色淡、有泡沫 */
+vec3 pond(vec3 geo, vec3 eye, vec3 ambient, float sun) {
+  vec2 q = vPos.xz;
+  vec3 tint = vTint;
+#if defined(ISLES) && defined(DOTTED)
+  if (vOpen.x > 0.0) {
+    q = vTide.xy;
+    // 靠岸的水底下是沙子，掀起來以後就看不到沙子的顏色了
+    tint = mix(tint, vec3(0.040, 0.300, 0.420), 0.85 * smoothstep(0.0, 0.45, vOpen.x));
+  }
+#endif
   float t = time * (0.05 + 0.32 * vFlow);
   // 渠道：貼圖座標存的是水往哪個方向流；池塘和海沒有方向
   vec2 way = vUv * 2.0 - 1.0;
@@ -342,12 +627,26 @@ vec3 pond(vec3 eye, vec3 ambient, float sun) {
   vec2 a = relief(q * mix(0.21, 0.34, run) + mix(vec2(t, t * 0.6), -way * time * 0.75, run), 1).xy * 2.0 - 1.0;
   vec2 b = relief(q.yx * 0.47 + mix(vec2(-t * 1.3, t * 0.9), -way.yx * time * 1.25, run), 1).xy * 2.0 - 1.0;
   float far = length(cameraPosition - vPos);
+#ifdef ISLES
+  vec3 n = normalize(geo * (1.6 + far * 0.05) + vec3(a.x + b.x, 0.0, a.y + b.y) * 0.5);
+#else
   vec3 n = normalize(vec3((a.x + b.x) * 0.5, 1.6 + far * 0.05, (a.y + b.y) * 0.5));
+#endif
   float nv = max(dot(n, eye), 0.0);
   float fresnel = 0.03 + 0.97 * edge5(nv);
-  vec3 deep = vTint * 0.75;
-  vec3 color = mix(deep, vTint * 1.6 + 0.05, vMix * vMix) * (ambient + sunColor * sun * 0.45);
-  color += mirror(vPos, reflect(-eye, n), 0.06) * fresnel * clamp(dot(ambient, vec3(0.6)), 0.0, 1.0);
+  vec3 deep = tint * 0.75;
+  vec3 color = mix(deep, tint * 1.6 + 0.05, vMix * vMix) * (ambient + sunColor * sun * 0.45);
+  // 水面映的一定是上面的東西：拍照的地方比水面高的話，照片下半邊的沙子和草地會變成水上的一片雜點
+  vec3 r = reflect(-eye, n);
+  r.y = mix(r.y, abs(r.y), open);
+  float rough = mix(0.06, 0.18, open);
+  vec3 above = mirror(vPos + vec3(0.0, open * max(aroundAt.y - vPos.y, 0.0), 0.0), r, rough);
+#ifdef ISLES
+  // 島小，岩壁離拍照的地方只有幾公尺，倒影會照到別的地方去，變成海上一塊方方的暗影：比天空亮的（燈籠）才映
+  vec3 dusk = textureLod(heaven, vec3(r.x, max(r.y, 0.02), r.z), rough * 4.0).rgb;
+  above = dusk + max(above - dusk * 1.5 - 0.12, 0.0);
+#endif
+  color += above * fresnel * clamp(dot(ambient, vec3(0.6)), 0.0, 1.0);
   vec3 h = normalize(eye + sunWay);
   color += sunColor * sun * min(ggx(max(dot(n, h), 0.0), 0.05), 40.0) * 0.05;
   float lace = relief(q * 0.62 + a * 0.05 + mix(vec2(t * 0.4), -way * time * 1.5, run), 1).y;
@@ -473,7 +772,17 @@ void main() {
     vec3 water = vec3(0.0);
     // 從平的水面彎下來的地方，慢慢換成瀑布
     float steep = dot(flow, flow) > 0.3 ? 1.0 - smoothstep(0.50, 0.92, abs(geo.y)) : 0.0;
-    if (steep < 1.0) water = pond(eye, glow * glow * range, lit * shade(vPos + vec3(0.0, 0.02, 0.0), 0.0012));
+    float bright = lit * shade(vPos + vec3(0.0, 0.02, 0.0), 0.0012);
+#ifdef ISLES
+    if (vLayer.y == 6) {
+      outColor = vec4(haze(tears(eye, glow * glow * range), vPos), 1.0);
+      return;
+    }
+#endif
+    if (steep < 1.0) water = pond(geo, eye, glow * glow * range, bright);
+#if defined(ISLES) && defined(DOTTED)
+    if (vOpen.x > 0.0) water = parted(water, geo, eye, glow * glow * range, bright);
+#endif
     if (steep > 0.0) {
       vec4 fall = cascade(glow * glow * range, lit);
       if (fall.a < 0.0 && steep > 0.9) discard;
@@ -556,6 +865,16 @@ void main() {
   ambient = mix(lightDown, lightUp, geo.y * 0.5 + 0.5) * (0.3 + 0.7 * vSky);
   sun = lightSun * max(dot(geo, sunWay), 0.0);
 #endif
+#ifdef ISLES
+  float under = soak(vPos);
+  if (under > 0.0) {
+    // 潟湖底下：光在水面上折來折去，照成一條一條的
+    float web = caustic(vPos.xz + vPos.y * 0.45) * (0.45 + 0.55 * clamp(geo.y, 0.0, 1.0));
+    ambient = ambient * (0.62 + 0.75 * web) + vec3(0.05, 0.16, 0.17) * web * 0.8;
+    sun *= 0.35 + 0.9 * web;
+  }
+  ambient += sparkle(vPos, n);
+#endif
   // 太陽照到的程度是照平的面算的，換成有凹凸的法線
   float flatLight = max(dot(geo, sunWay), 0.0);
   float bumpy = max(dot(n, sunWay), 0.0);
@@ -617,7 +936,15 @@ void main() {
 
 export type Kind = 'mapped' | 'dotted' | 'tree' | 'mover'
 
-export function makeLook(u: Shared, kind: Kind, own: Record<string, IUniform> = {}): ShaderMaterial {
+/**
+ * 只有某些地方才有的畫法，要用的才編譯：
+ * - `ISLES`：跳島的海（會分開的海、看得到底的潟湖、藍眼淚）
+ * - `CROP`：割得掉的稻子
+ * - `FLAP`：會飄的旗子、會游的魚
+ */
+export type Extra = 'ISLES' | 'CROP' | 'FLAP'
+
+export function makeLook(u: Shared, kind: Kind, own: Record<string, IUniform> = {}, extra: Extra[] = []): ShaderMaterial {
   const defines: Record<Kind, Record<string, string>> = {
     mapped: { MAPPED: '' },
     dotted: { DOTTED: '' },
@@ -627,7 +954,7 @@ export function makeLook(u: Shared, kind: Kind, own: Record<string, IUniform> = 
   const helpers = kind === 'tree' ? 'float vSkyValue() { return vSky; }\nfloat vGlowSun() { return vGlow.a; }' : kind === 'mover' ? 'float vGlowSun() { return lightSun; }' : 'float vGlowSun() { return 0.4; }'
   return new ShaderMaterial({
     glslVersion: GLSL3,
-    defines: defines[kind],
+    defines: { ...defines[kind], ...Object.fromEntries(extra.map((k) => [k, ''])), ...(extra.includes('ISLES') ? { SPARKS, RINGS } : {}) },
     uniforms: Object.assign(own, u) as Record<string, IUniform>,
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT.replace('void main() {', `${helpers}\n\nvoid main() {`),

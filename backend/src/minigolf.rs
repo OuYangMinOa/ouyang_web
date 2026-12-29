@@ -7,6 +7,7 @@
 //! - 晚到的一桿只要不比定案的早就照原本的時間補進去，所以延遲 300 毫秒以內，打的時候看到什麼就是什麼。
 //!   伺服器沒收下的（球剛好被撞走、時間到了）也會回 `ack`，瀏覽器就知道要收回來。
 //! - 桿數、進洞都看定案的球算，瀏覽器說的不算。
+//! - 球碰倒的骨牌、割過的稻子也是定案狀態的一部分，跟球一起送（`base` 的 `lit`、`mown`）。
 //!
 //! 掉水裡或出界就回到原位，不多加桿（打出去的那一桿還是算）。打滿 `MAX_STROKES` 桿或時間到還沒進洞
 //! 記 `FAILED` 桿，全部打完桿數最少的贏。人都打完了就不等電腦打完，還沒進洞的電腦照剩下的路補桿數（`likely`）。
@@ -273,8 +274,8 @@ impl MiniGolf {
                 None => {
                     let wait = if first { ctx.rng.range(0.5, 3.4) } else { ctx.rng.range(0.9, 2.3) };
                     let tick = now + (wait * f64::from(HZ)) as u32;
-                    let job =
-                        Job { hole: Arc::clone(&self.sim.hole), ball, at: self.sim.tick, tick, persona: s.persona };
+                    let (hole, scene) = (Arc::clone(&self.sim.hole), self.sim.scene.clone());
+                    let job = Job { hole, ball, scene, at: self.sim.tick, tick, persona: s.persona };
                     s.thinking = Some(bot::ask(job));
                     continue;
                 }
@@ -288,7 +289,7 @@ impl MiniGolf {
                 continue;
             }
             // 想的時候被別人撞走了
-            if (bot::later(&self.sim.hole, ball, self.sim.tick, plan.tick.max(self.sim.tick)) - plan.from).len() > 0.4 {
+            if (bot::later(&self.sim, ball, plan.tick.max(self.sim.tick)) - plan.from).len() > 0.4 {
                 continue;
             }
             if self.shoot(i, plan.tick.max(now), plan.yaw, plan.power) {
@@ -569,7 +570,12 @@ impl PartyGame for MiniGolf {
             "pars": self.list.iter().map(|&i| self.map.holes[i].par).collect::<Vec<_>>(),
             "options": self.options,
             "you": seat,
-            "base": { "tick": self.sim.tick, "balls": self.sim.balls.iter().map(|b| b.pack()).collect::<Vec<_>>() },
+            "base": {
+                "tick": self.sim.tick,
+                "balls": self.sim.balls.iter().map(|b| b.pack()).collect::<Vec<_>>(),
+                "lit": self.sim.scene.lit.iter().map(|l| [l.from, l.last, l.count]).collect::<Vec<_>>(),
+                "mown": self.sim.scene.mown,
+            },
             "shots": self.sim.pending().iter().map(|s| json!([s.tick, s.seat, s.yaw, s.power])).collect::<Vec<_>>(),
             "seats": seats,
             "maxStrokes": MAX_STROKES,

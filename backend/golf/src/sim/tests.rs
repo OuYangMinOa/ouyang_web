@@ -1,5 +1,5 @@
 use super::*;
-use crate::course::{Hole, Mover, Zone, ZoneKind};
+use crate::course::{Area, Crop, Cue, Hole, Mover, Zone, ZoneKind};
 use crate::math::TAU;
 use crate::mesh::Mesh;
 use crate::surface::*;
@@ -85,6 +85,8 @@ impl Yard {
             mesh: Mesh::new(&self.points, &self.faces, &self.mats),
             movers: Vec::new(),
             zones: Vec::new(),
+            cues: Vec::new(),
+            crop: None,
         }
     }
 
@@ -648,6 +650,49 @@ fn a_ball_flies_longer_in_low_gravity_and_still_comes_to_rest() {
     assert!((0.7..0.9).contains(&earth) && (1.8..2.2).contains(&moon), "{earth} {moon}");
 }
 
+/// 水裡：衝得再快也很快慢下來，慢慢沉到底，停好了一樣可以打
+#[test]
+fn water_slows_a_ball_and_lets_it_sink_gently() {
+    let water = Zone::gravity(ZoneKind::Wade, V3::ZERO, 60.0, v3(0.0, GRAVITY * 0.7, 0.0), 0.6);
+    let mut s = pulled(water, v3(0.0, 0.0, 20.0));
+    s.balls[0] = Ball { phase: Phase::Live, rest: 0, vel: v3(0.0, 0.0, -10.0), ..Ball::at(v3(0.0, 4.0, 20.0)) };
+    let mut fall = 0.0_f64;
+    while s.balls[0].on == AIR || s.tick < 10 {
+        s.advance(s.tick + 1);
+        fall = fall.max(-s.balls[0].vel.y);
+    }
+    let secs = f64::from(s.tick) * DT;
+    assert!((1.6..2.8).contains(&secs) && fall < 4.0, "{secs} 秒，最快 {fall}");
+    settle(&mut s);
+    let far = 20.0 - s.balls[0].pos.z;
+    assert!((8.0..17.0).contains(&far) && s.settled(0), "{far}");
+    hit(&mut s, 0, 0.0, 0.5);
+    settle(&mut s);
+    assert!(20.0 - s.balls[0].pos.z > far + 2.0);
+}
+
+/// 漲潮：停在海底的球會被沖走，回到上次停在岸上的地方；那裡不會再被淹
+#[test]
+fn the_tide_washes_balls_back_to_dry_land() {
+    let mut hole = yard(|y| y.floor(-30.0, 30.0, -30.0, 30.0, TURF)).hole(v3(0.0, 0.0, 12.0));
+    hole.cup = FAR;
+    // 每 20 秒，前 8 秒淹水
+    hole.zones.push(Zone::gravity(ZoneKind::Kill, V3::ZERO, 6.0, V3::ZERO, 1.0).every(20.0, 0.4));
+    let mut s = Sim::new(Arc::new(hole), 1, true);
+    hit(&mut s, 0, 0.0, 0.1);
+    s.advance(9 * HZ);
+    let dry = s.balls[0].pos;
+    assert!(dry.z > 6.5 && s.balls[0].still(), "{dry:?}");
+    s.add(Shot { tick: s.tick, seat: 0, yaw: 0.0, power: 0.42 });
+    s.advance(19 * HZ);
+    let wet = s.balls[0].pos;
+    assert!(wet.len() < 6.0 && s.balls[0].still() && !s.settled(0), "{wet:?}");
+    s.advance(26 * HZ);
+    assert!((s.balls[0].pos - dry).len() < 0.05, "{:?}", s.balls[0]);
+    let count = |w: What| s.events.iter().filter(|e| e.what == w).count();
+    assert_eq!((count(What::Splash), count(What::Out), count(What::Back)), (1, 0, 1));
+}
+
 /// 引力井：經過的球會轉彎，靠得太近的會被拉進去；邊上停好的球留在原地
 #[test]
 fn a_gravity_well_bends_the_way_and_lets_far_balls_rest() {
@@ -725,7 +770,7 @@ fn a_gate_waits_at_both_ends() {
     let arm = || yard(|y| y.block(v3(1.0, 0.0, -0.1), v3(2.0, 0.5, 0.1), WOOD));
     let mesh = |y: Yard| Mesh::new(&y.points, &y.faces, &y.mats);
     let gate = Mover::turning(TAU / 4.0, 8.0, 0.2, mesh(arm()));
-    let tip = |t: f64| gate.pose(t).apply(v3(2.0, 0.0, 0.0));
+    let tip = |t: f64| gate.pose(t, &Scene::default()).apply(v3(2.0, 0.0, 0.0));
     for t in [0.1, 1.5] {
         assert!((tip(t) - v3(2.0, 0.0, 0.0)).len() < 1e-6, "{t}: {:?}", tip(t));
     }
@@ -755,4 +800,256 @@ fn a_wheel_carries_the_ball_up_without_tipping_it() {
         let want = v3(x, y + RADIUS, 0.0);
         assert!((s.balls[0].pos - want).len() < 0.25, "第 {t} 秒在 {:?}，應該在 {want:?}", s.balls[0].pos);
     }
+}
+
+/// 球一靠近就升起來的踏板：前面 8 公尺是草地，接著是水，水上一片會升起來的荷葉
+fn pond(stay: f64, power: f64) -> Sim {
+    let mut hole = yard(|y| {
+        y.floor(-3.0, 3.0, -8.0, 4.0, TURF);
+        y.floor(-3.0, 3.0, -30.0, -8.0, OUT);
+        y.quad(v3(-3.0, -0.3, -8.0), v3(3.0, -0.3, -8.0), v3(3.0, -0.3, -20.0), v3(-3.0, -0.3, -20.0), WATER);
+    })
+    .hole(V3::ZERO);
+    // 把會被蓋住的那片地拿掉，換成水面上的踏板
+    let mut y = Yard::default();
+    y.floor(-3.0, 3.0, -8.0, 4.0, TURF);
+    y.floor(-3.0, 3.0, -40.0, -12.0, TURF);
+    y.quad(v3(-3.0, -0.3, -8.0), v3(3.0, -0.3, -8.0), v3(3.0, -0.3, -12.0), v3(-3.0, -0.3, -12.0), WATER);
+    hole.mesh = Mesh::new(&y.points, &y.faces, &y.mats);
+    let mut pad = Yard::default();
+    pad.block(v3(-3.0, -0.95, -12.0), v3(3.0, -0.75, -8.0), WOOD);
+    let pad = Mesh::new(&pad.points, &pad.faces, &pad.mats);
+    hole.movers.push(Mover::rising(v3(0.0, 0.75, 0.0), 0.3, stay, pad));
+    hole.cues.push(Cue::test(Area::ball(v3(0.0, 0.0, -4.0), 1.0), false, 0.3 + stay, 0.6 + stay));
+    hole.cup = FAR;
+    let mut s = Sim::new(Arc::new(hole), 1, true);
+    hit(&mut s, 0, 0.0, power);
+    s
+}
+
+#[test]
+fn a_path_rises_in_front_of_the_ball_and_sinks_again() {
+    let mut s = pond(3.0, 0.75);
+    settle(&mut s);
+    let far = -s.balls[0].pos.z;
+    assert!(far > 13.0 && s.balls[0].pos.y > 0.0, "過去了：{:?}", s.balls[0]);
+    assert_eq!(s.scene.lit[0].count, 1);
+    assert!(s.events.iter().any(|e| e.what == What::Cue && e.other == 0 && e.force > 2.0));
+    // 停得太短：球還沒到就沉下去了
+    let mut s = pond(0.1, 0.42);
+    s.advance(3 * HZ);
+    assert!(s.events.iter().any(|e| e.what == What::Splash), "{:?}", s.balls[0]);
+    // 掉下去以後回到原位，再打一次還會再升起來
+    settle(&mut s);
+    assert!((s.balls[0].pos - v3(0.0, RADIUS, 0.0)).len() < 0.01);
+    hit(&mut s, 0, 0.0, 0.42);
+    s.advance(s.tick + 3 * HZ);
+    assert_eq!(s.scene.lit[0].count, 2);
+}
+
+/// 有球待在上面就一直開著，走了以後才回去
+#[test]
+fn a_kept_cue_stays_on_while_the_ball_is_there() {
+    let mut pad = Yard::default();
+    pad.block(v3(-3.0, -0.95, -12.0), v3(3.0, -0.75, -4.0), WOOD);
+    let pad = Mesh::new(&pad.points, &pad.faces, &pad.mats);
+    let mut hole = yard(|y| {
+        y.floor(-3.0, 3.0, -4.0, 4.0, TURF);
+        y.floor(-3.0, 3.0, -40.0, -12.0, TURF);
+    })
+    .hole(V3::ZERO);
+    hole.movers.push(Mover::rising(v3(0.0, 0.75, 0.0), 0.3, 1.0, pad));
+    hole.cues.push(Cue::test(Area::ball(v3(0.0, 0.0, -7.0), 5.0), true, 1.3, 1.6));
+    hole.cup = FAR;
+    let mut s = Sim::new(Arc::new(hole), 1, true);
+    hit(&mut s, 0, 0.0, 0.36);
+    settle(&mut s);
+    let at = s.balls[0].pos;
+    assert!((-12.0..-4.0).contains(&at.z), "停在踏板上：{at:?}");
+    s.advance(s.tick + 20 * HZ);
+    assert!((s.balls[0].pos - at).len() < 0.01 && s.scene.lit[0].count == 1, "等了 20 秒還在：{:?}", s.balls[0]);
+    hit(&mut s, 0, 0.0, 0.6);
+    s.advance(s.tick + 4 * HZ);
+    assert!(s.balls[0].pos.z < -12.0);
+    let m = &s.hole.movers[0];
+    assert!(m.pose(f64::from(s.tick) * DT, &s.scene).shift.y < 0.01, "球走了就沉回去");
+}
+
+#[test]
+fn a_flat_fast_ball_skips_over_the_lake_and_a_slow_one_sinks() {
+    let lake = |power: f64| {
+        let mut s = open(
+            |y| {
+                y.floor(-3.0, 3.0, -4.0, 4.0, STONE);
+                y.quad(v3(-9.0, -0.4, -4.0), v3(9.0, -0.4, -4.0), v3(9.0, -0.4, -54.0), v3(-9.0, -0.4, -54.0), LAKE);
+                y.floor(-9.0, 9.0, -58.0, -54.0, TURF);
+            },
+            V3::ZERO,
+            1,
+        );
+        hit(&mut s, 0, 0.0, power);
+        s.advance(2);
+        while s.balls[0].phase == Phase::Live && !s.balls[0].still() {
+            s.advance(s.tick + 1);
+        }
+        let skips = s.events.iter().filter(|e| e.what == What::Kick && e.other == LAKE).count();
+        (-s.balls[0].pos.z, skips, s.balls[0].phase)
+    };
+    let mut last = 0.0;
+    for power in [0.45, 0.6, 0.75, 0.9, 1.0] {
+        let (far, skips, phase) = lake(power);
+        println!("力道 {power}：跳 {skips} 下，{far:.1} 公尺，{phase:?}");
+        assert!(far > last && skips >= 2 && phase == Phase::Sunk);
+        last = far;
+    }
+    assert!((30.0..45.0).contains(&last), "全力 {last} 公尺");
+    // 太慢：第一下就沉了
+    assert_eq!(lake(0.22).1, 0);
+}
+
+#[test]
+fn a_launch_throws_everyone_on_the_pad_once() {
+    let mut hole = yard(|y| y.floor(-20.0, 20.0, -40.0, 10.0, TURF)).hole(V3::ZERO);
+    hole.zones.push(Zone::launch(v3(0.0, 0.0, -5.0), 1.5, v3(0.0, 8.0, -4.0), 1.5, 1.6));
+    hole.cues.push(Cue::test(Area::ball(v3(0.0, 0.0, -5.0), 1.5), false, 1.6, 3.0));
+    hole.cup = FAR;
+    let mut s = Sim::new(Arc::new(hole), 2, false);
+    put(&mut s, 1, v3(3.0, RADIUS, -5.0));
+    hit(&mut s, 0, 0.0, 0.29);
+    let mut high = [0.0_f64; 2];
+    for _ in 0..6 * HZ {
+        s.advance(s.tick + 1);
+        for (h, b) in high.iter_mut().zip(&s.balls) {
+            *h = h.max(b.pos.y);
+        }
+    }
+    assert!(high[0] > 2.5, "飛了 {:.2} 公尺高", high[0]);
+    assert!(high[1] < 0.2, "不在上面的沒事");
+    assert_eq!(s.events.iter().filter(|e| e.what == What::Leave).count(), 1);
+}
+
+/// 大的引線還在燒的時候，小的點不著；燒完就可以了
+#[test]
+fn a_hushed_cue_waits_for_the_other_one() {
+    let mut hole = yard(|y| y.floor(-20.0, 20.0, -40.0, 10.0, TURF)).hole(V3::ZERO);
+    hole.cues.push(Cue::test(Area::ball(v3(0.0, 0.0, -2.0), 0.6), false, 3.0, 3.0));
+    hole.cues.push(Cue::test(Area::ball(v3(0.0, 0.0, -5.0), 1.5), false, 1.0, 1.0).hushed(3.0));
+    hole.cup = FAR;
+    let mut s = Sim::new(Arc::new(hole), 1, false);
+    hit(&mut s, 0, 0.0, 0.29);
+    s.advance(3 * HZ);
+    assert_eq!((s.scene.lit[0].count, s.scene.lit[1].count), (1, 0), "{:?}", s.balls[0].pos);
+    // 停在上面不算，要再動一下
+    s.add(Shot { tick: s.tick + HZ, seat: 0, yaw: 0.0, power: 0.05 });
+    s.advance(6 * HZ);
+    assert_eq!(s.scene.lit[1].count, 1);
+}
+
+/// 第一顆球割出來的路，第二顆球滾得比較遠
+#[test]
+fn a_mown_path_is_faster() {
+    let mut hole = yard(|y| y.floor(-10.0, 10.0, -10.0, 10.0, RICE)).hole(v3(0.0, 0.0, 9.0));
+    hole.crop = Some(Crop::test(10.0, 1.0));
+    hole.cup = FAR;
+    let mut s = Sim::new(Arc::new(hole), 2, false);
+    let far = [0, 1].map(|seat| {
+        hit(&mut s, seat, 0.0, 0.6);
+        settle(&mut s);
+        9.0 - s.balls[usize::from(seat)].pos.z
+    });
+    println!("割稻子 {:.1} 公尺，走割過的 {:.1} 公尺", far[0], far[1]);
+    assert!(far[0] > 3.0 && far[1] > far[0] * 1.5);
+    let cut: u32 = s.scene.mown.iter().map(|w| w.count_ones()).sum();
+    assert!(cut > 20);
+}
+
+/// 手氣：大約一半會中，電腦看不到
+#[test]
+fn luck_is_even_and_hidden_from_bots() {
+    let block = |lo: V3, hi: V3| {
+        let mut y = Yard::default();
+        y.block(lo, hi, WOOD);
+        Mesh::new(&y.points, &y.faces, &y.mats)
+    };
+    let door = Mover::rising(v3(0.0, 3.0, 0.0), 0.3, 1.0, block(v3(-1.0, 0.0, -6.2), v3(1.0, 1.0, -6.0))).lucky(0b0110);
+    let mut hole = yard(|y| y.floor(-3.0, 3.0, -8.0, 4.0, TURF)).hole(V3::ZERO);
+    hole.movers.push(door);
+    hole.cues.push(Cue::test(Area::ball(v3(0.0, 0.0, -2.0), 0.6), false, 1.3, 1.6));
+    let hole = Arc::new(hole);
+    let mut open = 0;
+    for tick in 0..2000 {
+        let mut s = Sim::new(Arc::clone(&hole), 1, false);
+        s.scene.touch(&hole, tick + 1, &[(0, v3(0.0, 0.1, -2.0), 2.0)]);
+        let t = f64::from(tick + 1) * DT + 0.8;
+        let up = |s: &Sim| s.hole.movers[0].pose(t, &s.scene).shift.y > 2.9;
+        open += u32::from(up(&s));
+        // 之後才碰到的看不到，已經碰到的看得到
+        s.scene.blind = tick + 2;
+        assert_eq!(up(&s), s.scene.lit[0].luck() == 1 || s.scene.lit[0].luck() == 2);
+        s.scene.blind = tick + 1;
+        assert!(!up(&s));
+    }
+    assert!((900..1100).contains(&open), "2000 次開了 {open} 次");
+}
+
+/// 擲到聖筊：有球在就一直開著；沒擲到：很快就能再擲一次
+#[test]
+fn a_lucky_toss_holds_and_an_unlucky_one_can_be_tried_again() {
+    let mut y = Yard::default();
+    y.block(v3(-1.0, 0.0, -6.2), v3(1.0, 1.0, -6.0), WOOD);
+    let door = Mover::rising(v3(0.0, 3.0, 0.0), 0.5, 4.0, Mesh::new(&y.points, &y.faces, &y.mats)).lucky(0b0110);
+    let mut cue = Cue::test(Area::ball(V3::ZERO, 2.0), true, 4.5, 5.0).only(0b0110);
+    cue.after(0b1001, 1.0);
+    let mut hole = yard(|y| y.floor(-3.0, 3.0, -8.0, 4.0, TURF)).hole(V3::ZERO);
+    hole.movers.push(door);
+    hole.cues.push(cue);
+    let (mut good, mut bad) = (0, 0);
+    for seed in 0..60 {
+        let mut scene = crate::course::Scene::new(&hole);
+        let here = [(0, V3::ZERO, 1.0)];
+        let from = 1000 + seed * 7;
+        for tick in from..from + 20 * HZ {
+            scene.touch(&hole, tick, &here);
+        }
+        // 一直有球在：擲到的那一次會撐到最後，沒擲到的一秒後就重擲
+        let lit = scene.lit[0];
+        assert!(lit.count >= 1 && lit.count <= 20);
+        if matches!(lit.luck(), 1 | 2) {
+            assert_eq!(lit.last, from + 20 * HZ - 1);
+            good += 1;
+        } else {
+            bad += 1;
+        }
+    }
+    assert!(good > 55 && bad < 5, "二十秒內幾乎都擲得到：{good}/{bad}");
+}
+
+/// 碰到開關、割過稻子之後，拿舊的狀態重算還是一樣
+#[test]
+fn the_scene_is_rewound_with_the_balls() {
+    let mut s = pond(3.0, 0.75);
+    let mut old = s.clone();
+    s.advance(5 * HZ);
+    for tick in (0..5 * HZ).step_by(37) {
+        old.advance(tick);
+        let mut again = old.clone();
+        again.advance(5 * HZ);
+        assert_eq!((again.balls[0], &again.scene), (s.balls[0], &s.scene));
+    }
+}
+
+/// 風平常照時間吹，碰到開關也會吹；逆風剛好反過來
+#[test]
+fn a_cue_can_call_the_wind() {
+    let gale =
+        |with| Zone::gravity(ZoneKind::Field, V3::ZERO, 5.0, v3(0.0, 0.0, -3.0), 0.0).every(10.0, 0.2).also(4.0, with);
+    let (tail, head) = (gale(true), gale(false));
+    let mut hole = yard(|y| y.floor(-3.0, 3.0, -8.0, 4.0, TURF)).hole(V3::ZERO);
+    hole.cues.push(Cue::test(Area::ball(V3::ZERO, 1.0), false, 4.0, 4.0));
+    let mut scene = crate::course::Scene::new(&hole);
+    assert!(tail.on(1.0, &scene) && !head.on(1.0, &scene));
+    assert!(!tail.on(5.0, &scene) && head.on(5.0, &scene));
+    scene.touch(&hole, 5 * HZ, &[(0, V3::ZERO, 1.0)]);
+    assert!(tail.on(6.0, &scene) && !head.on(6.0, &scene));
+    assert!(!tail.on(9.5, &scene) && head.on(9.5, &scene));
 }

@@ -1,7 +1,8 @@
-"""環島：把台灣縮成兩百多公尺長的立體觀光地圖，從台北出發，逆時針打一圈。每一洞都很長，很多地方要用飛的，但是都不難。
+"""環島：把台灣縮成兩百多公尺長的立體觀光地圖，從台北出發，逆時針打一圈。每一洞都很長，但是都不難；一洞一種玩法，
+東西平常不動，球碰到了才有反應（`react`、`Hole.cue`），沒有載著球走的車船。
 
-  西部由北往南：1 台北101（滑下來往桃園）　2 高鐵（桃園→台中）　3 日月潭　4 阿里山（→台南）　5 龍虎塔（高雄）
-  東部由南往北：6 落山風（墾丁）　7 伯朗大道（台東→花蓮）　8 太魯閣　9 雪隧（宜蘭→台北）
+  西部由北往南：1 九宮格（台北的夜市）　2 麻將骨牌（新竹的海邊）　3 打水漂（日月潭）　4 趕羊（清境）　5 擲筊（台南的廟）
+  南部、東部往北：6 步步生蓮（高雄的龍虎塔）　7 割稻（池上）　8 注意落石（太魯閣）　9 區間測速（雪隧→台北）
 """
 import functools
 import pathlib
@@ -22,7 +23,7 @@ import taiwan_models as m
 import town
 import toys_models
 from kit import V, box, hexa, join, lathe, smooth, spline, surface, tube, unit
-from lane import Hole, gutter_section
+from lane import Hole
 from moon import film
 from park import bare, wall_only
 from pirate_models import both_sides
@@ -55,15 +56,15 @@ COAST = [spot(*q) for q in (
 LAND = Polygon(COAST).buffer(3, 6).buffer(-6, 6).buffer(3, 6)
 # 花東海岸往外一點：第 7 洞兩旁的谷地才放得下稻田
 LAND = LAND.union(LineString([(19, -76), (32, -40), (47, 6)]).buffer(13.5)).buffer(4, 6).buffer(-4, 6)
-# 太平洋邊的小海灣（第 8 洞要飛過去）
-CAPE = Point(-35.5, -101.5).buffer(6.0)          # 第 6 洞的起跳台
+# 太平洋邊的小海灣（第 8 洞的果嶺旁邊）
+CAPE = Point(-35.5, -101.5).buffer(6.0)          # 第 6 洞的龍虎塔
 COVE = Polygon([(53.0, 70.8), (54.4, 74.0), (60, 75.0), (66, 71.5), (73, 65), (67.5, 60), (62.0, 64.5), (59.2, 69.0)]).buffer(-1.0).buffer(1.6, 6)
 LAND = LAND.union(CAPE).union(LineString([(-19, -126), (-12.6, -136.5)]).buffer(6.2)).buffer(2, 6).buffer(-2, 6).difference(COVE)
 shapely.prepare(LAND)
 # 山脈：稜線上的點（x, y, 多高, 多寬）
 RIDGES = [
     [(48, 84, 7.0, 8), (40, 72, 11, 11), (33, 62, 14, 13), (25, 48, 14.5, 13), (23, 32, 14, 12), (19, 14, 15, 12), (12, 0, 15.5, 11), (0, -11.5, 19, 10), (-1, -26, 14.5, 11), (-3, -44, 13, 12), (-9, -62, 12.5, 12), (-14, -80, 12, 10), (-17, -94, 7.5, 8), (-14, -108, 4.0, 6), (-13, -120, 2.2, 5)],
-    [(33, 62, 14, 13), (20, 66, 15, 10), (18, 78, 9, 9), (30, 92, 5.0, 8), (46, 103, 3.4, 6), (60, 112, 5.0, 7), (70, 119, 3.2, 5)],
+    [(33, 62, 14, 13), (20, 66, 15, 10), (18, 78, 9, 9), (30, 92, 5.0, 8), (46, 102, 4.6, 6), (56.6, 100.0, 7.2, 4.6)],
     [(55, 12, 1.2, 2.4), (51.5, 0, 3.2, 3.2), (45, -18, 3.9, 3.4), (38.5, -36, 3.6, 3.4), (31.5, -54, 3.0, 3.2), (27, -66, 1.2, 2.6)],
     [(-8, 74, 3.0, 8), (-9, 58, 4.2, 9), (-8, 44, 4.6, 9), (-14, 12, 4.5, 9), (-20, -4, 5.0, 9), (-26, -26, 3.2, 8), (-26, -48, 2.6, 8)],
 ]
@@ -200,22 +201,6 @@ def road(h, pts, width, tint=ROAD, **k):
     return h.strip(pts, width, 'stone', look='clay', tint=coat(tint, 'clay'), **k)
 
 
-def boost(w, h, st, s, limit=11.0, long=2.2, wide=None, push=58.0, color=YELLOW, n=3, high=0.55):
-    """加速帶：地上三個發亮的箭頭，球壓過去至少會到 `limit` 這麼快。同一洞的聲音一個比一個高"""
-    al = Along(st)
-    half = np.linalg.norm(st.rings[0, -1] - st.rings[0, 0]) / 2
-    wide = wide or half * 0.95
-    mid = al(0, s)
-    d = al.way(s)
-    h.zones.append(dict(kind='push', shape='box', at=mid + Z * 0.25, half=(wide + 0.1, long / 2, high), yaw=turn_to((0, 0), d), push=tuple(d * push), limit=limit))
-    c = min(wide * 0.62, 0.95)
-    t = long / n
-    arrows = [al.shape([(-c, a), (0, a + 0.42), (c, a), (c, a + t * 0.5), (0, a + 0.42 + t * 0.5), (-c, a + t * 0.5)]) for a in s - long / 2 - 0.1 + np.arange(n) * t]
-    h.show.append(stencil(piece_of(h, st), shapely.union_all(arrows), hexa(color) * 1.5, 'glow', 0.007))
-    h.boosts = getattr(h, 'boosts', 0) + 1
-    w.marks.append(dict(kind='coil', at=mid + Z * 0.2, size=(0, 2, 4, 7, 9, 12, 14, 16)[min(h.boosts, 8) - 1], reach=round(max(0.72, wide + 0.15), 2)))
-
-
 def kicker(h, F, v0, long, high, width, z=0.0, u=0.0, mat='wood', **k):
     """跳台：往上彎的一小段，盡頭的坡度是 2 × high / long"""
     t = np.linspace(0, 1, 6)
@@ -233,6 +218,15 @@ def scoop(c, R, gate=None, base=0.0, out=0.0, at=(0, 0), wide=(24, 52), stretch=
             m = smooth(wide[0], wide[1], a)
             up = up * m + (out - base) * r2 / R**2 * (1 - m)
         return base + up
+    return z
+
+
+def eased(bowl, top, v0, v1):
+    """入口那一側的邊坡最高只到 `top`，從 `v0` 到 `v1` 才慢慢翹到碗原來那麼高。直接在中線切開的話，兩旁會有一道坎，球掉進牆邊的縫就出不來"""
+    def z(u, v):
+        h = bowl(u, v)
+        low = np.minimum(h, top)
+        return low + (h - low) * smooth(v0, v1, np.asarray(v, float))
     return z
 
 
@@ -321,7 +315,13 @@ def bund(hole, path, out, up, ring, high=0.26, wide=0.7, skirt=0.5):
     rig.skin(hole.solid, solid[:, :7], 'curb', path - out * 0.1 + Z * -0.5)
     g = solid
     if np.linalg.norm(path[0] - path[-1]) > 0.1:
-        # 兩頭各補一圈縮到地面的，端面才不會是空的
+        # 兩頭封起來：球不會從端面鑽進土堤裡；看得到的那一層各補一圈縮到地面的
+        for e, way in ((0, path[0] - path[1]), (-1, path[-1] - path[-2])):
+            ring_ = np.vstack([solid[e, :7], solid[e, 6] - Z * (skirt + 0.2 * high), path[e] - Z * skirt])
+            fan = np.array([[8, i, i + 1] for i in range(7)])
+            if np.cross(ring_[3] - ring_[8], ring_[4] - ring_[8]) @ way < 0:
+                fan = fan[:, ::-1]
+            hole.solid.add(ring_, fan, 'curb')
         cap = lambda k, q: g[k] * 0 + path[k] + out[k] * (prof[:, 0] * wide * 0.5 + wide * 0.25)[:, None] - Z * 0.40 + q
         way0, way1 = unit(path[0] - path[1]) * 0.12, unit(path[-1] - path[-2]) * 0.12
         g = np.concatenate([[cap(0, way0)], g, [cap(-1, way1)]])
@@ -342,430 +342,569 @@ def sign_at(h, q, yaw=0.0, z=None):
 
 
 
-# ── 1 台北 101 ──
-TOWER = V(46.0, 119.0)
-ROOF_X = 39.1                 # 發球台在哪裡：公寓再往東就會被滑道穿過去
+def react(h, cue, solid, show, origin, light=None, kind='slide', rise=0.3, stay=2.0, back=0.6, **k):
+    """跟著開關 `cue` 動的機關：等 `delay` 秒，花 `rise` 秒過去、停 `stay` 秒、花 `back` 秒回來。`kind`：slide 平移到 `to`、
+    swing 轉 `amount` 弧度、toss 平移加上拋高 `from` 的 z、再翻 `amount` 個半圈"""
+    if isinstance(solid, lane.Solid):
+        solid = rig.pack(solid)
+    k.setdefault('hold', 2 if kind == 'toss' else 0)
+    h.movers.append(dict(dict(axis=(0, 0, 1)), kind=kind, cue=cue, origin=np.asarray(origin, float), rise=rise, stay=stay, back=back, solid=solid, show=show,
+                         light=[np.asarray(q, float) for q in np.atleast_2d(origin if light is None else light)], **k))
+
+
+def ghost():
+    """只有樣子、不擋球的機關用的碰撞：一小塊藏在很深的地底下"""
+    s = lane.Solid()
+    rig.cube(s, (-0.05, -0.05, -60.0), (0.05, 0.05, -59.9), 'rail')
+    return s
+
+
+# ── 1 九宮格 ──
+TOWER = V(38.6, 110.7)          # 101 站在哪裡
+CELL, BOARD_Z = 1.2, 0.50          # 一格多大、最下面一排離地多高
 
 
 def h1(w):
-    """從 101 的觀景台沿著螺旋滑梯溜一圈半下來，衝上往桃園的林蔭大道"""
-    h = Hole(w, '台北101', 3, TURF)
-    R, top, low, N = 4.85, 10.4, 1.0, 21
-    y0, y1 = TOWER[1] + R, TOWER[1] - R
-    F = Frame(ROOF_X, y0, top, -np.pi / 2)          # 往東
+    """夜市的棒球九宮格：從跳台打進直立的九宮格，力道決定打到哪一排、方向決定哪一行；打中 5 號，球會沿著金色的滑道一路滾到洞口"""
+    h = Hole(w, '九宮格', 3, TURF)
+    h.tip = '飛進九宮格：力道選上下、方向選左右，打中 5 號直達洞口'
+    h.pitch = 0.17          # 鏡頭一開始抬高一點，九格都看得到
+    F = Frame(61.0, 123.5, 0.95, turn_to((61.0, 123.5), (18.5, 121.8)))
     h.F = F
     h.tee = F(0, 0)
-    # 直的一段、順時針一圈半、再直的一段。點取得很密，高低才不會多彎一下（快的球會跳起來）
-    lead, tail, turn = TOWER[0] - ROOF_X - 1.1, 4.0, 3 * np.pi
-    arc = R * turn
-    L = lead + arc + tail
-    t = np.linspace(0, 1, 400)
-    rate = np.minimum.reduce([smooth(0.02, 0.20, t), 1 - smooth(0.86, 1.0, t)])
-    fall = np.r_[0, np.cumsum((rate[1:] + rate[:-1]) / 2)]
-    fall /= fall[-1]
-    pts = []
-    for d in np.arange(0, L + 0.01, 0.4):
-        if d <= lead:
-            pts.append((ROOF_X + 1.1 + d, y0, top))
-        elif d < lead + arc:
-            e = (d - lead) / arc
-            q = np.pi / 2 - e * turn
-            pts.append((TOWER[0] + R * np.cos(q), TOWER[1] + R * np.sin(q), top - (top - low) * float(np.interp(e, t, fall))))
-        else:
-            pts.append((TOWER[0] - (d - lead - arc), y1, low))
-    # 剖面：外側一路捲到頭上，再快的球都甩不出去
-    r, ang = 0.95, np.radians(np.r_[np.linspace(-142, 60, N)])
-    px, pz = r * np.sin(ang), r * (1 - np.cos(ang))
-    k = lambda e: smooth(0.6 / L, 3.6 / L, e) * (1 - smooth((L - 3.8) / L, (L - 0.5) / L, e))
-    wide = lambda e: 2.4 + (3.8 - 2.4) * smooth((L - 3.6) / L, 1.0, e)
-
-    def section(_, e):
-        m = k(e)
-        return px * m + np.linspace(-0.5, 0.5, N) * wide(e) * (1 - m), pz * m
-    s = h.strip(pts, 2.4, 'metal', section=section, step=0.3, look='gloss', tint=coat('#e9e4d6', 'gloss'), ground=False, left=lambda e: 'steel' if k(e) < 0.5 else 'lip', right=lambda e: 'steel' if k(e) < 0.6 else 'lip')
-    h.slide = s
-    pad(h, F, 0, 0, 3.2, 2.2, [s.start], edge='steel', ground=False)
-    flat = lambda q, e: (np.linspace(-q / 2, q / 2, N), np.zeros(N))
-    b = h.strip([(TOWER[0] - tail, y1, low), (36, y1, 0.95), (27.0, y1 - 0.5, 0.85)], 3.8, 'turf', section=flat, after=s, step=0.6, left='kerb', right='kerb')
-    # 桃園的果嶺
-    G = Frame(20.4, 113.3, 0.75, turn_to((27, y1 - 0.5), (20.4, 113.3)))
-    bowl = scoop(0.030, 6.0, (0, -1), 0.0, 0.10)
-    cup = (-0.8, 0.9)
-    h.patch(G.shape(egg(5.4, 6.2, k=0.03)), G.height(bowl), gates=[b.end], cup=tuple(G(*cup)[:2]), edge='kerb', grid=0.55)
-    h.G, h.road = G, b
-    c = [q + Z * 0.05 for q in Along(s).mid]
-    h.guide = [h.tee, *[c[i] for i in np.linspace(12, len(c) - 1, 17).round().astype(int)], V(34, y1, 1.0), V(28, y1 - 0.4, 0.95), G(*cup)]
-    h.fly = [V(33.5, y0 - 2.0, 14.0), V(38, y1 - 9, 11.5), V(33, y1 - 8, 8.6), G(4, -5, 3.2)]
-    sign_at(h, F(-2.1, 0.75), 0.9, top)
+    J, L, H = 5.6, 1.6, 0.8          # 跳台從哪裡開始、多長、多高
+    B = h.board = J + L + 3.4
+    a = h.strip(F.pts([(0, 1.1), (0, 3), (0, J)]), 3.2, 'wood', left='kerb', right='kerb', step=0.5)
+    pad(h, F, 0, 0, 3.4, 2.2, [a.start], edge='kerb')
+    r = kicker(h, F, J, L, H, 3.2, after=a, left='log', right='log')
+    G = 38.0
+    cup = (0.5, G + 0.5)
+    hall = Polygon([(-2.7, J + L), (2.7, J + L), (2.7, B + 3), (3.7, B + 9), (3.7, G - 1), (-3.7, G - 1), (-3.7, B + 9), (-2.7, B + 3)])
+    body = shapely.union_all([hall, translate(egg(5.6, 5.6, k=0.03), 0, G)])
+    bowl = scoop(0.026, 1, None, 0.0, at=(0, G))
+    zf = eased(bowl, 0.10, G - 5.5, G + 1.5)
+    h.patch(F.shape(body), F.height(zf), cup=tuple(F(*cup)[:2]), edge='kerb', grid=0.6, fillet=0.4)
+    # 跳台背面、兩旁的網子
+    rig.cube(h.solid, (-2.7, J + L - 0.08, -0.4), (2.7, J + L, H - 0.14), 'rail', F.yaw, F.o)
+    for e in (-1, 1):
+        rig.cube(h.solid, (min(e * 2.72, e * 2.9), J + L - 0.1, -0.2), (max(e * 2.72, e * 2.9), B + 3.2, 5.0), 'deep', F.yaw, F.o)
+    # 九宮格的框：細細的，直的四根、橫的四根
+    half, bar = CELL * 1.5, 0.03
+    top = BOARD_Z + 3 * CELL
+    for i in range(4):
+        u = (i - 1.5) * CELL
+        rig.cube(h.solid, (u - bar, B - 0.06, -0.2 if i in (0, 3) else BOARD_Z), (u + bar, B + 0.06, top), 'rail', F.yaw, F.o)
+        z = BOARD_Z + i * CELL
+        rig.cube(h.solid, (-half, B - 0.06, z - bar), (half, B + 0.06, z + bar), 'rail', F.yaw, F.o)
+    for e in (-1, 1):          # 框外面到網子
+        rig.cube(h.solid, (min(e * half, e * 2.8), B - 0.05, BOARD_Z - 0.1), (max(e * half, e * 2.8), B + 0.05, top + 0.6), 'deep', F.yaw, F.o)
+    for k in range(9):
+        u, z = (k % 3 - 1) * CELL, BOARD_Z + (2.5 - k // 3) * CELL
+        h.cue(f'n{k + 1}', F(u, B, z), (CELL / 2 - 0.03, 0.09, CELL / 2 - 0.03), F.yaw, least=1.0, fx='panel', size=k + 1)
+        react(h, f'n{k + 1}', ghost(), m.number(k + 1, CELL - 0.12).put(F(u, B, z), F.yaw), F(u, B, z + CELL / 2 - 0.07), F(u, B - 1.2, z), kind='swing', axis=F.way(1, 0), amount=1.75, rise=0.13, stay=1e6, back=0.5)
+    # 5 號後面的金色滑道：沿著左邊繞到洞口旁邊，球打到籃板、穿過籃網，直直掉進洞裡
+    zg, ze = BOARD_Z + CELL + bar + 0.02, 1.32
+    cu, cv = cup
+    run = [(0, B + 0.1), (0, B + 2.5), (0, B + 5.0), (-0.7, B + 7.8), (-2.6, B + 11.4), (-4.1, B + 15.0), (-4.5, cv - 7.4), (-4.45, cv - 5.0), (-3.9, cv - 2.5), (-2.9, cv - 0.7), (cu - 1.6, cv), (cu - 0.34, cv)]
+    d = np.r_[0, np.cumsum([np.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(run, run[1:])])]
+    size = lambda t: (float(np.interp(t, (0, 0.88, 0.97), (1.08, 1.00, 0.56))), float(np.interp(t, (0, 0.6, 0.97), (0.53, 0.49, 0.30))))
+    g = h.strip(F.pts([(u, v, zg + (ze - zg) * q / d[-1]) for (u, v), q in zip(run, d)]), 1.08, 'ice', section=lambda q, t: lane.pipe_section(*size(t), 9), look='gloss', tint=coat('#f0b93a', 'gloss') * 1.15, ground=False, left='gold', right='gold', step=0.4)
+    al = Along(g)
+    for q in (4.6, 6.8, 19.0):          # 慢慢滾的球也推得到最後
+        h.zones.append(dict(kind='push', shape='box', at=al(0, q) + Z * 0.25, half=(0.6, 1.1, 0.45), yaw=turn_to((0, 0), al.way(q)), push=tuple(al.way(q) * 9.0), limit=4.2))
+    rig.cube(h.solid, (cu + 0.40, cv - 0.62, 1.10), (cu + 0.46, cv + 0.62, 2.20), 'deep', F.yaw, F.o)
+    q_ = np.linspace(0, 2 * np.pi, 13)
+    net = np.stack([[F(cu + r * np.cos(q), cv + r * np.sin(q), z) for q in q_] for r, z in ((0.235, 0.30), (0.25, 0.62), (0.34, 0.90), (0.46, 1.24))])
+    rig.skin(h.solid, net, 'deep')
+    rig.skin(h.solid, net[::-1], 'deep')
+    rig.prism(h.solid, np.array([F(cu + 0.53 + 0.06 * np.cos(q), cv + 0.06 * np.sin(q)) for q in np.arange(8) * np.pi / 4]), F.o[2] - 0.2, F.o[2] + 1.1, 'rail')          # 籃球架的柱子
+    h.gutter, h.ramp, h.lane_, h.G = g, r, a, G
+    h.guide = [h.tee, F(0, J), F(0, J + L, H + 0.1), F(0, B - 1.4, 2.0), F(0, B, BOARD_Z + 1.4 * CELL), F(0, B + 2.4, 0.5), F(0, B + 6), F(0, B + 12), F(0.2, G - 4), F(*cup)]
+    h.fly = [F(3.5, -4, 3.0), F(7.5, B - 3, 4.6), F(6, B + 12, 4.0), F(3.5, G - 5, 1.8)]
+    sign_at(h, F(-2.6, 1.5), 0.3)
     return h
 
 
-# ── 2 高鐵 ──
+# ── 2 麻將骨牌 ──
+TILES = '東南西北中發白'
+TALL, WIDE, DEEP = 3.0, 2.7, 0.56          # 站著的時候多高、多寬、多厚
+
+
 def h2(w):
-    """高架橋上衝刺，飛過大安溪；落在另一頭的橋上再打一桿，從橋的盡頭飛進台中"""
-    h = Hole(w, '高鐵', 3, TURF)
+    """河上只有七張站著的麻將牌：球衝過來，牌就一張推一張往前倒，剛好在球的前面鋪成一座橋；另一頭是一張麻將桌"""
+    h = Hole(w, '麻將骨牌', 3, TURF)
+    h.tip = '放心往前打：牌會一張一張倒下來變成橋'
     F = Frame(13.5, 106.5, 3.5, turn_to((13.5, 106.5), (-31, 36)))
     h.F = F
-    h.tee = F(0, 0)
-    look = dict(left='bridge', right='bridge', ground=False, under=('clay', 0.42), step=0.6)
-    a = road(h, F.pts([(0, 1.1), (0, 8), (0, 16.4)]), 3.0, tint=SLAB, **look)
-    pad(h, F, 0, 0, 3.6, 2.2, [a.start], edge='bridge', ground=False)
-    boost(w, h, a, 13.0, 11.4)
-    ramp = dict(left='bridge', right='bridge', look='gloss', tint=coat('#d9dde0', 'gloss'), under=('clay', 0.42))
-    r = kicker(h, F, 16.4, 3.4, 0.72, 3.0, after=a, **ramp)
-    b = h.strip(F.pts([(0, 27.4), (0, 40), (0, 56.4, -0.2)]), 4.0, 'turf', **look)
-    r2 = kicker(h, F, 56.4, 3.0, 0.45, 4.0, z=-0.2, after=b, **ramp)
-    low = 0.75 - F.o[2]
-    C = 79.0
-    cup = (0.7, C + 0.6)
-    body = shapely.union_all([translate(egg(5.6, 7.6, k=0.02), 0, C), Polygon([(-3.4, 60.4), (3.4, 60.4), (5.2, C - 3), (-5.2, C - 3)])])
-    bowl = scoop(0.024, 1, None, low, at=(0, C), stretch=1.35)
-    zf = lambda u, v: np.where(np.asarray(v) < C, np.minimum(bowl(u, v), low + 0.55 + 0.02 * np.asarray(u) ** 2), bowl(u, v))
-    h.patch(F.shape(body), F.height(zf), cup=tuple(F(*cup)[:2]), edge='kerb', grid=0.6)
-    h.ramps, h.decks = [r, r2], [a, b]
-    h.guide = [h.tee, F(0, 8), F(0, 16.4), F(0, 19.8, 0.8), F(0, 25, 1.75), F(0, 30.8, 0.4), F(0, 38, 0.05), F(0, 47, -0.1), F(0, 56.4, -0.1), F(0, 59.4, 0.4), F(0, 64, 0.8), F(0, 69, low + 0.9), F(0.3, 74.5, low + 0.3), F(*cup, low)]
-    h.fly = [F(4.5, 6, 3.4), F(7.5, 27, 5.0), F(8, 60, 4.5), F(5, 73, 1.5)]
-    sign_at(h, F(-2.6, 1.5), 0.3, F.o[2])
+    UP, V0 = 2.0, 14.0
+    h.tee = F(0, 0, UP)
+    look = dict(left='arch', right='arch', ground=False, under=('clay', 0.42), step=0.5)
+    a = h.strip(F.pts([(0, 1.1, UP), (0, 2.2, UP - 0.04), (0, 4.0, UP - 0.46), (0, 6.6, 0.62), (0, 8.6, 0.13), (0, 10.4, 0), (0, V0 - DEEP - 0.10, 0)]), 3.0, 'turf', **look)
+    pad(h, F, 0, 0, 3.6, 2.2, [a.start], z=F.o[2] + UP, edge='arch', ground=False)
+    # 七張牌：站在橋墩上，底邊往後滑、整張往前倒，牌面朝上
+    end = V0 + len(TILES) * TALL - DEEP
+    h.cue('push', F(0, (5.4 + V0 - DEEP) / 2, 0.8), (1.6, (V0 - DEEP - 5.4) / 2, 1.2), F.yaw, least=0.5, fx='domino', size=len(TILES),
+          keep=dict(at=F(0, (5.4 + end + 0.6) / 2, 0.6), half=(1.7, (end + 0.6 - 5.4) / 2, 1.4), yaw=F.yaw))
+    for i, word in enumerate(TILES):
+        v = V0 + i * TALL
+        s = lane.Solid()
+        rig.cube(s, (-WIDE / 2, v - DEEP, -DEEP), (WIDE / 2, v, TALL - DEEP), 'stone', F.yaw, F.o)
+        for e in (-1, 1):
+            rig.cube(s, (min(e * (WIDE / 2 - 0.15), e * WIDE / 2), v - DEEP - 0.10, -DEEP), (max(e * (WIDE / 2 - 0.15), e * WIDE / 2), v - DEEP + 0.02, TALL - DEEP), 'rail', F.yaw, F.o)
+        react(h, 'push', s, m.mahjong(word, WIDE, TALL, DEEP, 0.10).put(F(0, v - DEEP, -DEEP), F.yaw), F(0, v, -DEEP), F(0, v - 1.0, 1.4), kind='toss', axis=F.way(-1, 0), amount=0.5, to=tuple(F.way(0, -DEEP)), delay=0.30 * i, rise=0.5, stay=6.0, back=1.4, curve='fall', **{'from': (0, 0, 0)})
+    # 麻將桌：四面牆各少一個角
+    C = end + 12.4
+    b = h.strip(F.pts([(0, end + 0.03), (0, end + 3), (0, C - 5.7)]), 3.6, 'turf', **look)
+    cup = (-0.6, C + 1.2)
+    table = rect(-5.7, C - 5.7, 5.7, C + 5.7).buffer(-0.7).buffer(0.7)
+    h.patch(F.shape(table), F.height(scoop(0.006, 5.7, (0, -1), 0.0, 0.0, at=(0, C))), gates=[b.end], cup=tuple(F(*cup)[:2]), edge='table', grid=0.7, ground=False, tint='#6fae5a')
+    h.walls = []
+    for k, u0, u1 in ((0, -4.05, -1.75), (0, 1.75, 4.05), (1, -3.3, 3.3), (2, -3.3, 3.3), (3, -3.3, 3.3)):
+        W = Frame(*F(0, C), F.yaw + k * np.pi / 2)
+        lo, hi = (u0, -4.42, 0.0), (u1, -3.90, 0.56)
+        rig.cube(h.solid, (lo[0], lo[1], -0.05), hi, 'wood', W.yaw, W.o)
+        h.walls.append((W, lo, hi))
+    h.deck_, h.table, h.end, h.C, h.UP = [a, b], table, end, C, UP
+    h.guide = [h.tee, F(0, 4.0, UP - 0.4), F(0, 8.6, 0.16), F(0, 12.8), *[F(0, V0 + q * TALL - 0.3, 0.05) for q in range(1, 7)], F(0, end + 2), F(0, C - 6.4), F(0, C - 3), F(*cup)]
+    h.fly = [F(4.5, -3, 5.0), F(8.5, 16, 4.6), F(7.0, end - 2, 4.4), F(5, C - 8, 3.4)]
+    sign_at(h, F(-2.6, 1.5), 0.3, F.o[2] + UP)
     return h
 
 
-# ── 3 日月潭 ──
+# ── 3 打水漂 ──
 LAKE = 3.0
 
 
 def h3(w):
-    """從碼頭飛到拉魯島；在島上換個方向，再跳到對岸"""
-    h = Hole(w, '日月潭', 3, TURF)
-    F = Frame(-28.0, 19.0, LAKE + 0.55, turn_to((-28.0, 19.0), (16, 23)))
+    """日月潭：球貼著湖面飛就會一跳一跳往前飄。先飄到拉魯島，再飄到對岸；夠大力、瞄得準，也可以一桿飄到對岸"""
+    h = Hole(w, '打水漂', 4, TURF)
+    h.tip = '大力往湖面打，球會打水漂；太小力就沉下去'
+    F = Frame(-28.0, 19.0, LAKE + 0.62, turn_to((-28.0, 19.0), (16, 23)))
+    W = LAKE - F.o[2]
     h.F = F
-    h.tee = F(0, 0)
-    a = h.strip(F.pts([(0, 1.1), (0, 4), (0, 7.0)]), 2.8, 'wood', left='log', right='log', ground=False)
-    pad(h, F, 0, 0, 3.2, 2.2, [a.start], edge='log', ground=False)
-    boost(w, h, a, 4.4, 11.7)
-    r = kicker(h, F, 7.0, 3.2, 0.72, 2.8, after=a, left='log', right='log')
-    # 拉魯島：碗一樣的草地，正前方有牆擋著；往左前方的木跳台出去
-    I = 22.4
+    UP = h.UP = 1.5          # 發球台高高的，順著船台溜下水
+    h.tee = F(0, 0, UP)
+    a = h.strip(F.pts([(0, 1.1, UP), (0, 1.9, UP - 0.07), (0, 3.4, UP - 0.52), (0, 5.0, 0.36), (0, 6.4, 0.04), (0, 7.4, -0.10)]), 4.0, 'wood', left='log', right='log', ground=False, step=0.4)
+    pad(h, F, 0, 0, 4.0, 2.2, [a.start], z=F.o[2] + UP, edge='log', ground=False)
+    # 拉魯島：外圈是伸進水裡的沙灘，中間是淺淺的草地
+    I, R = 22.4, 5.6
     J = Frame(*F(0, I), F.yaw + np.radians(38))
     h.J = J
-    zi = scoop(0.022, 1, None, -0.12)
-    isle = shapely.union_all([egg(5.6, 5.8, k=0.03), rect(-1.4, 3, 1.4, 5.6)])
-    r2 = kicker(h, J, 5.4, 2.8, 0.62, 2.8, z=float(zi(0, 5.4)), left='log', right='log')
-    boost(w, h, r2, 0.9, 8.6, long=1.7, n=2)
-    back = lambda x, y: F.back(x, y)[1] - I
+    dome = lambda r: np.interp(r, (0, 0.9, 2.0, 3.2, 3.7, 4.6, R), (W + 0.10, W + 0.115, W + 0.23, W + 0.47, W + 0.43, W + 0.12, W - 0.26))
 
-    def side(x, y):
-        return 'shore' if back(x, y) < -3.0 else 'hedge' if back(x, y) > 1.0 else 'stone'
-    h.patch(J.shape(isle), J.height(zi), gates=[r2.start], edge=side, grid=0.55)
-    # 對岸
-    G = 23.0
+    def zi(u, v):
+        """淺淺的碗；靠著樹叢的那幾邊一路往上，球碰到樹叢會自己滾回中間，不會卡在樹叢前面"""
+        r, q = np.hypot(u, v), np.degrees(np.arctan2(u, v))
+        near = np.interp(q, (-180, -84, -74, -32, -18, 6, 22, 142, 154, 180), (0, 0, 1, 1, 0, 0, 1, 1, 0, 0))
+        return dome(r) + 0.20 * near * np.interp(r, (2.9, 3.75, 4.0, 4.6), (0, 1, 1, 0))
+    core, isle = Point(0, 0).buffer(3.6, 16), Point(0, 0).buffer(R, 16)
+    h.patch(J.shape(core), J.height(zi), edge='bare', grid=0.55, fillet=0)
+    h.patch(J.shape(isle), J.height(zi), 'stone', look='sand', holes=[J.shape(core)], edge='bare', grid=0.55, fillet=0)
+    # 島的後面圍著一圈樹叢，打太大力也會被攔下來；左前方的缺口是下一段的出口
+    h.hedge = [(q, 3.85) for q in np.arange(17, 142, 8.8)] + [(q, 3.85) for q in np.arange(-26, -70, -8.8)]
+    for q, r in h.hedge:
+        q = np.radians(q)
+        c, t, n = V(np.sin(q) * r, np.cos(q) * r, 0), V(np.cos(q), -np.sin(q), 0) * 0.31, V(np.sin(q), np.cos(q), 0) * 0.26
+        rig.hull(h.solid, np.array([J(*(c + t * i + n * k)[:2], z) for i in (-1, 1) for k in (-1, 1) for z in (W - 0.2, W + 1.7)]), 'deep')
+    # 對岸：一樣是斜斜的沙灘接到果嶺
+    S, G = 12.2, 22.4
     cup = (-0.9, G + 0.9)
-    body = shapely.union_all([translate(egg(5.2, 6.4, k=0.03), 0, G), rect(-3.2, 12.6, 3.2, G)])
-    zg = scoop(0.026, 1, None, -0.15, at=(0, G), stretch=1.25)
-    zf = lambda u, v: np.where(np.asarray(v) < G, np.minimum(zg(u, v), 0.25 + 0.02 * np.asarray(u) ** 2), zg(u, v))
-    h.patch(J.shape(body), J.height(zf), cup=tuple(J(*cup)[:2]), edge=lambda x, y: 'shore' if J.back(x, y)[1] < 13.0 else 'stone', grid=0.55)
-    h.ramps = [r, r2]
+    green = translate(egg(5.4, 6.2, k=0.03), 0, G)
+    low = W + 0.22
+    zg = eased(scoop(0.024, 1, None, low, at=(0, G), stretch=1.2), low + 0.5, G - 4.0, G + 2.0)
+    beach = Polygon([(-6.4, S - 1.0), (6.4, S - 1.0), (6.0, S + 2.0), (4.6, G - 3), (-4.6, G - 3), (-6.0, S + 2.0)])
+
+    def zf(u, v):
+        up = np.interp(v, (S - 1.0, S + 0.2, S + 1.2, S + 2.4, S + 4.2), (W - 0.30, W + 0.04, W + 0.22, W + 0.30, W + 0.34))
+        k = smooth(S + 3.0, G - 1.5, np.asarray(v, float))
+        return up * (1 - k) + zg(u, v) * k
+    sand = beach.intersection(rect(-9, S - 2, 9, S + 2.6))
+    turf = shapely.union_all([green, beach.difference(rect(-9, S - 2, 9, S + 2.6))]).buffer(0.01)
+    side = lambda x, y: 'bare' if J.back(x, y)[1] < S + 2.62 else 'stone'
+    h.patch(J.shape(turf), J.height(zf), cup=tuple(J(*cup)[:2]), edge=side, grid=0.55, fillet=0)
+    h.patch(J.shape(sand), J.height(zf), 'stone', look='sand', edge=lambda x, y: 'bare' if J.back(x, y)[1] > S + 2.5 or J.back(x, y)[1] < S + 0.9 else 'stone', grid=0.55, fillet=0)
     # 潭水
-    lake = shapely.union_all([F.shape(translate(egg(10.5, 13.0, k=0.05), 0.5, 16.0)), J.shape(translate(egg(10.0, 10.5, k=0.05), 0.0, 6.0))]).buffer(3).buffer(-3)
-    lake = lake.difference(J.shape(rect(-3.8, 12.9, 3.8, 40))).buffer(-0.5).buffer(0.5)
+    lake = shapely.union_all([F.shape(translate(egg(11.0, 13.5, k=0.05), 0.0, 16.0)), J.shape(translate(egg(11.0, 11.5, k=0.05), 0.0, 5.6))]).buffer(3).buffer(-3)
+    lake = lake.difference(J.shape(rect(-20, S + 0.35, 20, 40))).buffer(-0.6).buffer(0.6)
     lake = max(getattr(lake, 'geoms', [lake]), key=lambda q: q.area)
     h.lake = lake
     w.lakes.append((lake, LAKE))
-    h.patch(lake, LAKE, 'water', look='none', edge='bare', fillet=0)
-    land = J.shape(isle).buffer(1.15)
-    w.carve.append((lake.buffer(-0.4).difference(land), LAKE - 1.3))
-    w.beds.append((land.difference(J.shape(isle).buffer(0.45)), np.array([(*q, LAKE + 0.34) for q in J.shape(isle).buffer(0.5).exterior.coords[::3]] + [(*q, LAKE - 0.10) for q in J.shape(isle).buffer(1.15).exterior.coords[::3]])))
-    h.guide = [h.tee, F(0, 6.9), F(0, 10.2, 0.8), F(0, 14.6, 1.6), F(0, 19.0, 0.2), J(0, 0.6), J(0, 5.4, 0.45), J(0, 8.2, 1.1), J(0, 11.4, 1.3), J(0, 15.4, 0.4), J(-0.3, 19.8), J(*cup)]
+    w.shores.append((lake, LAKE))
+    h.patch(lake, LAKE, 'lake', look='none', edge='bare', fillet=0, ground=None)
+    w.carve.append((lake.buffer(-0.4), LAKE - 1.3))
+    h.guide = [h.tee, F(0, 3.4, UP - 0.4), F(0, 7.2), F(0, 12, W + 0.3), F(0, I - 4.2, W + 0.2), J(0, 0, W + 0.12), J(0, 3.4, W + 0.45), J(0, 8.0, W + 0.3), J(0, S + 1.6, W + 0.27), J(-0.2, G - 3.4, W + 0.34), J(*cup, low + 0.02)]
     h.fly = [F(1.5, -4.6, 2.6), F(-6.5, 13, 4.8), J(8.0, 10, 4.4), J(5, 20, 3.0)]
-    sign_at(h, F(-2.5, 1.5), 0.3, F.o[2])
+    sign_at(h, F(-3.0, 1.2), 0.3, F.o[2] + UP)
     return h
 
 
-# ── 4 阿里山 ──
+# ── 4 趕羊 ──
+FLOCK = [(-2.5, 8.0, 1), (0.7, 8.8, -1), (3.1, 11.0, -1), (-0.8, 12.4, 1), (-3.4, 14.2, 1), (1.5, 15.6, 1), (-0.5, 18.2, -1), (3.3, 18.9, -1), (-2.9, 20.6, 1), (1.1, 22.0, 1), (-0.9, 24.6, -1), (2.0, 25.4, 1)]
+
+
 def h4(w):
-    """從祝山車站溜下山，在神木前面停一下；穿過樹洞、過木橋，最後從山腳跳進台南"""
-    h = Hole(w, '阿里山', 4, TURF)
-    F = Frame(2.4, 3.05, 15.2, turn_to((2.4, 3.05), (-2.5, 3.9)))
+    """清境農場的大草坡，坡上一群羊：球慢慢滾過去，羊會自己跳開讓路；打得太快，羊來不及跳就撞成一團。草坡的盡頭是羊圈，洞在裡面"""
+    h = Hole(w, '趕羊', 3, TURF)
+    h.tip = '輕輕打，羊會跳開讓路；太快就會撞上羊'
+    F = Frame(-15.5, -2.0, 7.7, turn_to((-15.5, -2.0), (-50, -10)))
     h.F = F
     h.tee = F(0, 0)
-    N = 6
-    sec = lambda lo, hi: (lambda q, t: gutter_section(q, 0.62 * smooth(lo[0], lo[1], t) * (1 - smooth(hi[0], hi[1], t)), 0.42, N))
-    # 上半段：四個彎，盡頭是一片平台
-    up = [F(0, 1.1), (-2.5, 3.9, 14.9), (-8, 2.4, 13.6), (-12.6, -2.0, 12.2), (-16.0, -6.4, 11.1), (-18.6, -8.7, 10.55)]
-    a = h.strip(up, 3.2, 'wood', section=sec((0.0, 0.10), (0.88, 1.0)), left='log', right='log', step=0.45)
-    pad(h, F, 0, 0, 3.4, 2.2, [a.start], edge='log')
-    M = Frame(*up[-1], turn_to(up[-2], up[-1]))
-    h.M = M
-    # 下半段：從樹洞出來
-    down = [(-28.4, -12.6, 9.85), (-33.0, -11.6, 8.7), (-37.6, -9.8, 7.6), (-42.6, -11.0, 6.45), (-46.3, -16.0, 5.4), (-48.6, -22.5, 4.35), (-50.0, -28.5, 3.5)]
-    b = h.strip(down, 3.2, 'wood', section=sec((0.0, 0.08), (0.94, 1.0)), left='log', right='log', step=0.45)
-    # 平台：往樹洞越來越窄的漏斗
-    gate = b.start
-    mid = shapely.union_all([M.shape(translate(egg(4.4, 4.2, k=0.03), 0.2, 4.4)), Polygon([gate[0][:2], gate[-1][:2], M(4.4, 5.2)[:2], M(2.0, 1.5)[:2], M(-3.6, 5.4)[:2]]).convex_hull])
-    q0, q1 = V(*up[-1]), V(*down[0])
-    along = lambda x, y: np.clip(((x - q0[0]) * (q1 - q0)[0] + (y - q0[1]) * (q1 - q0)[1]) / ((q1 - q0)[:2] @ (q1 - q0)[:2]), 0, 1)
-    h.patch(mid, lambda x, y: q0[2] + (q1[2] - q0[2]) * along(x, y), gates=[a.end, b.start], edge='log', grid=0.6)
-    E = Frame(*down[-1], turn_to(down[-2], down[-1]))
-    r = kicker(h, E, 0.0, 3.0, 0.50, 3.2, section=lambda q, t: gutter_section(q, 0.0, 0.42, N), after=b, left='log', right='log')
-    low = 0.85 - E.o[2]
-    C = 17.0
-    cup = (0.8, C + 0.4)
-    body = shapely.union_all([translate(egg(5.6, 7.0, k=0.03), 0, C), Polygon([(-3.2, 4.0), (3.2, 4.0), (5.0, C - 2), (-5.0, C - 2)])])
-    bowl = scoop(0.026, 1, None, low, at=(0, C), stretch=1.3)
-    zf = lambda u, v: np.where(np.asarray(v) < C, np.minimum(bowl(u, v), low + 0.45 + 0.02 * np.asarray(u) ** 2), bowl(u, v))
-    h.patch(E.shape(body), E.height(zf), cup=tuple(E(*cup)[:2]), edge='brick', grid=0.6)
-    h.E, h.ramps, h.runs = E, [r], [a, b]
-    m, n = ([q + Z * 0.05 for q in Along(e).mid] for e in (a, b))
-    pick = lambda l, k: [l[i] for i in np.linspace(3, len(l) - 1, k).round().astype(int)]
-    h.guide = [h.tee, *pick(m, 9), M(0, 4.0, -0.3), n[0], *pick(n, 14), E(0, 3.0, 0.6), E(0, 7.0, 0.5), E(0, 11.5, low + 0.6), E(*cup, low)]
-    h.fly = [V(0, 6.5, 18.6), V(-9, -3, 18.8), V(-18, -14, 19.5), V(-27, -19, 19.0), V(-37, -18.5, 16.5), V(-47, -19, 12.0), V(-54, -30, 6.5)]
-    sign_at(h, F(-2.6, 1.5), 0.3)
+    G, low = 36.5, -4.86
+    cup = (1.3, G + 1.6)
+    hill = Polygon([(-1.7, 0.9), (1.7, 0.9), (4.3, 4.6), (4.9, 9), (5.0, 15), (4.7, 21), (3.4, 25.6), (1.7, 28.6), (1.7, 31), (-1.7, 31), (-1.7, 28.6), (-3.4, 25.6), (-4.7, 21), (-5.0, 15), (-4.9, 9), (-4.3, 4.6)]).buffer(0.8, 6).buffer(-0.8, 6)
+    body = shapely.union_all([hill, translate(egg(5.6, 5.9, k=0.03), 0, G)])
+    down = lambda v: np.interp(v, (-1, 1.2, 2.4, 26.4, 28.4, 30.5), (0, 0, -0.11, -4.70, -4.84, low))
+    bowl = eased(scoop(0.018, 1, None, low, at=(0, G)), low + 0.35, G - 4.5, G + 1.5)
+    side = lambda u, v: 0.012 * np.clip(np.abs(u) - 2.0, 0, 9) ** 2 * smooth(5, 9, np.asarray(v, float)) * (1 - smooth(26, 30, np.asarray(v, float)))          # 兩邊稍微翹起來，球會往中間靠
+
+    def zf(u, v):
+        k = smooth(30.0, 33.0, np.asarray(v, float))
+        return (down(v) + side(u, v)) * (1 - k) + bowl(u, v) * k
+    pad(h, F, 0, 0, 3.4, 2.0, [], edge=lambda x, y: 'bare' if F.back(x, y)[1] > 0.93 else 'fence')
+    h.patch(F.shape(body.difference(rect(-3, -1, 3, 1.0))), F.height(zf), cup=tuple(F(*cup)[:2]), edge=lambda x, y: 'bare' if F.back(x, y)[1] < 1.06 else 'fence', grid=0.6)
+    h.flock = []
+    for k, (u, v, e) in enumerate(FLOCK):
+        z = float(zf(u, v))
+        yaw = F.yaw + (0.9 + 0.5 * np.sin(k * 2.1)) * -e
+        s = lane.Solid()
+        c, x, y = F(u, v, z), V(np.cos(yaw), np.sin(yaw), 0), V(-np.sin(yaw), np.cos(yaw), 0)
+        rig.hull(s, np.array([c + y * a + x * b + Z * q for a, b, q in ((-0.46, 0, 0.42), (0.46, 0, 0.42), (-0.36, 0.22, 0.2), (-0.36, -0.22, 0.2), (0.36, 0.22, 0.2), (0.36, -0.22, 0.2), (-0.34, 0.24, 0.62), (-0.34, -0.24, 0.62), (0.34, 0.24, 0.62), (0.34, -0.24, 0.62), (0, 0.30, 0.42), (0, -0.30, 0.42), (0.3, 0.16, 0.0), (0.3, -0.16, 0.0), (-0.3, 0.16, 0.0), (-0.3, -0.16, 0.0), (0, 0, 0.78))]), 'turf')
+        h.cue(f'sheep{k}', F(u, v, z + 0.3), 2.1, shape='ball', least=0.4, fx='sheep', size=k % 4, keep=dict(at=F(u, v, z + 0.3), half=1.5, shape='ball'))
+        uv = (u + e * 1.75, v + 0.5)
+        react(h, f'sheep{k}', s, m.sheep(k).put(c, yaw), c, c + Z * 0.8, kind='toss', to=tuple(F(*uv, float(zf(*uv))) - c), rise=0.36, stay=2.6, back=0.8, **{'from': (0, 0, 0.55)})
+        h.flock.append((c, yaw))
+    h.zf = zf
+    on_ = lambda u, v: F(u, v, float(zf(u, v)))
+    h.guide = [h.tee, on_(0, 2.4), on_(0, 6), on_(-0.9, 10), on_(-0.6, 15), on_(0, 21), on_(0, 26), on_(0, 29.6), on_(0.3, 33), F(*cup, low)]
+    h.fly = [F(3.5, -4, 3.4), F(7.5, 9, 1.5), F(6.5, 22, -1.0), F(4.5, 32, -2.2)]
+    sign_at(h, F(-2.6, 0.6), 0.3)
     return h
 
 
-# ── 5 龍虎塔 ──
-POND = 0.35
-
-
+# ── 5 擲筊 ──
 def h5(w):
-    """入龍喉、出虎口：打進龍的嘴裡，老虎會把球一口噴過蓮池潭"""
-    h = Hole(w, '龍虎塔', 3, TURF)
-    F = Frame(-53.5, -55.0, POND + 0.55, turn_to((-53.5, -55.0), (-43, -76.5)))
+    """台南的大廟：每打一桿，廟埕上就擲一次筊。聖筊的話中門打開，紅地毯一路通到洞口；沒有聖筊就再擲一次，或從旁邊的龍門、虎門慢慢繞"""
+    h = Hole(w, '擲筊', 3, TURF)
+    h.tip = '每打一桿就擲一次筊，聖筊中門會打開；兩旁的門一直開著'
+    F = Frame(-52.0, -20.5, 1.25, turn_to((-52.0, -20.5), (-49.5, -56)))
     h.F = F
-    D = h.D = 3.5
-    h.mouth_v = 20.6
-    h.tee = F(D, 0)
-    look = dict(look='clay', tint=coat('#d8b9a0', 'clay'), left='red', right='red', ground=False)
-    # 九曲橋：左彎右拐
-    a = h.strip(F.pts([(D, 1.1), (D, 4.4)]), 2.8, 'turf', left='red', right='red')
-    pad(h, Frame(*F(D, 0), F.yaw), 0, 0, 3.4, 2.2, [a.start], edge='red')
-    b = h.strip(F.pts([(D, 15.6), (D, 18.9)]), 2.8, 'stone', step=0.6, **look)
-    zig = LineString([(D, 4.4), (D, 6.6), (D + 1.5, 9.0), (D - 0.9, 12.4), (D, 14.4), (D, 15.6)]).buffer(1.45, cap_style='flat', join_style='mitre')
-    h.patch(F.shape(zig), F.o[2], 'stone', gates=[a.end, b.start], edge='red', fillet=0.3, look='clay', tint=look['tint'], ground=False)
-    # 龍口進、虎口出：噴到池子對岸
-    G = h.green = (-11.0, 3.6)
-    mouth = F(-D, 19.3, 0.55)
-    goal = F(G[0] + 0.6, G[1] + 1.6, -0.1)
-    up = 6.6
-    t = (up + np.sqrt(up * up - 2 * 10.4 * (goal[2] - mouth[2]))) / 10.4
-    out = (goal - mouth) / t
-    ride = [(D, 20.0, 0.25), (D, 22.6, 0.6), (D, 25.5, 1.3), (D * 0.72, 28.3, 1.8), (0, 29.4, 2.0), (-D * 0.72, 28.3, 1.8), (-D, 25.5, 1.3), (-D, 22.6, 0.6)]
-    h.zones.append(dict(kind='carry', shape='box', at=F(D, 20.2, 0.6), half=(1.45, 0.7, 0.9), yaw=F.yaw, path=[*[tuple(F(*q)) for q in ride], tuple(mouth)], speed=7.5, wait=0.05, exit=(out[0], out[1], up)))
-    cup = (G[0] - 0.9, G[1] - 1.0)
-    low = -0.15
-    body = translate(egg(5.6, 5.2, k=0.03), *G)
-    h.patch(F.shape(body), F.height(scoop(0.030, 1, None, low, at=G)), cup=tuple(F(*cup)[:2]), edge='stone', grid=0.55)
-    pond = F.shape(translate(egg(14.5, 13.0, k=0.04), -4.5, 18.5)).difference(F.shape(shapely.union_all([rect(-1.5, -9, 12, 5.0), body.buffer(1.2)]))).buffer(-0.8).buffer(0.8)
-    pond = max(getattr(pond, 'geoms', [pond]), key=lambda q: q.area)
-    h.pond, h.bridge = pond, zig
+    h.tee = F(0, 0)
+    Y0, D, C1, G = 7.6, 19.0, 30.4, 36.0          # 廟埕從哪裡開始、門在哪裡、地毯到哪裡、果嶺中心
+    B = h.half = 6.4
+    cup = (0.0, G + 0.9)
+    paving = dict(look='clay', tint=coat('#c9a58a', 'clay'))
+    a = h.strip(F.pts([(0, 1.1), (0, 4), (0, Y0)]), 3.0, 'stone', left='brick', right='brick', step=0.6, **paving)
+    pad(h, F, 0, 0, 3.4, 2.2, [a.start], edge='brick')
+    yard = rect(-B, Y0, B, D + 0.3)
+    seam = lambda x, y: abs(F.back(x, y)[1] - D - 0.3) < 0.04 or abs(F.back(x, y)[1] - C1) < 0.04 or (abs(abs(F.back(x, y)[0]) - 1.3) < 0.04 and D < F.back(x, y)[1] < C1 + 0.05)
+    side = lambda x, y: 'bare' if seam(x, y) else 'temple'
+    h.patch(F.shape(yard), F.o[2], 'stone', gates=[a.end], edge=side, grid=0.9, fillet=0, **paving)
+    red = rect(-1.3, D + 0.3, 1.3, C1)
+    h.patch(F.shape(red), F.o[2], 'wood', look='cloth', tint=coat('#b5302a', 'cloth'), edge='bare', grid=0.8, fillet=0)
+    green = translate(egg(5.7, 5.7, k=0.02), 0, G)
+    court = shapely.union_all([rect(-B, D + 0.3, B, C1 + 1.2), green, rect(-4.6, C1, 4.6, G)]).difference(red)
+    zf = eased(scoop(0.022, 1, None, -0.06, at=(0, G)), 0.0, C1 + 0.8, G + 1.0)
+    h.patch(F.shape(court), F.height(zf), cup=tuple(F(*cup)[:2]), edge=side, grid=0.6, fillet=0)
+    # 山門：四段牆，中間三個門
+    wall = lambda u0, u1, v0, v1, z0, z1, mat='rough': rig.cube(h.solid, (u0, v0, z0), (u1, v1, z1), mat, F.yaw, F.o)
+    h.wall = [(-B - 0.3, -5.3), (-3.5, -1.15), (1.15, 3.5), (5.3, B + 0.3)]
+    for u0, u1 in h.wall:
+        wall(u0, u1, D - 0.35, D + 0.35, -0.3, 3.3)
+    wall(-B - 0.3, B + 0.3, D - 0.35, D + 0.35, 2.35, 3.3)
+    # 地毯兩旁的矮欄杆、兩側走道裡的柱子
+    for e in (-1, 1):
+        wall(min(e * 1.30, e * 1.48), max(e * 1.30, e * 1.48), D + 0.35, C1 - 0.2, -0.2, 0.42)
+    h.posts = [(e * u, v) for e in (-1, 1) for u, v in ((4.55, 22.6), (3.2, 25.6), (5.3, 26.4), (4.1, 29.4))]
+    for u, v in h.posts:
+        rig.prism(h.solid, np.array([F(u + 0.24 * np.cos(q), v + 0.24 * np.sin(q)) for q in np.arange(8) * np.pi / 4 + np.pi / 8]), F.o[2] - 0.2, F.o[2] + 1.5, 'stone')
+    # 擲筊：球在廟埕裡動起來就擲；兩個筊各看一種手氣，一正一反就是聖筊（1、2）
+    zone = dict(at=F(0, (1.5 + D) / 2, 0.7), half=(B + 0.2, (D - 1.5) / 2 + 0.3, 1.2), yaw=F.yaw)
+    h.cue('moon', zone['at'], zone['half'], F.yaw, least=0.6, fx='moon', size=1, keep=dict(at=F(0, D / 2 + 1.2, 0.7), half=(B + 0.2, D / 2 + 0.6, 1.2), yaw=F.yaw, luck=(1, 2)))
+    h.blocks = [(-5.27, 9.6, 0.5), (5.27, 9.6, -0.5)]
+    for k, (u, v, yaw) in enumerate(h.blocks):
+        e = np.sign(u)
+        wall(min(e * 4.14, e * B), max(e * 4.14, e * B), v - 1.15, v + 1.15, -0.2, 0.55)          # 拜墊的石臺
+        c = F(u, v, 0.55)
+        react(h, 'moon', ghost(), m.moon_block(1.9).put(c, F.yaw + yaw), c + Z * 0.32, c + Z * 1.5, kind='toss', axis=F.way(np.cos(yaw), np.sin(yaw)), amount=2.0, to=(0, 0, 0), hold=k, rise=1.05, stay=2.0, back=0.7, **{'from': (0, 0, 3.4)})
+    # 門邊的柱子：貼著牆，凸出來一點
+    h.pillars = [(e * u, D - 0.46) for e in (-1, 1) for u in (1.46, 3.18, 5.62)]
+    for u, v in h.pillars:
+        rig.prism(h.solid, np.array([F(u + 0.2 * np.cos(q), v + 0.2 * np.sin(q)) for q in np.arange(8) * np.pi / 4 + np.pi / 8]), F.o[2] - 0.2, F.o[2] + 2.4, 'stone')
+    for e in (-1, 1):
+        s = lane.Solid()
+        rig.cube(s, (min(0.0, e * 1.13), D - 0.09, 0.02), (max(0.0, e * 1.13), D + 0.09, 2.32), 'rough', F.yaw, F.o)
+        o = F(e * 1.15, D, 1.1)
+        react(h, 'moon', s, m.temple_door(1.13, 2.3, e).put(F(e * 1.15, D), F.yaw), o, F(e * 0.6, D - 1.0, 1.2), kind='swing', amount=-e * 1.75, delay=1.05, rise=0.45, stay=9.0, back=0.9, luck=(1, 2))
+    h.D, h.G, h.C1, h.Y0 = D, G, C1, Y0
+    h.guide = [h.tee, F(0, 6), F(0, 12), F(0, D - 1.5), F(0, D + 2), F(0, 25), F(0, C1 + 0.5), F(0, G - 2.5, -0.05), F(*cup, -0.06)]
+    h.fly = [F(4.5, -3, 3.4), F(7.5, 9, 4.2), F(9.0, 22, 5.0), F(5.5, 31, 3.2)]
+    sign_at(h, F(-2.5, 1.2), 0.3)
+    return h
+
+
+# ── 6 步步生蓮 ──
+POND = 0.35
+LILY, GAP = 1.47, 2.5          # 荷葉的半徑、相鄰兩片離多遠（圓互相蓋住一點，中間才沒有縫）
+
+
+def h6(w):
+    """蓮池潭：池面是空的，球滾到哪裡，荷葉就從哪裡浮上來接住，球走了再沉下去。
+    對岸的龍喉通往洞口，滾進虎口會被老虎一口吐回池子裡"""
+    h = Hole(w, '步步生蓮', 3, TURF)
+    h.tip = '池面空空的也放心打，荷葉會浮上來接；要進龍喉，別進虎口'
+    F = Frame(-43.5, -66.5, POND + 0.30, turn_to((-43.5, -66.5), (-31.0, -99.5)))
+    h.F = F
+    h.tee = F(0, 0)
+    E, B = 26.0, 4.7          # 對岸在哪裡、池子半邊多寬
+    pad(h, F, 0, 0, 2 * B, 2.2, [], edge=lambda x, y: 'flush' if F.back(x, y)[1] > 1.02 else 'red')
+    # 荷葉：平常沉在水裡
+    rows = np.arange(2.1, E - 1.5, GAP * np.sqrt(3) / 2)
+    h.lilies = []
+    for r, v in enumerate(rows):
+        for u in np.arange(-2, 3) * GAP + (GAP / 2 if r % 2 else 0.0):
+            if abs(u) > B + 0.8:
+                continue
+            k = len(h.lilies)
+            up = r < 2          # 岸邊的兩排一直浮著
+            c = F(u, v, 0.0 if up else -0.62)
+            a = np.arange(14) * 2 * np.pi / 14
+            s = h.solid if up else lane.Solid()
+            rig.prism(s, np.array([c[:2] + LILY * np.array([np.cos(q), np.sin(q)]) for q in a]), c[2] - 0.12, c[2], 'wood')
+            h.lilies.append((u, v, up))
+            if up:
+                continue
+            near = dict(at=F(u, v, 0.2), half=LILY + 3.3, shape='ball')
+            h.cue(f'lily{k}', near['at'], near['half'], shape='ball', least=0.1, fx='lily', size=k % 8, keep=near)
+            react(h, f'lily{k}', s, m.lily(LILY * 0.86, k).put(c, k * 2.4), c, F(u, v, 0.5), to=(0, 0, 0.62), rise=0.20, stay=0.7, back=1.1)
+    # 兩旁的石欄杆、池子裡的三朵大蓮花
+    wall = lambda pts, z1, mat='curb', z0=-0.9: rig.prism(h.solid, np.array([F(*q) for q in pts]), F.o[2] + z0, F.o[2] + z1, mat)
+    for e in (-1, 1):
+        wall([(e * B, 1.0), (e * (B + 0.3), 1.0), (e * (B + 0.3), E + 0.4), (e * B, E + 0.4)], 0.5)
+    h.blooms = [(-1.7, 9.6), (3.6, 13.4), (-0.6, 17.2)]
+    for u, v in h.blooms:
+        wall([(u + 0.55 * np.cos(q), v + 0.55 * np.sin(q)) for q in np.arange(10) * np.pi / 5], 0.75)
+    # 對岸：中間一個尖角把球分到兩邊，右邊龍、左邊虎
+    X = h.mouth_u = 2.65
+    wall([(0, E - 3.0), (X - 1.05, E), (X - 1.05, E + 2.6), (-X + 1.05, E + 2.6), (-X + 1.05, E)], 1.3)
+    for e in (-1, 1):
+        wall([(e * (B + 0.1), E - 2.4), (e * (X + 1.05), E), (e * (X + 1.05), E + 2.6), (e * (B + 0.3), E + 2.6)], 1.3)
+    for e in (-1, 1):          # 嘴巴前面的石階
+        h.patch(F.shape(Polygon([(e * 1.02, E - 1.05), (e * 4.22, E - 1.05), (e * (X + 1.07), E - 0.1), (e * (X - 1.07), E - 0.1)])), F.o[2], 'stone', look='clay', tint=coat('#d9cbb0', 'clay'), edge='bare', grid=0.5, fillet=0)
+    a = h.strip(F.pts([(X, E - 0.12), (X, E + 1.2), (X, E + 2.7)]), 2.1, 'stone', left='bare', right='bare', step=0.5, look='clay', tint=coat('#c9b089', 'clay'))
+    G = E + 8.9
+    cup = (-0.3, G + 1.0)
+    body = shapely.union_all([translate(egg(5.9, 5.6, k=0.03), 0.4, G), Polygon([(X - 1.05, E + 2.7), (X + 1.05, E + 2.7), (X + 2.0, G - 2), (X - 2.6, G - 2)])])
+    zf = eased(scoop(0.022, 1, None, -0.10, at=(0.4, G)), 0.0, E + 3.4, G + 1.0)
+    h.patch(F.shape(body), F.height(zf), gates=[a.end], cup=tuple(F(*cup)[:2]), edge='stone', grid=0.6)
+    # 虎口：裡面是死路，過一下就把球吐回池子裡
+    b = h.strip(F.pts([(-X, E - 0.12), (-X, E + 1.2), (-X, E + 2.3)]), 2.1, 'deep', left='bare', right='bare', step=0.5, look='clay', tint=coat('#7a3a34', 'clay'))
+    wall([(-X - 1.1, E + 2.2), (-X + 1.1, E + 2.2), (-X + 1.1, E + 2.6), (-X - 1.1, E + 2.6)], 1.6, 'deep')
+    h.cue('tiger', F(-X, E + 1.2, 0.5), (1.05, 0.95, 0.8), F.yaw, least=0.1, fx='tiger', size=1)
+    h.zones.append(dict(kind='launch', shape='box', at=F(-X, E + 1.2, 0.5), half=(1.05, 1.1, 0.9), yaw=F.yaw, exit=tuple(F.way(0.9, -6.4, 4.2)), cue='tiger', when='only', since=0.85, until=1.0))
+    for e in (-1, 1):
+        for a, b in ((1.05, 1.95), (-1.95, -1.05)):
+            wall([(e * X + a, E + 0.02), (e * X + b, E + 0.02), (e * X + b, E + 2.5), (e * X + a, E + 2.5)], 2.6, 'rail')
+        rig.cube(h.solid, (e * X - 1.6, E + 0.02, 1.2), (e * X + 1.6, E + 2.4, 3.2), 'rail', F.yaw, F.o)
+    pond = F.shape(rect(-10.5, 1.02, 10.5, E + 1.6)).buffer(-2.5).buffer(2.5)
+    h.pond, h.E, h.G = pond, E, G
     w.lakes.append((pond, POND))
     h.patch(pond, POND, 'water', look='none', edge='bare', fillet=0)
     w.carve.append((pond.buffer(-0.4), POND - 1.2))
-    top = max(q[2] for q in (mouth, goal)) + up * up / 20.8
-    h.guide = [h.tee, F(D, 4.4), F(D + 0.9, 8.9), F(D - 0.4, 12.4), F(D, 15.6), F(D, 19.4, 0.2), mouth, (mouth + goal) / 2 + Z * (top - (mouth[2] + goal[2]) / 2), goal + Z * 0.2, F(*cup, low)]
-    h.fly = [F(D + 1.8, -4.8, 2.6), F(0, 10, 4.6), F(-9, 12, 5.0), F(G[0] - 5.5, G[1] + 3, 3.0)]
-    sign_at(h, F(D + 2.8, 1.5), -0.3)
+    h.guide = [h.tee, F(0.7, 6), F(1.45, 13), F(2.1, 19), F(X, E - 0.6), F(X, E + 2.4), F(1.6, E + 5.5, -0.02), F(*cup, -0.1)]
+    h.fly = [F(4.5, -4, 3.4), F(8.5, 12, 4.4), F(6.5, 23, 3.4), F(5.5, G - 2, 3.0)]
+    sign_at(h, F(-3.4, 1.7 - 3.0), 0.3)
     return h
 
 
-
-
-
-# ── 6 落山風 ──
-def h6(w):
-    """從海邊的草坡助跑起跳，落山風托著球飛過整個海灣，落在沙灘上；再打過沙丘，就是燈塔下的果嶺"""
-    h = Hole(w, '落山風', 3, TURF)
-    F = Frame(-43.5, -88.5, 2.9, turn_to((-43.5, -88.5), (-12.5, -137)))
-    h.F = F
-    h.tee = F(0, 0)
-    a = h.strip(F.pts([(0, 1.1), (0, 8), (0, 15.6)]), 3.4, 'turf', left='stone', right='stone', step=0.6)
-    pad(h, F, 0, 0, 3.6, 2.2, [a.start], edge='stone')
-    boost(w, h, a, 12.9, 12.4)
-    r = kicker(h, F, 15.6, 3.6, 0.86, 3.4, after=a, left='log', right='log')
-    h.zones.append(dict(kind='field', shape='box', at=F(0, 28.0, 5.0), half=(7.5, 10.0, 8.0), yaw=F.yaw, push=(0, 0, 5.8)))
-    low = 0.95 - F.o[2]
-    G, S = 60.0, 54.0
-    cup = (-0.7, G + 0.6)
-    # 沙灘接著沙丘，過了沙丘才是草地
-    dune = lambda v: 0.55 * np.exp(-((np.asarray(v, float) - 51.4) / 1.7) ** 2)
-    beach = Polygon([(-4.9, 40.0), (4.9, 40.0), (5.0, 48), (4.9, S), (-4.9, S), (-5.0, 48)])
-    base = lambda u, v: low + 0.25 + 0.016 * np.asarray(u, float) ** 2 + dune(v)
-    q = np.linspace(-4.9, 4.9, 15)
-    seam = np.array([F(u, S, base(u, S)) for u in q])
-    h.patch(F.shape(beach), F.height(base), 'rough', gates=[seam], edge='stone', fillet=0, grid=0.55, tint=V(1.15, 1.25, 1.65), reach=0.2)
-    body = shapely.union_all([translate(egg(5.0, 6.0, k=0.03), 0, G), rect(-4.9, S, 4.9, G - 1)])
-    bowl = scoop(0.028, 1, None, low, at=(0, G), stretch=1.25)
-    zf = lambda u, v: np.where(np.asarray(v) < G, np.minimum(bowl(u, v), base(u, v)), bowl(u, v))
-    h.patch(F.shape(body), F.height(zf), gates=[seam], cup=tuple(F(*cup)[:2]), edge='stone', fillet=0, grid=0.55, reach=0.2)
-    h.ramps = [r]
-    h.guide = [h.tee, F(0, 8), F(0, 15.6), F(0, 19.2, 0.95), F(0, 24, 2.9), F(0, 30, 4.0), F(0, 36, 3.4), F(0, 41.5, 1.2), F(0, 45, low + 0.4), F(0, 51.4, low + 0.9), F(-0.2, 55, low + 0.3), F(*cup, low)]
-    h.fly = [F(1.8, -4.8, 2.4), F(9, 20, 5.4), F(9, 42, 4.6), F(5, 55, 1.4)]
-    sign_at(h, F(-2.8, 1.5), 0.3)
-    return h
-
-
-# ── 7 伯朗大道 ──
+# ── 7 割稻 ──
 def h7(w):
-    """縱谷裡八十公尺長的直路，兩旁是稻田；中間跳過一條大圳"""
-    h = Hole(w, '伯朗大道', 4, TURF)
+    """池上的稻田：球滾過的地方，稻子就被割掉，留下一條順順的路，大家都可以走。沿著已經割好的彎路慢慢打，或是直接從稻子裡殺出一條直路"""
+    h = Hole(w, '割稻', 4, TURF)
+    h.tip = '球會把稻子割掉，割過的地方就好走了，後面的人也能走'
     F = Frame(13, -72.5, 0.95, turn_to((13, -72.5), (41, 8)))
     h.F = F
     h.tee = F(0, 0)
-    wide, verge = 3.6, 2.4
-    C0, C1 = 37.0, 40.4                    # 大圳
-
-    def wave(v):
-        """路面高高低低：幾個緩緩的坡"""
-        return 0.32 * np.exp(-((v - 13) / 3.2) ** 2) + 0.42 * np.exp(-((v - 25) / 3.4) ** 2) + 0.38 * np.exp(-((v - 53) / 3.6) ** 2) + 0.30 * np.exp(-((v - 66) / 3.2) ** 2)
-
-    def three(v0, v1, kick=0.0, long=2.4):
-        v = np.linspace(v0, v1, int((v1 - v0) / 0.5) + 1)
-        z = wave(v)
-        if kick:
-            z = z + kick * np.clip((v - (v1 - long)) / long, 0, 1) ** 2
-        c = np.array([F(0, q, e) for q, e in zip(v, z)])
-        flat = np.array([F(0, q, e) for q, e in zip(v, wave(v))])
-        x = unit(F.way(1, 0))
-        d, _ = lane.flat_section(wide)
-        mid = c[:, None] + x * d[None, :, None]
-        col = np.linspace(0, 1, 4)
-        L = np.stack([flat - x * (wide / 2 + verge * (1 - q)) - Z * 0.10 * smooth(0, 1, 1 - q) for q in col], 1)
-        Rr = np.stack([flat + x * (wide / 2 + verge * q) - Z * 0.10 * smooth(0, 1, q) for q in col], 1)
-        if not kick:
-            L[:, -1], Rr[:, 0] = mid[:, 0], mid[:, -1]
-        return v, mid, L, Rr
-
-    def lay_all(v0, v1, kick, start):
-        v, mid, L, Rr = three(v0, v1)
-        st = lane.Strip(mid, 'stone', 'bare', 'bare', coat(ROAD, 'clay'), kit.chart(), 0)
-        st.look = 'clay'
-        h.add_strip(st)
-        for g, lf, rt in ((L, 'bund', 'bare'), (Rr, 'bare', 'bund')):
-            q = lane.Strip(g, 'rough', lf, rt, V(0.80, 0.74, 0.40), kit.chart(), 0)
-            q.look = 'grass'
-            h.add_strip(q)
-            if start:
-                far = g[0][0] + F.way(-0.9, 0.35) - Z * 0.30 if lf == 'bund' else g[0][-1] + F.way(0.9, 0.35) - Z * 0.30     # 連旁邊的田埂一起蓋住
-                top = np.vstack([far[None], g[0]] if lf == 'bund' else [g[0], far[None]])
-                bank = surface(np.stack([top, top - F.way(0, 0.55) - Z * 0.42]), 'grass', tint=V(0.80, 0.74, 0.40))
-                if bank.n[:, 2].mean() < 0:
-                    bank.f, bank.n = bank.f[:, ::-1], -bank.n
-                h.show.append(bank.on_vertices())
-        return st, L, Rr
-    a, La, Ra = lay_all(1.1, 34.6, 0, True)
-    b, Lb, Rb = lay_all(C1 + 0.2, 77.5, 0, False)
-    pad(h, F, 0, 0, 3.6, 2.2, [a.start], edge='kerb')
-    r = kicker(h, F, 34.6, 2.4, 0.42, 3.0, z=float(wave(34.6)), left='kerb', right='kerb')
-    boost(w, h, a, 31.0, 9.5)
-    G = 83.6
-    cup = (0.9, G + 0.7)
-    body = shapely.union_all([translate(egg(5.6, 6.2, k=0.03), 0, G), rect(-wide / 2, 77.5, wide / 2, G)])
-    zg = scoop(0.026, 6.2, (0, -1), -0.10, 0.0, at=(0, G))
-    h.patch(F.shape(body), F.height(zg), gates=[b.end], cup=tuple(F(*cup)[:2]), edge='bund', grid=0.55)
-    for st in (a, b):
-        lines(h, st, dash=None)
-    h.ramps, h.canal, h.wave = [r], (C0, C1), wave
-    water = F.shape(rect(-7.5, C0 + 0.15, 7.5, C1 - 0.0))
-    h.patch(water, F.o[2] - 0.85, 'water', look='none', edge='bare', fillet=0)
-    w.lakes.append((water, F.o[2] - 0.85))
-    w.carve.append((water, F.o[2] - 1.7))
-    h.guide = [h.tee, F(0, 8, wave(8)), F(0, 13, wave(13)), F(0, 19, wave(19)), F(0, 25, wave(25)), F(0, 31, wave(31)), F(0, 34.6, 0.05), F(0, 37.0, 0.5), F(0, 39.4, 0.6), F(0, 43, 0.1), F(0, 48, wave(48)), F(0, 53, wave(53)), F(0, 60, wave(60)), F(0, 66, wave(66)), F(0, 73, wave(73)), F(0.3, 79), F(*cup, -0.1)]
-    h.fly = [F(1.8, -4.6, 2.2), F(-4.5, 12, 3.4), F(-6.5, 36, 5.0), F(7.5, 62, 4.6), F(4.5, 78, 2.2)]
-    sign_at(h, F(-2.75, 0.55), 0.35)
+    A, E, B, G = 3.4, 30.6, 5.5, 37.0          # 田從哪裡到哪裡、半邊多寬、果嶺中心
+    cup = (-0.9, G + 1.2)
+    way = spline(np.array([(0, 1.0, 0), (0.1, 4.6, 0), (2.3, 9.6, 0), (2.5, 14.0, 0), (-0.6, 18.6, 0), (-2.7, 23.0, 0), (-1.8, 27.4, 0), (0, 31.4, 0)], float), step=0.4)[:, :2]
+    swath = LineString(way).buffer(1.05, cap_style='flat')
+    green = translate(egg(5.7, 5.9, k=0.03), 0, G)
+    # 出口兩側直直地離開田邊（在田邊留一個頂點），兩條田埂才會剛好在角上接起來
+    out = Polygon([(-2.0, E - 0.6), (2.0, E - 0.6), (2.012, E), (2.0, E + 1.0), (3.4, G - 3), (-3.4, G - 3), (-2.0, E + 1.0), (-2.012, E)])
+    turf = shapely.union_all([swath, rect(-1.8, 1.0, 1.8, A + 0.5), out, green]).buffer(0.25, 6).buffer(-0.25, 6)
+    field = rect(-B, A, B, E).buffer(-0.9).buffer(0.9, 6)
+    rice = field.difference(turf)
+    turf = turf.union(field.intersection(turf)).buffer(0)
+    zf = eased(scoop(0.022, 1, None, -0.08, at=(0, G)), 0.0, E + 0.6, G + 1.0)
+    rim = field.boundary
+    near = lambda x, y, k=0.10: field.buffer(-k).contains(Point(*[float(q) for q in F.back(x, y)]))
+    pad(h, F, 0, 0, 3.6, 2.0, [], edge=lambda x, y: 'bare' if F.back(x, y)[1] > 0.93 else 'bund')
+    h.patch(F.shape(turf), F.height(zf), cup=tuple(F(*cup)[:2]), edge=lambda x, y: 'bare' if F.back(x, y)[1] < 1.06 or near(x, y) or abs(rim.distance(Point(*[float(q) for q in F.back(x, y)]))) < 0.06 else 'bund', grid=0.55, fillet=0)
+    parts = [q for q in getattr(rice, 'geoms', [rice]) if q.area > 0.4]
+    for q in parts:
+        h.patch(F.shape(q), F.o[2], 'rice', look='sand', tint=V(0.62, 0.47, 0.30), edge=lambda x, y: 'bare' if near(x, y, 0.06) else 'bund', grid=0.7, fillet=0)
+    cell = 0.35
+    cols, rows = int(np.ceil(2 * B / cell)), int(np.ceil((E - A) / cell))
+    h.crop = dict(corner=F(-B, A), yaw=F.yaw, cols=cols, rows=rows, cell=cell, cost=0.5)
+    h.field, h.rice, h.turf_, h.G = field, rice, turf, G
+    h.guide = [h.tee, *[F(*way[k]) for k in np.linspace(6, len(way) - 1, 13).round().astype(int)], F(-0.2, G - 3), F(*cup, -0.08)]
+    h.fly = [F(3.5, -4.4, 3.0), F(8.5, 10, 4.4), F(-8, 24, 4.8), F(5.0, G - 3, 2.8)]
+    sign_at(h, F(-2.9, 0.55), 0.35)
     return h
 
 
-# ── 8 太魯閣 ──
+# ── 8 注意落石 ──
 def h8(w):
-    """貼著懸崖的山路：飛過立霧溪的峽谷，落在台地上；往右鑽過岩洞，再飛過清水斷崖下的海灣"""
-    h = Hole(w, '太魯閣', 4, TURF)
-    F = Frame(45.0, 20.5, 2.4, turn_to((45.0, 20.5), (46.6, 38)))
+    """太魯閣：用力飛過峽谷，會被落石攔截網接住，再順著大理石峭壁一路叮叮咚咚彈下去；從哪裡掉下去，多少決定最後滾進哪一格"""
+    h = Hole(w, '注意落石', 3, TURF)
+    h.tip = '放心用力飛過去，網子會接住；偏左一點掉下去，最有機會滾進金色那格'
+    F = Frame(21.0, 83.5, 11.2, turn_to((21.0, 83.5), (58.4, 60.2)))
     h.F = F
     h.tee = F(0, 0)
-    a = road(h, F.pts([(0, 1.1), (0, 4, 0.3), (0, 9, 1.2), (0, 12.6, 1.6)]), 3.0, left='marble', right='marble')
+    HALF, TOP = 4.2, -0.95           # 峭壁半邊多寬、對面的平台比開球台低多少
+    J0, J1, D, E = 6.4, 11.4, 19.6, 30.8          # 跳台盡頭、對面的平台從哪裡到哪裡、峭壁的腳
+    S = 0.76                          # 峭壁多陡
+    a = h.strip(F.pts([(0, 1.1), (0, 4.6)]), 3.0, 'wood', left='marble', right='marble')
     pad(h, F, 0, 0, 3.4, 2.2, [a.start], edge='marble')
-    boost(w, h, a, 9.9, 12.0)
-    slope = dict(left='marble', right='marble', look='clay', tint=coat(ROAD, 'clay'), under=('cliff', 0.3))
-    r = kicker(h, F, 12.6, 3.4, 0.72, 3.0, z=1.6, after=a, **slope)
-    # 對岸的台地：正前方是岩壁，出口在右前方
-    T = 31.0
-    top = 1.55
-    way = [(52.3, 56.0, F.o[2] + top + 0.05), (54.2, 59.2, 3.85), (55.4, 62.6, 3.7), (56.2, 66.2, 3.6)]
-    b = road(h, way, 3.4, left='marble', right='marble', step=0.45)
-    q = b.start
-    yard = shapely.union_all([F.shape(translate(egg(4.9, 7.4, k=0.03), 0, T)), F.shape(rect(-3.4, 22.8, 3.4, T)), Polygon([q[0][:2], q[-1][:2], F(4.6, T - 2)[:2], F(-1.0, T + 6.0)[:2], F(0, T)[:2]]).convex_hull])
-    dish = lambda u, v: top + 0.012 * (np.asarray(u, float) ** 2 * 1.2 + (np.asarray(v, float) - T) ** 2 * 0.55)
-    gz = np.mean(q[:, 2]) - F.o[2]
+    r = kicker(h, F, 4.6, 1.8, 0.34, 3.0, z=0.0, after=a, left='marble', right='marble')
+    flat = lambda v: TOP - 0.03 * (np.asarray(v, float) - J1)
+    brink = float(flat(D))
 
-    def zy(x, y):
-        """往出口的地方慢慢變平"""
-        u, v = F.back(x, y)
-        d = np.hypot(np.asarray(x) - q[len(q) // 2][0], np.asarray(y) - q[len(q) // 2][1])
-        k = smooth(1.8, 4.6, d)
-        return F.o[2] + dish(u, v) * k + gz * (1 - k)
-    h.patch(yard, zy, gates=[b.start], edge=lambda x, y: 'flush' if F.back(x, y)[1] < 23.4 else 'cliff' if F.back(x, y)[1] > T + 2.5 else 'marble', grid=0.6)
-    E = Frame(*way[-1], turn_to(way[-2], way[-1]))
-    boost(w, h, b, Along(b).long - 1.5, 10.6)
-    r2 = kicker(h, E, 0.0, 3.0, 0.62, 3.4, after=b, **slope)
-    low = 1.05 - E.o[2]
-    C = 17.6
-    cup = (-0.7, C + 0.6)
-    body = shapely.union_all([translate(egg(5.2, 6.4, k=0.03), 0, C), Polygon([(-3.8, 7.6), (3.8, 7.6), (4.8, C - 2), (-4.8, C - 2)])])
-    bowl = scoop(0.027, 1, None, low, at=(0, C), stretch=1.2)
-    zf = lambda u, v: np.where(np.asarray(v) < C, np.minimum(bowl(u, v), low + 0.40 + 0.02 * np.asarray(u) ** 2), bowl(u, v))
-    h.patch(E.shape(body), E.height(zf), cup=tuple(E(*cup)[:2]), edge='marble', grid=0.6)
-    h.E, h.ramps, h.bend, h.yard = E, [r, r2], b, yard
-    mid = [e + Z * 0.05 for e in Along(b).mid]
-    h.guide = [h.tee, F(0, 7, 0.9), F(0, 12.6, 1.6), F(0, 16, 2.4), F(0, 20.5, 3.1), F(0, 26.0, 1.9), F(0.4, T, top), *[mid[i] for i in np.linspace(0, len(mid) - 1, 7).round().astype(int)], E(0, 3.0, 0.65), E(0, 7, 1.0), E(0, 12.0, low + 0.5), E(*cup, low)]
-    h.fly = [F(1.8, -4.8, 2.6), F(1.5, 12, 5.4), V(61, 50, 9.0), E(8.5, 2, 4.4), E(4.5, 11, 1.6)]
+    def fall(v):
+        """峭壁的側面：上緣和腳都是圓的"""
+        v = np.asarray(v, float)
+        a, b = D + 0.7, E - 1.5
+        z = np.where(v < a, brink - 0.03 * (v - D) - (S - 0.03) * np.clip(v - D, 0, None) ** 2 / (2 * 0.7), 0.0)
+        za = brink - 0.03 * 0.7 - (S - 0.03) * 0.35
+        z = np.where((v >= a) & (v < b), za - S * (v - a), z)
+        zb = za - S * (b - a)
+        t = np.clip(v - b, 0, 1.5)
+        return np.where(v >= b, zb - S * t + S * t * t / 3.0, z) - 0.05 * np.clip(v - E, 0, None)
+    h.fall, h.half = fall, HALF
+    low = float(fall(E + 1.1))
+    h.patch(F.shape(rect(-HALF, J1, HALF, D)), F.height(lambda u, v: flat(v)), edge=lambda x, y: 'flush' if F.back(x, y)[1] < J1 + 0.05 else 'bare' if F.back(x, y)[1] > D - 0.05 else 'marble', grid=0.7, fillet=0)
+    X = E + 1.1
+    v = np.concatenate([np.linspace(D, D + 0.7, 5), np.arange(D + 1.2, E - 1.6, 0.8), np.linspace(E - 1.5, E, 7), [X]])
+    b = h.strip(F.pts([(0, q, float(fall(q))) for q in v]), 2 * HALF, 'stone', left='bare', right='bare', step=0.3, look='clay', tint=coat('#d9d8d2', 'clay'))
+    rng, face = np.random.default_rng(6), piece_of(h, b)
+    for i in range(11):          # 大理石的紋路
+        u0, q = rng.uniform(-HALF, HALF), np.linspace(D + 0.3, E - 1.2, 30)
+        vein = LineString(np.column_stack([u0 + 0.10 * (q - D) * rng.uniform(-1.2, 1.2) + 0.45 * np.sin(q * rng.uniform(0.7, 1.3) + i) + 0.10 * np.sin(q * 3.1 + i * 2), q])).buffer(rng.uniform(0.025, 0.085))
+        h.show.append(stencil(face, F.shape(vein.intersection(rect(-HALF + 0.02, D, HALF - 0.02, E - 1.2))), ('#aab4b8', '#c3b9a6', '#98a5ab')[i % 3], 'clay', 0.003))
+    five = 2 * HALF / 5
+    for i, c_ in enumerate(('#d8b878', '#eebb3c', '#7fb5a0', '#7fb5a0', '#d8b878')):
+        h.show.append(stencil(face, F.shape(rect(-HALF + i * five + 0.10, E - 0.9, -HALF + (i + 1) * five - 0.10, E + 1.08)), c_, 'gloss', 0.004))
+    star = Polygon([(-HALF + 1.5 * five + r_ * np.sin(q), E + 0.1 + r_ * np.cos(q)) for q, r_ in zip(np.arange(10) * np.pi / 5, [0.42, 0.18] * 5)])
+    h.show.append(stencil(face, F.shape(star), '#fff6dc', 'gloss', 0.008))
+    # 兩旁的岩壁
+    solid = lambda pts, mat='curb': rig.hull(h.solid, np.array([F(*q) for q in pts]), mat, 40)
+    for e in (-1, 1):
+        for v0, v1 in zip(v[:-1], v[1:]):
+            q = [(e * k, vv, float(fall(vv)) + z) for k in (HALF, HALF + 0.35) for vv in (v0, v1) for z in (-0.4, 2.6)]
+            solid(q)
+        solid([(e * (HALF + k), vv, low + z) for k in (0.0, 0.35) for vv in (X, X + 2.4) for z in (-0.4, 1.9)])
+    # 落石攔截網：球撞上去就掉下來
+    N = D + 1.05
+    h.net = (N, float(fall(N)) + 0.36, TOP + 1.9)
+    rig.cube(h.solid, (-HALF, N - 0.04, h.net[1]), (HALF, N + 0.04, h.net[2]), 'deep', F.yaw, F.o)
+    # 一顆一顆的大理石樁
+    n = unit(F.way(0, S, 1.0))
+    h.pegs = []
+    for k, vv in enumerate(np.arange(D + 2.4, E - 1.2, 1.5)):
+        us = np.arange(-3, 4) * 1.24 if k % 2 == 0 else (np.arange(-3, 3) + 0.5) * 1.24
+        for u in us:
+            c = F(u, vv, float(fall(vv)))
+            x = unit(np.cross(F.way(0, 1), n))
+            y = np.cross(n, x)
+            a_ = np.arange(10) * np.pi / 5
+            ring = np.cos(a_)[:, None] * x * 0.17 + np.sin(a_)[:, None] * y * 0.17
+            rig.hull(h.solid, np.vstack([c - n * 0.1 + ring, c + n * 0.5 + ring]), 'key', 40)
+            h.pegs.append((c, n, k))
+    # 山腳的五格
+    w5 = 2 * HALF / 5
+    for k in range(1, 5):
+        u = -HALF + k * w5
+        solid([(u + e * 0.09, vv, low + z) for e in (-1, 1) for vv in (E - 1.1, X) for z in (-0.2, 0.62)] + [(u, E - 1.35, low + 0.1), (u, E - 1.35, low + 0.7)])
+    G = 38.4
+    cup = (-2.1, G - 0.4)
+    body = shapely.union_all([translate(egg(5.5, 5.4, k=0.03), 0, G), Polygon([(-HALF, X), (HALF, X), (HALF, X + 2.4), (4.6, G - 2.0), (-4.6, G - 2.0), (-HALF, X + 2.4)])])
+    zf = eased(scoop(0.012, 1, None, low - 0.10, at=(-0.6, G)), low - 0.001, G - 4.0, G + 1.0)
+    gold = rect(-w5 * 1.5, E, -w5 / 2, X)
+    sand = [rect(-HALF - 2, X, -HALF + w5, X + 2.2), rect(HALF - w5, X, HALF + 2, X + 2.2)]
+    turf = body.difference(shapely.union_all(sand))
+    side = body.boundary
+    edge = lambda x, y: 'bare' if F.back(x, y)[1] < X + 0.05 or side.distance(Point(*[float(q) for q in F.back(x, y)])) > 0.05 else 'cliff'
+    h.patch(F.shape(turf), F.height(zf), cup=tuple(F(*cup)[:2]), edge=edge, grid=0.6, fillet=0)
+    for q in sand:
+        h.patch(F.shape(q.intersection(body)), F.height(zf), 'deep', look='sand', tint=V(1.05, 0.96, 0.74), edge=edge, grid=0.6, fillet=0)
+    h.gorge = LineString([(-17.0, 6.5), (-9.0, 8.4), (0.0, 8.9), (6.0, 8.7), (11.5, 7.4)])
+    h.patch(F.shape(h.gorge.buffer(2.2)), 3.4, 'water', look='none', edge='bare', fillet=0, ground=None)
+    h.gold, h.X, h.G, h.J = gold, X, G, (J0, J1, D, E)
+    h.guide = [h.tee, F(0, 4.6), F(0, 6.4, 0.42), F(0, 9.4, 1.0), F(0, 13.0, float(flat(13.0))), F(0, D, brink), F(-0.6, 24, float(fall(24))), F(-1.3, 27.5, float(fall(27.5))), F(-1.68, E, low + 0.05), F(-1.8, G - 3, low - 0.05), F(*cup, low - 0.08)]
+    h.fly = [F(2.2, -4.8, 2.6), F(4.5, 9, 4.4), F(9.5, 24, 1.8), F(3.5, G + 3.5, low + 3.6)]
     sign_at(h, F(-2.6, 1.5), 0.3)
     return h
 
 
-# ── 9 雪隧 ──
+# ── 9 區間測速 ──
+KMH = 13.0                        # 畫面上的時速是球速的幾倍
+
+
 def h9(w):
-    """從宜蘭鑽進雪山隧道，出來就是跳台：飛過台北的屋頂，回到 101 腳下"""
-    h = Hole(w, '雪隧', 3, TURF)
-    F = Frame(66.2, 87.0, 0.95, turn_to((66.2, 87.0), (65.4, 92)))
+    """雪隧口的測速照相：速度剛剛好，柵欄就升起來，一路滾到台北；太快、太慢都要吃罰單，改走濱海公路繞過去"""
+    h = Hole(w, '區間測速', 3, TURF)
+    h.tip = '時速 70 到 99 才能進雪隧，大約一半多一點的力道；超速或龜速就去繞濱海公路'
+    F = Frame(68.0, 81.6, 2.9, turn_to((68.0, 81.6), (51.5, 108.8)))
     h.F = F
     h.tee = F(0, 0)
-    C, R = V(38.5, 99.8), 4.4
-    out = unit(V(52.4, 110.4) - (C + V(-2.2, 4.0)))
-    a0, a1 = -np.pi / 2, -np.pi / 2 - (np.pi - np.arctan2(out[1], out[0]))
-    turn = [(C[0] + R * np.cos(q), C[1] + R * np.sin(q)) for q in np.linspace(a0, a1, 9)]
-    way = [F(0, 1.1), (65.2, 91.6, 0.95), (63.2, 94.6, 1.0), (59.0, 95.7, 1.15), (53, 95.6, 1.7), (47, 95.4, 2.3), (42, 95.4, 2.8)]
-    zs = np.linspace(3.0, 3.7, 9)
-    way += [(x, y, z) for (x, y), z in zip(turn, zs)]
-    end = V(*turn[-1], 3.7) + V(*out, 0) * 2.0
-    way.append(tuple(end))
-    al = None
-    N = 13
-    ang = np.radians(np.linspace(-78, 78, N))
-    r_ = 1.75
+    W = 1.7                          # 路半邊多寬
+    asphalt = dict(look='clay', tint=coat(ROAD, 'clay'))
+    a = h.strip(F.pts([(0, 1.1), (0, 5), (0, 9.8)]), 2 * W, 'stone', left='guard', right='guard', step=0.5, **asphalt)
+    pad(h, F, 0, 0, 3.6, 2.2, [a.start], edge='kerb')
+    # 岔路口：柵欄斜斜擋著，把球撥到右邊的濱海公路
+    B = Frame(*F(3.3, 14.3), F.yaw - np.pi / 4)
+    shape = Polygon([(-W, 9.8), (W, 9.8), (1.95, 10.5), (4.43, 13.17), (2.17, 15.43), (W, 15.6), (-W, 15.6)])
+    low = 1.0 - F.o[2]
+    t = np.linspace(0, 1, 12)
+    b = h.strip(F.pts([(0, 15.6 + 11.0 * q, low * (q - np.sin(2 * np.pi * q) / (2 * np.pi)) * 0.96) for q in t]), 2 * W, 'stone', left='wall', right='wall', step=0.5, **asphalt)
+    c = h.strip([B(0, 0), B(0.1, 2.0, -0.15), (64.35, 99.3, 2.35), (64.6, 101.4, 2.05), (63.9, 103.7, 1.7)], 3.2, 'rough', left='guard', right='guard', step=0.5, look='sand', tint=V(0.95, 0.88, 0.78))
+    d = h.strip([(63.9, 103.7, 1.7), (62.9, 105.4, 1.42), (61.0, 107.0, 1.2), (58.0, 108.3, 1.05), (56.2, 108.75, 1.0)], 3.2, 'stone', left='guard', right='guard', step=0.5, after=c, **asphalt)
+    h.patch(F.shape(shape), F.o[2], 'stone', gates=[a.end, b.start, c.start], edge='guard', grid=0.8, fillet=0, **asphalt)
+    G = 31.7
+    cup = (-0.3, G - 0.9)
+    q = d.end
+    body = shapely.union_all([F.shape(translate(egg(4.8, 4.7, k=0.02), 0, G)), F.shape(rect(-W, 26.6, W, G)), Polygon([q[0][:2], q[-1][:2], F(0, G - 2.2)[:2], F(0, G + 2.2)[:2]]).convex_hull])
+    bowl = scoop(0.02, 1, None, low - 0.05, at=(0, G - 0.6))
+    ends = [np.mean(b.end, 0), np.mean(q, 0)]
 
-    def section(_, t):
-        """路面慢慢變成圓的隧道底，出口前再變平"""
-        k = smooth(0.10, 0.20, t) * (1 - smooth(0.925, 0.99, t))
-        return r_ * np.sin(ang) * k + np.linspace(-1.6, 1.6, N) * (1 - k), r_ * (1 - np.cos(ang)) * k * 0.92
-    a = h.strip(way, 3.2, 'stone', section=section, look='clay', tint=coat(ROAD, 'clay'), left=lambda t: 'kerb' if t < 0.17 else 'bore' if t < 0.93 else 'mouth', right=lambda t: 'kerb' if t < 0.17 else 'bore' if t < 0.93 else 'mouth', step=0.5)
-    pad(h, F, 0, 0, 3.4, 2.2, [a.start], edge='kerb')
-    al = Along(a)
-    for f, lim in ((0.215, 11.0), (0.46, 10.6), (0.66, 10.0), (0.955, 10.5)):
-        boost(w, h, a, al.long * f, lim, wide=1.75, high=1.7)
-    E = Frame(*end, turn_to((0, 0), out))
-    h.E, h.tube = E, a
-    r = kicker(h, E, 0.0, 3.2, 0.62, 3.2, section=lambda q, t: (np.linspace(-1.6, 1.6, N), np.zeros(N)), after=a, left='cut', right='cut', look='clay', tint=coat(ROAD, 'clay'), under=('clay', 0.3))
-    low = 1.0 - E.o[2]
-    G = 17.4
-    cup = (0.6, G + 0.4)
-    body = shapely.union_all([translate(egg(5.2, 5.8, k=0.0), 0, G), Polygon([(-3.8, 9.0), (3.8, 9.0), (4.8, 15.6), (-4.8, 15.6)])])
-    bowl = scoop(0.03, 1, None, low, at=(0, G), stretch=1.05)
-    zf = lambda u, v: np.where(np.asarray(v) < G, np.minimum(bowl(u, v), low + 0.40 + 0.02 * np.asarray(u) ** 2), bowl(u, v))
-    h.patch(E.shape(body), E.height(zf), cup=tuple(E(*cup)[:2]), edge=lambda x, y: 'planter' if E.back(x, y)[1] > G + 1 else 'kerb', grid=0.6)
-    h.ramps = [r]
-    mid = [q + Z * 0.05 for q in al.mid]
-    h.guide = [h.tee, *[mid[i] for i in np.linspace(3, len(mid) - 1, 18).round().astype(int)], E(0, 3.2, 0.7), E(0, 7.5, 1.0), E(0, 12.4, low + 0.7), E(*cup, low)]
-    h.fly = [F(1.6, -4.6, 2.4), V(61, 85.5, 8.0), V(48, 89, 10), E(7, 2, 4.0), E(4.5, 12, 1.2)]
-    sign_at(h, F(2.75, 2.2), -0.35)
+    def zf(x, y):
+        """碗形的果嶺，兩個入口是平的"""
+        z = F.o[2] + np.minimum(bowl(*F.back(x, y)), low + 0.6)
+        for e in ends:
+            k = smooth(1.6, 3.6, np.hypot(np.asarray(x) - e[0], np.asarray(y) - e[1]))
+            z = z * k + e[2] * (1 - k)
+        return z
+    h.patch(body, zf, gates=[b.end, d.end], cup=tuple(F(*cup)[:2]), edge='kerb', grid=0.6)
+    # 測速照相：剛好、太快、太慢各一個開關
+    SENSE = 6.6
+    zone = (F(0, SENSE, 0.4), (W, 0.12, 0.5), F.yaw)
+    lo, hi = 70 / KMH, 99.9 / KMH
+    P, Q = np.array([-W + 0.02, 11.0]), np.array([1.95, 15.5])      # 柵欄從哪裡到哪裡
+    mid, way = (P + Q) / 2, Q - P
+    long = float(np.hypot(*way))
+    yaw = F.yaw - np.arctan2(way[0], way[1])
+    h.cue('pass', *zone, fx='pass', size=1, least=lo, most=hi, keep=dict(at=F(0, 13.2, 0.4), half=(W + 0.3, 3.0, 0.8), yaw=F.yaw))
+    h.cue('fast', *zone, fx='speeding', size=1, least=hi, again=1.2)
+    h.cue('slow', *zone, fx='speeding', size=0, least=0.6, most=lo, again=1.2)
+    s = lane.Solid()
+    rig.cube(s, (-0.08, 0.0, 0.10), (0.08, long, 0.62), 'rough', yaw, F(*P))
+    x = V(np.cos(yaw), np.sin(yaw), 0)
+    react(h, 'pass', s, m.boom(long).put(F(*P), yaw), F(*P, 0.36), F(*mid, 2.0), kind='swing', axis=x, amount=1.32, rise=0.34, stay=2.4, back=0.9)
+    h.sense, h.gate, h.W, h.G, h.roads = SENSE, (P, Q, yaw, long), W, G, (a, b, c, d)
+    h.pitch = 0.22          # 視角低一點，一開始就看得到測速看板
+    h.guide = [h.tee, F(0, 5), F(0, 11), F(0, 15.6), F(0, 21, low * 0.48), F(0, 26.4, low * 0.96 + 0.03), F(*cup, low - 0.03)]
+    h.fly = [F(1.6, -4.6, 2.4), F(3.4, 6, 3.6), V(68, 100, 6.5), V(58.5, 112.5, 3.2)]
+    sign_at(h, F(-2.7, 0.2), 0.35)
     return h
 
 
@@ -835,7 +974,10 @@ def block(w, x, y, yaw, L, D, floors, seed, plain=False, keep=1.0, sure=False, *
     w.taken.append(foot)
     q = np.array(foot.exterior.coords)
     z = float(np.min(w.height(q[:, 0], q[:, 1])))
-    part, top = m.flat(L, D, floors, seed, plain=plain, **k)
+    far = w.lanes.distance(foot)
+    if far > 22:          # 遠到看不清楚招牌上的字
+        k['signed'] = False
+    part, top = m.flat(L, D, floors, seed, plain=plain or far > 13, **k)
     w.add(part.put((x, y, z + 0.04), yaw))
     if w.lanes.distance(foot) < 7:
         w.bodies.append(np.array([(a, b, c) for c in (z - 1, z + top + 0.2) for a, b in q[:4]] + [((q[0] + q[3]) / 2)[:2].tolist() + [z + top + 0.21], ((q[1] + q[2]) / 2)[:2].tolist() + [z + top + 0.21]]))
@@ -845,109 +987,112 @@ def block(w, x, y, yaw, L, D, floors, seed, plain=False, keep=1.0, sure=False, *
 # ── 第 1 洞的佈景 ──
 
 
+STALLS = (('food', RED, '蚵仔煎'), ('juice', TEAL, '珍珠奶茶'), ('balloon', '#e2622a', '射氣球'), ('corn', '#8a5a3c', '烤玉米'), ('food', '#2f7d4f', '臭豆腐'), ('ring', '#2f6fa8', '套圈圈'), ('juice', '#d9527a', '木瓜牛奶'), ('food', '#e2622a', '大雞排'),
+          ('fish', '#2f6fa8', '撈金魚'), ('food', RED, '車輪餅'), ('toy', '#d9527a', '娃娃機'), ('corn', RED, '烤香腸'), ('juice', '#2f7d4f', '青草茶'), ('food', '#8a5a3c', '胡椒餅'), ('ring', '#7b2f5a', '彈珠檯'), ('food', TEAL, '潤餅捲'), ('juice', RED, '剉冰'), ('food', '#e2622a', '藥燉排骨'))
+
+
 def town1(w, h):
-    """台北：101、公寓、機車和計程車，旁邊是夜市和桃園機場"""
+    """台北：一條夜市，兩旁都是攤子，中間擺著棒球九宮格；後面是 101"""
+    F, B, G = h.F, h.board, h.G
     w.taken.append(Point(TOWER[0], TOWER[1]).buffer(3.6))
-    loop = street(w, [(22.6, 119.6), (25.6, 117.75), (30.0, 117.62), (34.4, 117.62), (36.0, 119.0), (36.05, 122.0), (35.9, 125.4), (33.8, 127.2), (28.6, 126.8), (24.2, 125.2), (22.2, 122.4)], 1.7, True)
-    ring = street(w, [(35.0, 127.0), (38.4, 127.75), (43.0, 126.9), (48.4, 126.5), (52.0, 124.4), (53.3, 121.0), (54.4, 118.3), (58.0, 118.0), (61.5, 118.6), (62.6, 120.8), (61.6, 124.0), (57.6, 125.0), (53.4, 123.8)], 1.5, mark=False)
-    al = Along(h.slide)
+    loop = street(w, [(18.4, 112.4), (24.0, 113.6), (30.6, 113.3), (32.8, 111.6), (32.9, 108.6), (31.0, 106.9), (25.0, 106.6), (19.4, 107.6), (17.4, 109.8)], 1.7, True)
+    wide = lambda v: float(np.interp(v, (0, B + 3, B + 9, G - 1), (2.7, 2.7, 3.7, 3.7)))
+    ground_ = lambda q: float(w.height(q[0], q[1]))
+    # 攤子：兩旁各一排，正面朝著球道
+    spots, k = [], 0
+    for v in np.arange(16.0, 34.6, 2.06):
+        for e in (1, -1):
+            u = e * (max(wide(v), 4.92 if e < 0 and v > 22.2 else 0) + 1.22)
+            q = F(u, v)
+            foot = F.shape(translate(rect(-0.62, -1.0, 0.72, 1.0), u, v))
+            w.taken.append(foot)
+            spots.append((q, F.yaw - e * np.pi / 2, STALLS[k % len(STALLS)], k))
+            k += 1
+    al = Along(h.gutter)
 
     def make():
-        w.add(m.tower101().put((TOWER[0], TOWER[1], CITY_Z)))
-        # 滑梯的支架：從塔身伸出來托著
-        for s in np.arange(6.0, al.long - 6.5, 2.55):
-            c = al(0, s) - Z * 0.10
-            o = V(TOWER[0], TOWER[1], c[2])
-            if np.hypot(*(c - o)[:2]) > 5.4:
+        w.add(m.tower101().put((TOWER[0], TOWER[1], CITY_Z), F.yaw))
+        # 九宮格、兩旁的網子
+        w.add(m.nine_frame(CELL, BOARD_Z).put(F(0, B), F.yaw))
+        post = lambda u, v, top: w.add(m.rod(F(u, v, -0.4), F(u, v, top), 0.045, '#24599a', 'gloss', 8).on_vertices(), m.ball(F(u, v, top), 0.06, '#f0b93a').on_vertices())
+        for e in (-1, 1):
+            x = e * 2.81
+            for v in (7.1, 10.5, 13.8):
+                post(x, v, 5.0)
+            for a, b in ((7.1, 10.5), (10.5, 13.8)):
+                w.add(m.net(F(x, a, 0.02), F(x, b, 0.02), 4.94, 0.27))
+            w.add(m.rod(F(x, 7.1, 5.0), F(x, 13.8, 5.0), 0.022, '#24599a', 'gloss').on_vertices())
+            w.add(m.net(F(e * 1.84, B, 0.42), F(x, B, 0.42), 4.25, 0.24))
+        # 金色滑道的架子、籃框
+        for q in np.arange(1.3, al.long - 2.0, 2.45):
+            c, d = al(0, q), al.way(q)
+            x = unit(np.cross(d, Z))
+            t = np.linspace(-1.9, 1.9, 13)
+            r = float(np.interp(q / al.long, (0, 0.6, 0.97), (0.585, 0.545, 0.35)))
+            arc = c + Z * (r - 0.04) + x * np.sin(t)[:, None] * r - Z * np.cos(t)[:, None] * r
+            w.add(tube(arc, 0.030, 6, 'gloss', coat('#8a5a1e', 'gloss'), caps='gloss').on_vertices())
+            u, v, _ = F.back(c[0], c[1]) if len(F.back(c[0], c[1])) == 3 else (*F.back(c[0], c[1]), 0)
+            far = wide(v) + 0.42
+            if u < -far + 0.2:          # 已經在球道外面：直接站在地上
+                w.add(m.rod((c[0], c[1], ground_(c) - 0.3), c - Z * 0.05, 0.045, '#8a5a1e', 'gloss', 8).on_vertices())
                 continue
-            d = unit((o - c) * [1, 1, 0])
-            i = o - d * 2.0 - Z * 0.75
-            w.add(tube(np.array([i, c + d * 0.55 - Z * 0.32, c]), [0.10, 0.085, 0.06], 7, 'gloss', coat('#c9cfd1', 'gloss'), caps='gloss').on_vertices())
-            t = al.way(s)
-            a = np.linspace(-2.3, 1.0, 13)
-            x = unit(np.cross(t, Z))
-            arc = c + Z * 1.0 + x * np.sin(a)[:, None] * 1.0 - Z * np.cos(a)[:, None] * 1.0
-            w.add(tube(arc, 0.045, 6, 'gloss', coat('#c9cfd1', 'gloss'), caps='gloss').on_vertices())
-        # 發球台在頂樓
-        base = CITY_Z + 0.02
-        roof, top = m.flat(4.1, 4.9, 10, 11, H=1.012, wall='#d9b79a', roof='none', open_=('x+',), signed=True)
-        w.add(roof.put((ROOF_X - 0.8, h.tee[1], h.tee[2] - 0.17 - top)))
-        foot = rect(ROOF_X - 3.0, h.tee[1] - 2.6, ROOF_X + 1.4, h.tee[1] + 2.6)
-        w.taken.append(foot)
-        if h.tee[2] - 0.17 - top > base:
-            w.add(box((ROOF_X - 2.9, h.tee[1] - 2.5, base - 0.6), (ROOF_X + 1.3, h.tee[1] + 2.5, h.tee[2] - 0.17 - top + 0.01), 'clay', coat('#b9b2a4', 'clay'), 0.03))
-        for x, y, s in ((-2.35, 1.9, 1.0), (-1.75, 1.95, 1.0), (-2.35, -1.95, 0.9)):
-            w.add(m.tank(s).put((ROOF_X + x, h.tee[1] + y, h.tee[2] - 0.17)))
-        for i, (x, y) in enumerate(((-1.6, -2.05), (-1.1, -2.1), (-0.5, -2.05), (-0.75, 2.1), (-0.3, 2.12))):
-            w.add(town.pot(0.55, i, ('#a5523a', '#3f6f8a', '#c9b89a')[i % 3]).on_vertices().put((ROOF_X + x, h.tee[1] + y, h.tee[2] - 0.17), i))
-        lines_ = [V(ROOF_X + q, h.tee[1] - 2.22, h.tee[2] + 1.15) for q in (-1.9, 1.0)]      # 在旁邊，不擋鏡頭
-        w.add(m.rod(lines_[0] - Z * 1.3, lines_[0] + Z * 0.05, 0.02, '#8d979b').on_vertices(), m.rod(lines_[1] - Z * 1.3, lines_[1] + Z * 0.05, 0.02, '#8d979b').on_vertices(), tube(np.linspace(*lines_, 9) - Z * 0.06 * np.sin(np.linspace(0, np.pi, 9))[:, None], 0.008, 4, 'painted', coat(INK), caps=None).on_vertices())
-        for i, c in enumerate(('#f4f1e8', '#6fa3c4', '#d98a8a', '#e8c86a', '#f4f1e8', '#5f8f72')):
-            o = lines_[0] + (lines_[1] - lines_[0]) * (0.12 + 0.15 * i) - Z * 0.05
-            q = np.array([[(u, 0.03 * np.sin(j + i) * k, -k * (0.5 if i % 2 else 0.38)) for j, u in enumerate(np.linspace(-0.16, 0.16, 4))] for k in np.linspace(0, 1, 4)]) + o
-            w.add(both_sides(surface(q, 'cloth', tint=coat(c, 'cloth')), 0.85, 0.004).on_vertices())
-        # 夜市：第一洞的果嶺旁邊
-        G = h.G
-        for i, (a, c, t) in enumerate(((-150, RED, '蚵仔煎'), (-128, TEAL, '珍珠奶茶'), (-106, '#e2622a', '雞排'), (-84, '#2f6fa8', '臭豆腐'), (-62, RED, '刨冰'))):
-            a = np.radians(a)
-            q = G(0, 0) + V(np.cos(a) * 7.35, np.sin(a) * 6.75, 0)
-            foot = Point(q[0], q[1]).buffer(0.9)
-            if built(w, foot, 0) and w.lanes.distance(Point(q[0], q[1])) > 0.65:
-                w.taken.append(foot)
-                w.add(stall(c, t, i).put((q[0], q[1], float(w.height(q[0], q[1])) + 0.02), turn_to(q, G(0, 0)) + np.pi))
-        a, b = G(-6.9, -3.4, 2.7), G(6.4, -4.4, 2.7)
-        w.taken.append(LineString([a[:2], b[:2]]).buffer(0.1))
-        # 街屋
-        pack(w, [(40.0, 111.55), (24.6, 111.35)], 1, 5, (2, 3), 0.0, keep=0.45)
-        pack(w, [(24.6, 108.4), (33.0, 108.6)], -1, 6, (3, 4), 0.0, True, keep=0.8)
-        pack(w, loop, side_of(loop, (29, 122)), 7, (2, 5), 1.15, closed=True, deep=(2.3, 1.9, 1.5))
-        pack(w, loop, -side_of(loop, (29, 122)), 8, (3, 6), 1.15, True, closed=True, deep=(2.4, 2.0))
-        pack(w, ring, side_of(ring, (46, 131)), 9, (3, 6), 1.05, True)
-        pack(w, ring, -side_of(ring, (46, 131)), 10, (2, 5), 1.05, True)
-        for x, y, a, b, q, s in ((33.0, 129.9, 1.1, 0.9, 6.6, 4), (39.6, 130.6, 1.2, 1.1, 8.0, 1), (45.2, 129.6, 1.35, 1.1, 9.6, 2), (50.6, 129.2, 1.1, 1.2, 7.0, 3), (65.2, 121.8, 1.2, 1.2, 6.4, 5), (57.8, 121.6, 1.1, 1.1, 8.4, 6)):
-            foot = Point(x, y).buffer(1.65)
-            if built(w, foot, 0) and w.lanes.distance(foot) > 1 and all(foot.distance(q) > 0 for q in w.streets):
+            if v > G - 6:               # 果嶺上：從旁邊伸一支手臂出來托著
+                continue
+            # 還在球道上面：兩邊立柱子、上面一根橫樑，把滑道吊起來，地上不會多一根柱子擋球
+            if round((q - 1.3) / 2.45) % 2:
+                continue
+            high = 3.05
+            for e in (-1, 1):
+                p = F(e * far, v)
+                w.add(m.rod((p[0], p[1], ground_(p) - 0.3), F(e * far, v, high), 0.05, '#8a5a1e', 'gloss', 8).on_vertices(), m.ball(F(e * far, v, high + 0.06), 0.075, '#f0b93a').on_vertices())
+                w.add(m.rod(F(e * far, v, high - 0.55), F(e * (far - 0.55), v, high), 0.022, '#8a5a1e', 'gloss').on_vertices())
+                w.add(m.rod(c + x * r * np.sin(1.9) * e + Z * (r - 0.04 - r * np.cos(1.9)), F(u + r * 0.95 * e, v, high), 0.018, '#8a5a1e', 'gloss').on_vertices())
+            w.add(m.rod(F(-far, v, high), F(far, v, high), 0.042, '#8a5a1e', 'gloss', 8).on_vertices())
+        w.add(m.hoop().put(F(0.5, G + 0.5), F.yaw))
+        # 攤子
+        for q, yaw, (kind, color, word), i in spots:
+            w.add(m.booth(kind, color, word, i).put((q[0], q[1], ground_(q) + 0.03), yaw))
+        w.add(m.market_arch('快樂夜市', 9.1, 5.7).put(F(0, 15.2, ground_(F(0, 15.2)) - F.o[2]), F.yaw))
+        # 一串一串的燈泡，從這一排攤子拉到對面
+        for i, v in enumerate(np.arange(18.1, 34.0, 4.12)):
+            a, b = F(wide(v) + 1.9, v, 3.7), F(-7.2 if v > 21 else -wide(v) - 1.9, v + 0.6, 3.7)
+            for p in (a, b):
+                w.add(m.rod((p[0], p[1], ground_(p) - 0.3), p + Z * 0.05, 0.035, '#8d979b', 'gloss', 7).on_vertices())
+            w.add(m.festoon(a, b, 0.42, 0.46, ('#ffdf9a', '#ff9a6a', '#ffdf9a', '#8fd0c8')))
+        # 街屋：一樓都是店面，朝著夜市
+        pack(w, [F(6.9, 34.0)[:2], F(6.9, 1.0)[:2]], 1, 5, (2, 4), 0.0, keep=0.5)
+        pack(w, [F(-7.9, 15.0)[:2], F(-7.9, 33.0)[:2]], 1, 6, (2, 4), 0.0, keep=0.5)
+        pack(w, [F(9.7, 32.0)[:2], F(9.7, 2.0)[:2]], 1, 16, (4, 6), 0.0, True)
+        pack(w, loop, side_of(loop, (25, 110)), 7, (2, 4), 1.10, closed=True, deep=(1.9, 1.6))
+        pack(w, loop, -side_of(loop, (25, 110)), 8, (3, 5), 1.15, True, closed=True, deep=(2.2, 1.9))
+        pack(w, [(56.6, 115.2), (66.0, 115.6)], 1, 9, (2, 4), 0.0)
+        pack(w, [(66.0, 115.0), (57.6, 114.6)], 1, 10, (3, 5), 0.0, True)
+        for x, y, a, b, q, s in ((36.0, 131.0, 1.1, 0.9, 6.6, 4), (43.6, 105.6, 1.25, 1.1, 8.2, 1), (35.0, 104.6, 1.35, 1.1, 9.4, 2), (62.4, 118.2, 1.1, 1.1, 6.6, 3), (45.6, 116.4, 1.0, 1.0, 5.4, 6), (28.4, 104.0, 1.1, 1.1, 7.4, 5)):
+            foot = Point(x, y).buffer(1.6)
+            if built(w, foot, 0) and w.lanes.distance(foot) > 0.7 and all(foot.distance(q) > 0 for q in w.streets):
                 w.taken.append(foot)
                 w.add(m.highrise(a, b, q, s, ('#8fb0b8', '#a9b8a4', '#c2a98f', '#93a5c0', '#a3bcb2', '#c9b08a')[s - 1]).put((x, y, float(w.height(x, y)) - 0.1), 0.2 * s))
-        for i, c in enumerate((YELLOW, YELLOW, '#e9e6dc', YELLOW, None)):
-            show_only(h, (m.car(c, 'TAXI' if c == YELLOW else None) if c else m.garbage_truck()).turn(np.pi / 2).move(0.40, 0, 0.02), (0, 0, 0), [(28.5, 122, 1.8)], kind='track', track=np.array(loop)[::2], period=30.0, phase=i / 5 + 0.03 * (i % 2))
+        # 街上的車：計程車、機車、放著少女的祈禱的垃圾車
+        for i, c in enumerate((YELLOW, '#e9e6dc', YELLOW, None)):
+            show_only(h, (m.car(c, 'TAXI' if c == YELLOW else None) if c else m.garbage_truck()).turn(np.pi / 2).move(0.40, 0, 0.02), (0, 0, 0), [(25, 113.4, 1.8)], kind='track', track=np.array(loop)[::2], period=26.0, phase=i / 4 + 0.03 * (i % 2))
             if not c:
                 w.marks.append(dict(kind='beat', at=V(0.40, 0, 1.0), hole=0, mover=len(h.movers) - 1, size=4.0, beat=('elise', 21.0, 0.7, 0.6)))
         for i, (c, r) in enumerate(((RED, TEAL), ('#e9e6dc', '#d98a3a'), ('#2f6fa8', '#c8372b'))):
-            show_only(h, m.scooter(c, r).turn(np.pi / 2).move(-0.40, 0, 0.02), (0, 0, 0), [(28.5, 122, 1.8)], kind='track', track=np.array(loop)[::-2], period=23.0, phase=i / 3)
-        # 人行道：大道兩旁、101 的廣場；停一排機車
-        road = shapely.union_all(w.streets)
-        walk = shapely.union_all([LineString([(41.5, 114.15), (27, 113.7)]).buffer(3.4, cap_style='flat'), Point(TOWER[0], TOWER[1]).buffer(6.9), LineString([p[:2] for p in loop] + [loop[0][:2]]).buffer(1.5), LineString([p[:2] for p in ring]).buffer(1.3)])
-        pave(w, walk.difference(road.buffer(0.17)).difference(w.lanes.buffer(-0.05)).intersection(LAND.buffer(-1.5)), '#d6cfc1')
-        for i, x in enumerate(np.arange(27.4, 34.2, 0.42)):
-            if i % 7 != 5:
-                w.add(m.scooter(('#e9e6dc', RED, '#2b3036', TEAL, '#d9a03a', '#8fa7b5')[(i * 5) % 6]).put((x, 116.33, CITY_Z + 0.04), np.pi / 2 + 0.12 * np.sin(i * 3)))
-        # 機場：跑道、塔臺、停著的飛機
-        a, b = V(12.0, 118.6, 0), V(19.4, 125.4, 0)
-        d = unit(b - a)
-        x = V(d[1], -d[0], 0)
-        p = np.linspace(a - d * 1.0, b + d * 1.0, 18)
-        zz = np.max([w.height(p[:, 0] + x[0] * u, p[:, 1] + x[1] * u) for u in (-1.5, -0.7, 0, 0.7, 1.5)], 0) + 0.06
-        p[:, 2] = np.maximum.reduce([zz, np.r_[zz[1:], zz[-1]], np.r_[zz[0], zz[:-1]]])
-        s = surface(np.stack([p + x * u for u in (-1.6, 0, 1.6)], 1), 'clay', tint=coat('#6b7074', 'clay'))
-        if s.n[:, 2].mean() < 0:
-            s.f, s.n = s.f[:, ::-1], -s.n
-        w.add(s.on_vertices())
-        q = [(p[i] + (p[i + 1] - p[i]) * 0.2, p[i] + (p[i + 1] - p[i]) * 0.8) for i in range(len(p) - 1)]
-        w.add(quads([[e - x * 0.06 + Z * 0.015, e + x * 0.06 + Z * 0.015, f + x * 0.06 + Z * 0.015, f - x * 0.06 + Z * 0.015] for e, f in q], WHITE).on_vertices())
-        w.taken.append(LineString([a[:2], b[:2]]).buffer(2.0))
-        w.add(m.plane().turn(np.arctan2(d[1], d[0])).put(p[4] + Z * 0.86))
-        tw = V(20.4, 122.6)
-        if shore(tw[:1], tw[1:2])[0] > 1.0:
-            tz = float(w.height(*tw))
-            w.add(lathe([(0.42, -0.5), (0.36, 2.4), (0.78, 2.7), (0.78, 2.78)], 12, 'gloss', coat('#e9e6dc', 'gloss'), 30).put((*tw, tz)).on_vertices(), lathe([(0.70, 2.78), (0.84, 3.25)], 12, 'gloss', coat('#2f4652', 'gloss'), 30).put((*tw, tz)).on_vertices(), lathe([(0.92, 3.25), (0.92, 3.36), (0.3, 3.5), (0.05, 3.55), (0.03, 4.1), (0, 4.1)], 12, 'gloss', coat('#e9e6dc', 'gloss'), 30).put((*tw, tz)).on_vertices())
-            w.taken.append(Point(*tw).buffer(1.0))
-        for x in (25.6, 30.2, 34.8):
-            w.add(m.lamp_(2.6, 0.7).put((x, 116.45, float(w.height(x, 116.45)))))
-        for a in np.radians([20, 60, 100, 140, 165, 330, 355]):
-            q = (TOWER[0] + 6.5 * np.cos(a), TOWER[1] + 6.5 * np.sin(a))
-            if built(w, Point(*q).buffer(0.4), 0) and w.lanes.distance(Point(*q)) > 1.2:
+            show_only(h, m.scooter(c, r).turn(np.pi / 2).move(-0.40, 0, 0.02), (0, 0, 0), [(25, 113.4, 1.8)], kind='track', track=np.array(loop)[::-2], period=20.0, phase=i / 3)
+        # 地面：夜市的石板、101 的廣場
+        paved = shapely.union_all([F.shape(rect(-7.9, 14.2, 6.9, 35.0)), Point(TOWER[0], TOWER[1]).buffer(6.6), rect(33.6, 112.0, 47.5, 116.0), LineString([p[:2] for p in loop] + [loop[0][:2]]).buffer(1.5)])
+        pave(w, paved.difference(shapely.union_all(w.streets).buffer(0.17)).difference(w.lanes.buffer(-0.05)).intersection(LAND.buffer(-1.0)), '#d6cfc1', lift=0.05, grid=0.5)
+        for i, u in enumerate(np.arange(0, 5.6, 0.42)):
+            if i % 6 != 4:
+                q = F(-7.2, 15.4 + u)
+                if built(w, Point(q[0], q[1]).buffer(0.2), 0):
+                    w.add(m.scooter(('#e9e6dc', RED, '#2b3036', TEAL, '#d9a03a', '#8fa7b5')[(i * 5) % 6]).put((q[0], q[1], ground_(q) + 0.04), F.yaw + 0.12 * np.sin(i * 3)))
+        for a in np.radians([35, 80, 125, 215, 260, 305]):
+            q = (TOWER[0] + 5.9 * np.cos(a), TOWER[1] + 5.9 * np.sin(a))
+            if built(w, Point(*q).buffer(0.4), 0) and w.lanes.distance(Point(*q)) > 1.0 and all(Point(*q).distance(e) > 0.4 for e in w.streets):
                 w.planted.append(('oak1', *q, a * 3, 0.55))
+        for x in (20.4, 25.0, 29.6):
+            w.add(m.lamp_(2.6, 0.7).put((x, 114.75, float(w.height(x, 114.75)))))
     w.later.append(make)
 
 
@@ -955,60 +1100,98 @@ def town1(w, h):
 
 
 def town2(w, h):
-    """高鐵：橋墩、旁邊並行的高架軌道、海上的風車、台中的街"""
-    F = h.F
-    U = 8.1                      # 鐵軌在右手邊（海的那一側）
-    V0, V1 = -5.0, 86.0
-    line = np.array([F(U, v, 0.25) for v in np.arange(V0, V1 + 0.1, 1.5)])
+    """苗栗到台中：龍騰斷橋的紅磚橋墩站在大安溪裡，麻將牌就站在橋墩上；對岸是一張大麻將桌，旁邊是彩虹眷村"""
+    F, C, V0 = h.F, h.C, 14.0
     river = LineString([F(-9, 26.0)[:2], F(-3, 23.0)[:2], F(4, 24.0)[:2], F(12, 22.5)[:2], F(26, 24.5)[:2]])
-    w.carve.append((river.buffer(2.5), -0.75))
-    w.clear.append(river.buffer(3.2))
-    way = LineString([line[0][:2], line[-1][:2]])
-    w.sky.append(way.buffer(2.2))
-    w.clear.append(way.buffer(1.9))
+    w.carve.append((river.buffer(2.9), -0.75))
+    w.clear += [river.buffer(3.4), F.shape(rect(-4.2, 2, 4.2, h.end + 7)), F.shape(rect(-9.6, C - 9.6, 9.6, C + 9.6)), F.shape(Polygon([(-8, C + 9), (8, C + 9), (14.5, C + 4), (14.5, C + 15.5), (-14.5, C + 15.5), (-14.5, C + 5)]))]
+    village = 1.25
+    q = F(0, C + 1)
+    w.pads.append((q[0], q[1], 13.0, village))
+    ground_ = lambda q: float(w.height(q[0], q[1]))
 
     def make():
-        w.add(m.viaduct(line))
-        near = lambda p: float(w.height(p[0], p[1]))
-        for v in np.arange(V0 + 2.0, V1, 6.0):
-            p = F(U, v)
-            w.add(m.pier(max(F.o[2] - 0.55 - min(near(p), 0.2) + 0.5, 1.6), 2.2).put((p[0], p[1], F.o[2] + 0.25 - 0.81), F.yaw))
-            if V0 + 12 < v < V1 - 14:
-                w.add(m.mast(2.45, 1.2).turn(np.pi).put(F(U + 1.15, v + 3.0, 0.45), F.yaw))
-        for z, u in ((2.42, 0.02), (1.96, 0.0)):
-            w.add(tube(np.array([F(U + u, v, 0.25 + z) for v in np.arange(V0 + 10, V1 - 9, 3.0)]), 0.011, 4, 'painted', coat(INK), caps=None).on_vertices())
-        for v, back, word in ((V0, 0, '高鐵台北站'), (V1, 1, '高鐵左營站')):
-            w.add(m.station(word, 11.0).put(F(U, v, 0.25), F.yaw + np.pi * back))
-        for vs, wide in (((0.2, 6.5, 12.6, 18.6), 3.0), ((28.4, 34.4, 40.4, 46.4, 52.4, 57.6), 3.9)):
-            for v in vs:
-                p = F(0, v)
-                w.add(m.pier(max(F.o[2] - 0.5 - min(near(p), 0.2) + 0.5, 1.6), wide).put((p[0], p[1], F.o[2] - (0.62 if v > 55 else 0.44)), F.yaw))
-        train = m.bullet(3).turn(np.pi / 2)
-        a, b = F(U, V0 + 7.5, 0.25), F(U, V1 - 7.5, 0.25)
-        shuttle(h, train.put(a, F.yaw), a, b, 34.0, 0.06, 0.12, [F(U, v, 2.2) for v in (10, 40, 70)])
-        w.marks.append(dict(kind='train', at=V(*a) + Z * 0.6, hole=1, mover=len(h.movers) - 1, size=5.0))
-        # 風車
-        for i, (u, v) in enumerate(((18.5, 8), (21.5, 22), (17.5, 37), (22.0, 52), (17.0, 66))):
+        # 引道：完整的紅磚拱橋；中間只剩下一根一根的橋墩
+        z0 = F.o[2]
+        low = -z0 - 1.0
+        prof = [(1.0, h.UP - 0.30), (2.2, h.UP - 0.36), (4.0, h.UP - 0.86), (6.6, 0.22), (8.6, -0.27), (10.4, -0.40), (13.32, -0.40)]
+        body = Polygon([(-1.05, low), (-1.05, h.UP - 0.30), *prof, (13.32, low)])
+        holes = [shapely.union_all([Point(c, t - r).buffer(r, 20), rect(c - r, low - 1, c + r, t - r)]) for c, r, t in ((4.0, 1.05, h.UP - 1.40), (7.4, 1.05, -0.75), (10.8, 1.05, -0.95))]
+        w.add(m.brickwork(body.difference(shapely.union_all(holes)), 1.62).put(F(0, 0), F.yaw))
+        w.add(m.ruin(low, -DEEP, 1.40, 40, (0, 0.8)).put(F(0, V0 - DEEP / 2 - 0.02), F.yaw))
+        for i in range(1, len(TILES)):
+            w.add(m.ruin(low, -DEEP - 0.01, 1.40, 40 + i, ((0.9, 0.5), (0.5, 1.0), (1.0, 0.7), (0.6, 0.6), (0.8, 1.0), (1.0, 0.6))[i - 1]).put(F(0, V0 + i * TALL - DEEP / 2), F.yaw))
+        a, b = h.end + 0.06, C - 5.9
+        body = Polygon([(a, low), (a, -0.40), (b, -0.40), (b, low)])
+        holes = [shapely.union_all([Point(c, -0.95 - 0.95).buffer(0.95, 20), rect(c - 0.95, low - 1, c + 0.95, -1.9)]) for c in (a + 1.7, a + 4.5)]
+        w.add(m.brickwork(body.difference(shapely.union_all(holes)), 1.92).put(F(0, 0), F.yaw))
+        # 橋墩上長出來的草
+        rng = np.random.default_rng(3)
+        for i in range(1, len(TILES)):
+            for e in (-1, 1):
+                if rng.random() < 0.75:
+                    w.add(town.fern(0.42, i * 3 + e, '#6a9a44').put(F(e * 1.42, V0 + i * TALL - DEEP / 2 + rng.uniform(-0.3, 0.3), -DEEP - rng.uniform(0.05, 1.0)), rng.uniform(0, 6)))
+        # 河裡的石頭
+        for i in range(46):
+            q = river.interpolate(rng.uniform(2, river.length - 6))
+            x, y = q.x + rng.normal(0, 1.5), q.y + rng.normal(0, 1.5)
+            s = rng.uniform(0.12, 0.55) ** 1.0
+            u, v = F.back(x, y)
+            if abs(u) < 1.9 and abs((v - V0 + DEEP / 2 + 1.5) % TALL - 1.5) < 1.1:
+                continue
+            stone = kit.rock((s * 1.25, s, s * 0.75), 70 + i % 12, 1, 9, snow=0)
+            stone.tint = stone.tint * V(1.75, 1.68, 1.55)
+            w.add(stone.put((x, y, max(ground_((x, y)), -0.12) + s * 0.10), rng.uniform(0, 6.3)))
+        # 麻將桌：木頭的桌身、四支粗粗的桌腳
+        T = Frame(*F(0, C), F.yaw)
+        ring = np.array(h.table.buffer(0.36, 6).exterior.coords)[:-1]
+        ring = ring - [0, C]
+        ring = ring if Polygon(ring).exterior.is_ccw else ring[::-1]
+        deep = ring * 0.93
+        g = [m.loft([m.at_z(deep, -0.98), m.at_z(ring, -0.86), m.at_z(ring, -0.05)], '#8a5a3c', 'wood', 40), m.cap(m.at_z(deep, -0.98), '#6a4430', 'wood', True)]
+        w.add(join(g).put(T(0, 0), T.yaw).on_vertices())
+        for x in (-1, 1):
+            for y in (-1, 1):
+                q = T(x * 4.7, y * 4.7)
+                high = q[2] - ground_(q) + 0.3
+                w.add(lathe([(0.0, -high), (0.26, -high), (0.30, -high + 0.35), (0.22, -high * 0.72), (0.30, -high * 0.5), (0.36, -0.95), (0.0, -0.95)], 14, 'wood', coat('#8a5a3c', 'wood'), 40).put(q).on_vertices())
+        # 桌上：四面牆、立在桌邊的手牌、骰子
+        for W, lo, hi in h.walls:
+            w.add(m.tile_wall(hi[0] - lo[0], hi[1] - lo[1], hi[2]).put(W((lo[0] + hi[0]) / 2, lo[1]), W.yaw))
+        hands = ('一二三四五六東東南南中中中發發發', '一一二三三三五五七八九九九北北北', '東東東西西西二二四四六六八八白白')
+        for k in (1, 2, 3):
+            W = Frame(*F(0, C), F.yaw + k * np.pi / 2)
+            w.add(m.tile_hand(hands[k - 1].replace('白', '萬')).put(W(0, -5.93, 0.30), W.yaw))
+        for x, y, a, s in ((-5.95, -3.2, 0.3, 1), (-5.9, -3.72, 1.1, 2)):
+            w.add(m.dice(0.36, s).put(T(x, y, 0.30), a))
+        # 四張紅色塑膠椅
+        for k, (u, v) in enumerate(((0.4, 8.3), (8.3, -0.6), (-8.3, 0.5))):
+            q = T(u, v)
+            w.add(m.stool(1.72, 0.66).put((q[0], q[1], ground_(q) + 0.02), F.yaw + 0.25 * k - 0.2))
+            w.taken.append(Point(q[0], q[1]).buffer(1.2))
+        # 彩虹眷村
+        for i, (u, v, a, L, D) in enumerate(((-6.8, 12.0, 0.35, 3.2, 2.2), (-2.6, 13.6, 0.12, 3.4, 2.3), (2.0, 13.2, -0.08, 3.0, 2.2), (6.2, 11.6, -0.42, 3.2, 2.2), (11.6, 5.6, -1.35, 3.2, 2.2), (-11.7, 6.4, 1.30, 3.2, 2.2), (12.0, 1.2, -1.62, 2.8, 2.2))):
+            q = T(u, v)
+            foot = translate(rotate(rect(-L / 2, -D / 2, L / 2, D / 2), np.degrees(F.yaw + a), origin=(0, 0)), q[0], q[1])
+            if w.lanes.distance(foot) < 1.0 or shore(np.array([q[0]]), np.array([q[1]]))[0] < 1.6:
+                continue
+            w.taken.append(foot)
+            w.add(m.rainbow(L, D, 1.40, i + 2).put((q[0], q[1], ground_(q) + 0.02), F.yaw + a))
+        q = T(-6.6, 8.6)
+        w.add(m.highway(['彩虹眷村'], 1.8, '#e2622a', arrow=False, post=1.3).put((q[0], q[1], ground_(q)), F.yaw + 0.35))
+        pave(w, F.shape(rect(-9.4, C - 9.0, 9.4, C + 10.6).buffer(-1.5).buffer(1.5)).difference(w.lanes.buffer(-0.05)), '#cfc4b0', lift=0.045, grid=0.6)
+        # 海邊的風車
+        for i, (u, v) in enumerate(((21.0, 10), (24.5, 27), (19.5, 43), (24.0, 60))):
             p = F(u, v)
-            high = (7.4, 8.4, 7.0, 8.8, 7.6)[i]
+            high = (7.4, 8.4, 7.0, 8.8)[i]
             yaw = F.yaw + np.pi / 2 + 0.25
             w.add(m.turbine(high).put((p[0], p[1], 0.0), yaw))
             hub = V(p[0], p[1], high) + V(np.sin(yaw), -np.cos(yaw), 0) * 0.62
-            show_only(h, m.blades(3.1).turn(0.7 * i, 1).put(hub, yaw), hub, [hub + V(np.sin(yaw), -np.cos(yaw), 0) * 1.6], kind='spin', axis=(np.sin(yaw), -np.cos(yaw), 0), period=(5.2, 6.1, 4.8, 5.7, 5.4)[i])
+            show_only(h, m.blades(3.1).turn(0.7 * i, 1).put(hub, yaw), hub, [hub + V(np.sin(yaw), -np.cos(yaw), 0) * 1.6], kind='spin', axis=(np.sin(yaw), -np.cos(yaw), 0), period=(5.2, 6.1, 4.8, 5.7)[i])
             w.marks.append(dict(kind='wheel', at=hub - Z * 2.5, size=6.0))
-        # 台中
-        pack(w, [F(-6.9, 66)[:2], F(-6.9, 84)[:2]], 1, 21, (3, 5), 0.0)
-        pack(w, [F(-11.4, 58)[:2], F(-11.4, 86)[:2]], 1, 22, (4, 6), 0.0, True)
-        pack(w, [F(-5.5, 88.0)[:2], F(5.6, 88.0)[:2]], 1, 23, (2, 4), 0.0, True)
-        for i, (u, v, q) in enumerate(((-17.6, 64, 7.4), (-17.9, 71, 9.6), (-17.2, 78, 6.6), (-17.5, 84.5, 8.4))):
-            p = F(u, v)
-            foot = Point(p[0], p[1]).buffer(1.7)
-            if built(w, foot, 0) and w.lanes.distance(foot) > 1:
-                w.taken.append(foot)
-                w.add(m.highrise(1.2, 1.1, q, 30 + i, ('#a3bcb2', '#93a5c0', '#c9b08a', '#8fb0b8')[i]).put((p[0], p[1], near(p) - 0.1), F.yaw + 0.15 * i))
-        w.add(m.highway(['台中', '時速 300'], 2.1, '#2a5f98', arrow=False).put(F(-3.4, 30.0, -F.o[2] + near(F(-3.4, 30.0))), F.yaw + 0.25))
-        q = F(3.4, 9.5)
-        w.add(m.highway(['桃園 12', '台中 137'], 2.2).put((q[0], q[1], near(q)), F.yaw - 0.25))
+        for p in (F(3.6, 5.5), F(-3.8, 9.0)):
+            w.planted.append(('oak0', p[0], p[1], p[0], 0.6))
+        w.marks.append(dict(kind='stream', at=F(0, 24.5, -3.3), size=7.0))
     w.later.append(make)
 
 
@@ -1016,32 +1199,50 @@ def town2(w, h):
 
 
 def town3(w, h):
-    """日月潭：碼頭、遊艇、島上的大樹和小廟、山上的塔"""
+    """日月潭：船台、拉魯島上的白鹿、四手網、泳渡的人、遊艇和慈恩塔"""
     F, J = h.F, h.J
-    bank(w, h.lake, LAKE, 1.1)
+    w.paths.append((h.lake.buffer(0.2).difference(h.lake.buffer(-0.8)), 1.0))
+    w.clear.append(F.shape(rect(-4.6, -1.5, 4.6, 7.5)))
+    W = LAKE - F.o[2]
 
     def make():
-        w.add(rig.pool(h.lake.buffer(0.25), LAKE + 0.0, '#2f8f86', 0.55, 0.9, foam=0.55))
-        rig.piles(w, [F(u, v)[:2] for v in (0.6, 3.6, 6.6, 9.4) for u in (-1.35, 1.35)], F.o[2] - 0.08, 0.11, '#a08868')
-        rig.piles(w, [J(u, v)[:2] for v in (6.4, 7.9) for u in (-1.35, 1.35)], F.o[2] + 0.12, 0.10, '#a08868')
-        # 島上：靠邊的大樹和小廟，不擋路
-        p = J(3.9, 1.6)
-        w.add(town.tree(3.9, 12, '#7fa84a', 1.0, 8).put((p[0], p[1], F.o[2] + 0.02)))
-        rig.hull(h.solid, np.array([(p[0] + 0.24 * np.cos(a), p[1] + 0.24 * np.sin(a), F.o[2] + z) for a in np.arange(8) * np.pi / 4 for z in (-0.2, 1.4)]), 'wood')
-        # 遊艇
-        for i, (u, v, a, c) in enumerate(((-7.5, 6.0, 0.4, '#f4f1e8'), (6.6, 12.5, 1.1, '#c8372b'))):
+        w.add(rig.pool(h.lake.buffer(0.9), LAKE, '#2f8f86', 1.6, 0.9, foam=0.55))
+        for v, z in ((-0.85, h.UP - 0.10), (0.8, h.UP - 0.10), (2.4, h.UP - 0.42), (4.0, 0.72), (5.4, 0.18)):
+            rig.piles(w, [F(u, v)[:2] for u in (-1.85, 1.85)], F.o[2] + z, 0.12, '#a08868')
+        # 島上：一圈開花的矮樹、後面一頭白鹿
+        for i, (q, r) in enumerate(h.hedge):
+            a = np.radians(q)
+            o = J(np.sin(a) * (r + 0.05), np.cos(a) * (r + 0.05), W + 0.28)
+            w.herd.append((f'hedge{i % 3}', *o, i * 1.3, 1.0))
+        a = np.radians(80)
+        o = J(np.sin(a) * 4.95, np.cos(a) * 4.95, W + 0.50)
+        w.add(m.deer(1.0).put(o, J.yaw + 1.9))
+        for i, (q, r) in enumerate(((112, 5.0), (52, 5.05), (-48, 5.0))):
+            a = np.radians(q)
+            w.add(m.cairn(i).put(J(np.sin(a) * r, np.cos(a) * r, W + 0.0), i))
+        for i, (u, v) in enumerate(((-2.5, 0.2), (-2.7, 0.75), (2.75, 0.4))):
             q = F(u, v)
-            if h.lake.buffer(-1.6).contains(Point(q[0], q[1])):
+            w.add(m.cairn(i + 4).scale(1.25).put((q[0], q[1], max(float(w.height(q[0], q[1])), LAKE - 0.1)), i))
+        # 遊艇、四手網
+        inside = lambda q, k: h.lake.buffer(-k).contains(Point(q[0], q[1]))
+        for i, (u, v, a, c) in enumerate(((-7.6, 7.0, 0.5, '#f4f1e8'), (-8.6, 11.0, 0.2, '#c8372b'))):
+            q = F(u, v)
+            if inside(q, 1.2):
                 w.add(launch(c).put((q[0], q[1], LAKE + 0.02), F.yaw + a))
-        a, b = J(-7.2, 2.0), F(-7.8, 12.5)
-        boat = launch('#2f6fa8')
-        if h.lake.buffer(-1.0).contains(LineString([a[:2], b[:2]])):
-            shuttle(h, boat.put((a[0], a[1], LAKE + 0.02), turn_to(a, b) + np.pi / 2), (a[0], a[1], LAKE + 0.02), (b[0], b[1], LAKE + 0.02), 38.0, 0.12, 0.3)
+        for u, v, a in ((9.6, 14.0, 1.5), (-9.0, 19.5, -1.2)):
+            q = F(u, v)
+            if inside(q, 0.4):
+                w.add(m.dip_net(1.7).put((q[0], q[1], LAKE), F.yaw + a))
+        # 泳渡的人：一邊游一邊慢慢往前
+        for i, (u, v) in enumerate(((5.6, 7.6), (6.6, 8.9), (5.4, 10.2), (7.2, 10.9), (6.1, 12.2), (7.9, 13.0), (5.9, 14.3), (7.4, 15.6))):
+            a, b = F(u, v), F(u + 0.5, v + 2.2)
+            if inside(a, 0.6) and inside(b, 0.6):
+                shuttle(h, m.swimmer(i).put((a[0], a[1], LAKE), F.yaw - 0.2), (a[0], a[1], LAKE), (b[0], b[1], LAKE), 26.0 + 2 * i, 0.02, 0.13 * i, [(a[0], a[1], LAKE + 0.8)])
         # 慈恩塔
-        q = J(8.6, 25.5)
+        q = J(9.4, 26.5)
         w.add(m.tower7(1.15, 8, 7, '#c9542f', '#efe3cc').put((q[0], q[1], float(w.height(q[0], q[1])) + 0.05), 0.2))
         w.taken.append(Point(q[0], q[1]).buffer(2.4))
-        rig.puff(w, F(0, 16, 0.1), 'Smoke', (0.10, 0.05, 0.05), (9, 9, 0.1), 0.06, 1.7, 7.0, ('#f4fbfa',), 0.9, 0.10, 0.0, 5)
+        rig.puff(w, F(0, 16, 0.1), 'Smoke', (0.10, 0.05, 0.05), (9, 9, 0.1), 0.06, 1.7, 7.0, ('#f4fbfa',), 0.9, 0.08, 0.0, 5)
     w.later.append(make)
 
 
@@ -1061,81 +1262,72 @@ def launch(color=WHITE):
     return join(g).on_vertices()
 
 
+def rails_on(w, pts, every=1.7, high=0.82):
+    """牧場的木圍籬：柱子插在地上，兩根橫木跟著地形走"""
+    line = LineString([p[:2] for p in pts])
+    n = max(1, int(round(line.length / every)))
+    at = [line.interpolate(i / n, True).coords[0] for i in range(n + 1)]
+    at = [V(x, y, float(w.height(x, y))) for x, y in at]
+    back = rig.behind_tees(w).buffer(0.5)
+    ok = [w.lanes.distance(Point(*p[:2])) > 0.35 and p[2] > 0.3 and not back.contains(Point(*p[:2])) for p in at]
+    for i, p in enumerate(at):
+        if ok[i]:
+            w.add(tube(np.array([p - Z * 0.4, p + Z * high]), 0.062, 7, 'bark', V(2.0, 1.7, 1.4)).on_vertices())
+        if i and ok[i] and ok[i - 1]:
+            for k in (0.40, 0.72):
+                w.add(tube(np.array([at[i - 1] + Z * (k + 0.02 * (i % 2)), p + Z * (k + 0.02 * ((i + 1) % 2))]), 0.040, 6, 'bark', V(2.0, 1.7, 1.4), seed=i).on_vertices())
+
+
 def town4(w, h):
-    """阿里山：神木、柳杉林、小火車、雲海；山腳下是台南的赤崁樓"""
-    M, E = h.M, h.E
-    a, b = h.runs
-    gate = b.start
-    mid = gate.mean(0)
-    d = unit((b.rings[2].mean(0) - b.rings[0].mean(0)) * [1, 1, 0])
-    yaw = turn_to((0, 0), d)
-    tree = mid + d * 1.9
-    # 樹洞兩邊的樹腳：球撞得到
-    T = Frame(tree[0], tree[1], mid[2] - 0.12, yaw)
-    for s in (-1, 1):
-        rig.prism(h.solid, np.array([T(s * q[0], q[1]) for q in ((1.95, -2.3), (3.6, -1.9), (3.7, 1.9), (1.95, 2.3))]), T.o[2] - 0.5, T.o[2] + 3.4, 'wood')
-    rig.prism(h.solid, np.array([T(u, v) for u, v in ((-3.2, -2.4), (3.2, -2.4), (3.2, 2.4), (-3.2, 2.4))]), T.o[2] + 2.35, T.o[2] + 4.4, 'wood')
-    h.T = T
-    w.pad(h.tee[0] + 3.0, h.tee[1] + 1.7, 5.0, 14.7)
-    # 小火車：一座木橋橫過上半段的球道，兩頭都鑽進山裡
-    al = Along(a)
-    c = al(0, al.long * 0.44)
-    x = unit(np.cross(al.way(al.long * 0.44), Z))
-    high = c[2] + 2.65
-    h.rail_z = high
-    p0, p1 = c - x * 13.0, c + x * 13.0
-    p0[2] = p1[2] = high
-    if p0[1] > p1[1]:
-        p0, p1 = p1, p0
-    w.sky.append(LineString([p0[:2], p1[:2]]).buffer(1.6))
-    w.clear.append(LineString([p0[:2], p1[:2]]).buffer(1.1))
+    """清境：一大片草坡，坡上的羊、牧羊犬、圍籬，坡底是羊圈和紅色的穀倉"""
+    F, zf = h.F, h.zf
+    meadow = F.shape(Polygon([(-9.5, -3.5), (9.5, -3.5), (12.0, 8), (12.0, 26), (10, 48), (-10, 48), (-12.0, 26), (-12.0, 8)]))
+    w.clear.append(meadow)
+    q = F(3.2, 46.0)
+    w.pads.append((q[0], q[1], 3.6, 2.7))
+    q = F(-9.6, 5.5)
+    w.pads.append((q[0], q[1], 2.0, F.o[2] - 0.6))
+    ground_ = lambda q: float(w.height(q[0], q[1]))
 
     def make():
-        w.add(kit.thin(m.hollow_tree(), 0.62).put((tree[0], tree[1], T.o[2] + 0.02), yaw))
-        w.taken.append(Point(tree[0], tree[1]).buffer(4.2))
-        w.add(m.track_(p0, p1))
-        k = Frame(*p0, turn_to(p0, p1))
-        long = np.linalg.norm(p1 - p0)
-        g = [m.bricks([((s * 0.34 - 0.09, 0, -0.40), (s * 0.34 + 0.09, long, -0.13)) for s in (-1, 1)], '#8f6f55', 'wood')]
-        g.append(m.bricks([((s * 0.72 - 0.03, 0, 0.36), (s * 0.72 + 0.03, long, 0.42)) for s in (-1, 1)], '#8f6f55', 'wood'))
-        for v in np.arange(0.4, long, 1.3):
-            for s in (-1, 1):
-                g.append(m.bricks([((s * 0.72 - 0.035, v - 0.035, -0.16), (s * 0.72 + 0.035, v + 0.035, 0.40))], '#8f6f55', 'wood'))
-        w.add(join(g).turn(k.yaw).move(*p0).on_vertices())
-        for v in np.arange(1.2, long, 2.6):
-            q = k(0, v, -0.40)
-            z = float(w.height(q[0], q[1]))
-            if z > q[2] - 0.5 or w.lanes.distance(Point(q[0], q[1])) < 0.75:
+        put = lambda part, u, v, a=0.0, dz=0.0, r=0.0: (lambda q: (w.add(part.put((q[0], q[1], ground_(q) + dz), F.yaw + a)), w.taken.append(Point(q[0], q[1]).buffer(r)) if r else None))(F(u, v))
+        put(m.barn(), 3.2, 46.0, 0.0, 0.02, 3.6)
+        for i, (u, v, a) in enumerate(((-0.6, 44.2, 0.3), (-1.9, 44.9, 1.2), (-1.1, 45.4, 0.7), (7.6, 43.0, -0.5), (-8.2, 18.0, 0.4), (7.4, 25.0, 1.0))):
+            put(m.bale(0.55, i), u, v, a, -0.03, 0.8)
+        # 風車
+        q = F(-9.6, 5.5)
+        a = F.yaw - 0.75
+        w.add(m.mill().put((q[0], q[1], ground_(q)), a))
+        w.taken.append(Point(q[0], q[1]).buffer(2.2))
+        hub = V(q[0], q[1], ground_(q) + 4.4) + V(np.sin(a), -np.cos(a), 0) * 1.05
+        way = V(np.sin(a), -np.cos(a), 0)
+        show_only(h, m.sails().put(hub, a), hub, [hub + way * 1.5], kind='spin', axis=tuple(way), period=9.0)
+        # 牧場的門、牧羊犬
+        c = F(0, 29.8, float(zf(0, 29.8)))
+        w.add(m.ranch_gate('青青草原', 4.7, 2.9).put(c - Z * 0.1, F.yaw))
+        put(m.collie(), 2.95, 1.6, 0.5, 0.02)
+        put(m.collie(), -3.4, 32.0, -0.5, 0.02)
+        # 草坡上其他的羊
+        for i, (u, v, a) in enumerate(((7.6, 5.0, 1.0), (8.9, 7.2, 2.2), (7.9, 13.6, -0.6), (-7.6, 11.8, 0.4), (-8.6, 14.6, 1.7), (8.6, 19.2, 0.2), (-7.4, 24.0, -1.2), (7.0, 31.0, 2.8), (-8.0, 34.0, 0.9))):
+            q = F(u, v)
+            w.herd.append((f'ewe{(i * 3 + 1) % 4}', q[0], q[1], ground_(q) - 0.02, F.yaw + a, 1.0))
+            w.taken.append(Point(q[0], q[1]).buffer(0.6))
+        for e in (-1, 1):
+            rails_on(w, [F(e * 6.0, -3.0), F(e * 9.8, 3.0), F(e * 10.6, 14.0), F(e * 10.2, 26.0), F(e * 8.4, 36.0), F(e * 7.6, 42.0)])
+        # 波斯菊
+        rng = np.random.default_rng(14)
+        done = 0
+        for _ in range(500):
+            u, v = rng.uniform((-11, -3), (11, 44))
+            q = F(u, v)
+            pt = Point(q[0], q[1])
+            if w.lanes.distance(pt) < 0.5 or not built(w, pt.buffer(0.3), 0) or kit.N0(np.array([[u, v]]), 0.22, 2)[0] < 0.05:
                 continue
-            for s in (-1, 1):
-                w.add(kit.beam(k(s * 0.42, v, -0.40), k(s * (0.42 + 0.10 * (q[2] - z)), v, z - F0(h) - 0.4), 0.15, 0.15, base='#8f6f55', seed=int(v * 7), up=(1, 0, 0)).on_vertices())
-            w.add(kit.beam(k(-0.55, v, -0.40 - 0.5 * (q[2] - z)), k(0.55, v, -0.40 - 0.5 * (q[2] - z)), 0.10, 0.12, base='#8f6f55', seed=3).on_vertices())
-        t = m.little_train(2).turn(np.pi / 2)
-        shuttle(h, t.put(k(0, 1.0), k.yaw), k(0, 1.0), k(0, long - 1.0), 26.0, 0.14, 0.0, [k(0, v, 1.8) for v in (4, 13, 22)])
-        w.marks.append(dict(kind='train', at=k(0, 1.0, 0.6), hole=3, mover=len(h.movers) - 1, size=2.4, beat=('toot', 13.0, 0.03, 0.55)))
-        # 祝山車站
-        q = h.F(3.6, 3.0)
-        z = float(w.height(q[0], q[1]))
-        if w.lanes.distance(Point(q[0], q[1])) > 2.4:
-            w.add(town.house(4.0, 2.4, (1.55,), 9, 'gable', '#6f7f6a', 'plaster', '#c9a77a', '#6d5140', '#8a5a3c', 0.35, lanterns=0).on_vertices().put((q[0], q[1], z), h.F.yaw + np.pi))
-        w.taken.append(Point(q[0], q[1]).buffer(2.8))
-        # 台南
-        q = (-43.6, -42.6)
-        z = float(np.min(w.height(q[0] + np.array([-2, 2, 2, -2]), q[1] + np.array([-2, -2, 2, 2]))))
-        w.add(m.fort().put((q[0], q[1], z + 0.05), -np.pi / 2 - 0.2))
-        w.taken.append(Point(*q).buffer(4.3))
-        pack(w, [E(7.0, 27.0)[:2], E(7.0, 9.0)[:2]], side_of([E(7.0, 27.0), E(7.0, 20.0), E(7.0, 9.0)], E(12, 18)[:2]), 41, (2, 3), 0.0)
-        pack(w, [E(-7.4, 6.0)[:2], E(-7.4, 24.0)[:2]], side_of([E(-7.4, 6.0), E(-7.4, 12.0), E(-7.4, 24.0)], E(-12, 14)[:2]), 42, (2, 4), 0.0, True)
-        for i, (x, y, r, q) in enumerate(((-66.0, -36.0, 2.3, 2.5), (-63.0, -31.6, 1.7, 1.8), (-66.4, -30.6, 1.3, 1.3))):
-            if shore(np.array([x]), np.array([y]))[0] > r * 0.6:
-                w.add(m.salt(r, q, i).put((x, y, float(w.height(x, y)))))
-                w.taken.append(Point(x, y).buffer(r + 0.3))
+            w.herd.append((f'daisy{rng.integers(8)}', q[0], q[1], ground_(q) - 0.02, rng.uniform(0, 6.3), rng.uniform(0.8, 1.2)))
+            done += 1
+            if done > 90:
+                break
     w.later.append(make)
-
-
-def F0(h):
-    """軌道座標的高度原點（柱子要立到地上）"""
-    return h.rail_z
 
 
 def bank(w, lake, z, wide=1.3):
@@ -1144,52 +1336,154 @@ def bank(w, lake, z, wide=1.3):
     w.beds.append((lake.buffer(wide).difference(lake.buffer(0.10)), np.array([(*q, z + 0.16) for q in shapely.segmentize(ring, 1.0).coords])))
 
 
+def kerbed(lake, z, wide=0.42, high=0.17):
+    """水池邊一圈石頭砌的岸：水面的邊緣藏在它下面"""
+    ring = shapely.segmentize(lake.buffer(0.10 + wide).difference(lake.buffer(0.10)), 0.9)
+    return kit.plate(ring, -(z + high), -(z - 1.1), 'clay', coat('#d9d1bf', 'clay'), scale=1.0).turn(-np.pi / 2, 0).on_vertices()
+
+
 def town5(w, h):
-    """龍虎塔：龍喉、虎口、兩座七層塔、荷花，遠一點是高雄港"""
-    F = h.F
-    bank(w, h.pond, POND)
-    v0 = h.mouth_v
-    # 頭的兩側和上面擋得住球
-    for s, _ in ((1, 'd'), (-1, 't')):
-        for a, b in ((-2.6, -1.56), (1.56, 2.6)):
-            rig.prism(h.solid, np.array([F(s * h.D + a, v0 - 1.3), F(s * h.D + b, v0 - 1.3), F(s * h.D + b, v0 + 1.5), F(s * h.D + a, v0 + 1.5)]), F.o[2] - 0.4, F.o[2] + 3.6, 'rail')
-        rig.prism(h.solid, np.array([F(s * h.D - 2.4, v0 + 1.2), F(s * h.D + 2.4, v0 + 1.2), F(s * h.D + 2.4, v0 + 1.6), F(s * h.D - 2.4, v0 + 1.6)]), F.o[2] - 0.4, F.o[2] + 3.6, 'rail')
-        rig.prism(h.solid, np.array([F(s * h.D - 1.9, v0 - 1.6), F(s * h.D + 1.9, v0 - 1.6), F(s * h.D + 1.9, v0 + 1.6), F(s * h.D - 1.9, v0 + 1.6)]), F.o[2] + 1.75, F.o[2] + 3.6, 'rail')
+    """台南：三川殿、兩旁的護龍、廟口的七爺八爺、一串一串的燈籠，外面是老街"""
+    F, D, C1, G, B = h.F, h.D, h.C1, h.G, h.half
+    for e in (-1, 1):
+        w.taken += [F.shape(rect(min(e * 6.9, e * 9.2), 8.2, max(e * 6.9, e * 9.2), 18.2)), F.shape(rect(min(e * 6.9, e * 9.2), 20.2, max(e * 6.9, e * 9.2), 30.4))]
+    w.clear.append(F.shape(rect(-9.4, -3.0, 9.4, 31.5)))
+    ground_ = lambda q: float(w.height(q[0], q[1]))
 
     def make():
-        w.add(rig.pool(h.pond.buffer(0.25), POND, '#3f8f7c', 0.5, 0.8, foam=0.55))
-        for s, head, kind in ((1, m.dragon(), 'dragon'), (-1, m.tiger(), 'tiger')):
-            o = F(s * h.D, v0)
-            w.add(head.put((o[0], o[1], F.o[2] - 0.02), F.yaw))
-            t = F(s * (h.D + 0.5), v0 + 7.2)
-            pts = [F(s * h.D, v0 + 1.7, 1.35), F(s * h.D, v0 + 3.4, 1.25), F(s * (h.D + 0.2), v0 + 5.2, 1.15), F(s * (h.D + 0.5), v0 + 6.6, 1.15)]
-            w.add(m.beast(pts, (1.55, 1.42, 1.25, 1.15), kind))
-            # 尾巴從塔後面翹起來
-            pts = [F(s * (h.D + 0.7), v0 + 8.4, 0.9), F(s * (h.D + 1.8), v0 + 10.4, 0.9), F(s * (h.D + 3.4), v0 + 10.6, 1.7), F(s * (h.D + 4.0), v0 + 9.4, 3.0), F(s * (h.D + 3.3), v0 + 8.8, 4.1)]
-            w.add(m.beast(pts, (0.95, 0.75, 0.52, 0.34, 0.10), kind))
-            w.add(m.tower7(1.62, 8, 3 + s).put((t[0], t[1], POND + 0.35), F.yaw + np.pi / 8))
-        # 橋墩
-        for u, v in ((h.D, 5.6), (h.D + 1.2, 9.0), (h.D - 0.7, 12.4), (h.D, 16.4)):
-            for e in (-1.1, 1.1):
-                q = F(u + e, v)
-                w.add(m.rod((q[0], q[1], POND - 1.3), (q[0], q[1], F.o[2] - 0.05), 0.14, '#cfc3ad', 'clay', 9).on_vertices())
-        inner = h.pond.buffer(-2.6).difference(F.shape(shapely.union_all([rect(-7, 16, 7, 40), rect(1.0, 0, 8, 20)])))
+        w.add(m.temple_front(h.wall).put(F(0, D), F.yaw))
+        for u, v in h.pillars:
+            w.add((m.dragon_pillar(2.42) if abs(u) < 2 else join([m.drum((0, 0, 0), 0.24, 0.2, '#cfc6b2', 'clay', 14, 0.20), m.drum((0, 0, 0.2), 0.16, 2.24, '#a3231c', 'gloss', 14)]).on_vertices()).put(F(u, v), F.yaw + (0.3 if u > 0 else -0.3)))
+        for u, v, _ in h.blocks:
+            w.add(m.cushion().put(F(u, v), F.yaw))
+        # 紅地毯兩旁的矮欄杆、石燈
+        for e in (-1, 1):
+            a, b = min(e * 1.30, e * 1.48), max(e * 1.30, e * 1.48)
+            w.add(join([box((a, D + 0.35, -0.2), (b, C1 - 0.2, 0.34), 'gloss', coat('#a3231c', 'gloss'), 0.015), box((a - 0.02, D + 0.35, 0.34), (b + 0.02, C1 - 0.2, 0.42), 'gloss', coat('#f0b93a', 'gloss'), 0.012)]).put(F(0, 0), F.yaw).on_vertices())
+        for i, (u, v) in enumerate(h.posts):
+            w.add(m.stone_light().put(F(u, v), F.yaw + 0.2 * i))
+        # 護龍
+        for e in (-1, 1):
+            for v0, v1, n in ((8.2, 18.2, 3), (20.2, 30.4, 3)):
+                q = F(e * 8.05, (v0 + v1) / 2)
+                w.add(m.wing(v1 - v0 - 0.4, doors=n).put((q[0], q[1], F.o[2] + 0.02), F.yaw - e * np.pi / 2))
+        # 七爺八爺、天公爐
+        for k, (u, v, a) in enumerate(((-6.5, 5.3, 0.45), (6.5, 5.3, -0.45))):
+            q = F(u, v)
+            w.add(m.general(k).put((q[0], q[1], ground_(q)), F.yaw + a))
+        q = F(7.3, 34.6)
+        w.add(m.censer(1.15).put((q[0], q[1], ground_(q)), F.yaw - np.pi / 2))
+        w.taken.append(Point(q[0], q[1]).buffer(1.1))
+        rig.puff(w, V(q[0], q[1], ground_(q) + 1.7), 'Smoke', (0.05, 0.02, 0.55), (0.35, 0.35, 0.05), 0.18, 0.42, 3.0, ('#f0ece4',), 1.0, 0.24, 0.0, 7)
+        # 燈籠
+        for v in (8.4, 13.2):
+            w.add(town.string(F(-7.2, v, 5.1), F(7.2, v, 5.1), 0.45, 1.05, 0.20, int(v)))
+            for e in (-1, 1):
+                w.add(m.rod(F(e * 7.2, v, 1.6), F(e * 7.2, v, 5.15), 0.040, '#a3231c', 'gloss').on_vertices())
+        for v in (22.4, 26.4):
+            w.add(town.string(F(-7.2, v, 3.4), F(7.2, v, 3.4), 0.50, 1.05, 0.20, int(v)))
+            for e in (-1, 1):
+                w.add(m.rod(F(e * 7.2, v, 1.6), F(e * 7.2, v, 3.45), 0.035, '#a3231c', 'gloss').on_vertices())
+        # 老街、鹽田
+        pack(w, [F(-10.0, 31.0)[:2], F(-10.0, 6.0)[:2]], -1, 51, (2, 3), 0.0)
+        pack(w, [F(10.0, 6.0)[:2], F(10.0, 26.0)[:2]], -1, 52, (2, 3), 0.0)
+        pack(w, [F(-13.6, 30.0)[:2], F(-13.6, 4.0)[:2]], -1, 53, (3, 5), 0.0, True)
+        for i, (x, y, r, q) in enumerate(((-66.0, -36.0, 2.3, 2.5), (-64.6, -43.0, 1.7, 1.8))):
+            if shore(np.array([x]), np.array([y]))[0] > r * 0.6 and built(w, Point(x, y).buffer(r)):
+                w.add(m.salt(r, q, i).put((x, y, float(w.height(x, y)))))
+                w.taken.append(Point(x, y).buffer(r + 0.3))
+        q = (-37.4, -33.0)
+        foot = Point(*q).buffer(3.9)
+        if built(w, foot) and w.lanes.distance(foot) > 0.8:
+            z = float(np.min(w.height(q[0] + np.array([-2, 2, 2, -2]), q[1] + np.array([-2, -2, 2, 2]))))
+            w.add(m.fort().put((q[0], q[1], z + 0.05), -np.pi / 2))
+            w.taken.append(foot)
+    w.later.append(make)
+
+
+def slab_of(pts, z0, z1, color, layer='clay', lid=None):
+    """照著輪廓立起來的一塊牆或花臺"""
+    q = np.asarray(pts, float)
+    q = q if Polygon(q).exterior.is_ccw else q[::-1]
+    return m.loft([m.at_z(q, z0), m.at_z(q, z1)], color, layer, 20, lid or color).on_vertices()
+
+
+def town6(w, h):
+    """蓮池潭：龍虎塔、荷花、九曲橋，遠一點是高雄港"""
+    F, E, X, B = h.F, h.E, h.mouth_u, 4.7
+    bank(w, h.pond, POND, 2.3)
+    for e in (-1, 1):
+        q = F(e * 9.0, E + 4.8)
+        w.taken.append(Point(q[0], q[1]).buffer(2.9))
+        w.pads.append((q[0], q[1], 2.8, POND + 0.25))
+    inside = lambda q, k: h.pond.buffer(-k).contains(Point(q[0], q[1]))
+
+    def make():
+        w.add(rig.pool(h.pond.buffer(0.25), POND, '#3f8f7c', 0.5, 0.8, foam=0.55), kerbed(h.pond, POND))
+        # 岸邊兩排一直浮著的荷葉、三朵大蓮花
+        for k, (u, v, up) in enumerate(h.lilies):
+            if up:
+                w.add(m.lily(LILY * 0.86, k).put(F(u, v, 0.0), k * 2.4))
+        for i, (u, v) in enumerate(h.blooms):
+            w.add(m.lotus(0.62, i).put(F(u, v, 0.0), i))
+        # 石欄杆：一根一根的柱子，中間是石板
+        for e in (-1, 1):
+            n = 18
+            for i in range(n):
+                a, b = 1.0 + (E - 0.6) * i / n, 1.0 + (E - 0.6) * (i + 1) / n
+                x0, x1 = min(e * (B + 0.02), e * (B + 0.28)), max(e * (B + 0.02), e * (B + 0.28))
+                w.add(join([box((x0 + 0.06, a + 0.08, -0.5), (x1 - 0.06, b - 0.08, 0.36), 'clay', coat('#efe8d8', 'clay'), 0.02), box((x0, a, 0.38), (x1, b, 0.50), 'clay', coat('#e2d9c4', 'clay'), 0.03),
+                            box((e * (B + 0.15) - 0.11, a - 0.11, -0.9), (e * (B + 0.15) + 0.11, a + 0.11, 0.62), 'clay', coat('#efe8d8', 'clay'), 0.03), m.ball((e * (B + 0.15), a, 0.70), 0.10, '#c8432f', 'gloss', 1)]).put(F(0, 0), F.yaw).on_vertices())
+        # 對岸的花臺：中間的尖角、兩旁的斜牆
+        for pts in ([(0, E - 3.0), (X - 1.05, E), (X - 1.05, E + 2.6), (-X + 1.05, E + 2.6), (-X + 1.05, E)], [(B + 0.1, E - 2.4), (X + 1.05, E), (X + 1.05, E + 2.6), (B + 0.3, E + 2.6)], [(-B - 0.1, E - 2.4), (-X - 1.05, E), (-X - 1.05, E + 2.6), (-B - 0.3, E + 2.6)]):
+            q = Polygon(pts)
+            w.add(slab_of(pts, -1.2, 1.16, '#e6dcc6').put(F(0, 0), F.yaw), slab_of(np.array(q.buffer(0.07, join_style='mitre').exterior.coords)[:-1], 1.12, 1.30, '#c8432f', 'gloss').put(F(0, 0), F.yaw))
+        for i, (u, v) in enumerate(((0, E - 1.9), (0, E - 1.0), (B - 0.1, E - 0.9), (-B + 0.1, E - 0.9))):
+            w.add(m.hedge(i + 2, 0.9).put(F(u, v, 1.26), i))
+        # 龍喉、虎口，身體一路通到塔下
+        for e, head, kind in ((1, m.dragon(), 'dragon'), (-1, m.tiger(), 'tiger')):
+            w.add(head.put(F(e * X, E + 1.16, -0.02), F.yaw, 0.70))
+            pts = [F(e * (X + 1.75), E + 2.5, 1.25), F(e * (X + 2.7), E + 2.7, 1.15), F(e * 7.2, E + 3.5, 1.0), F(e * 8.8, E + 4.6, 1.0)]
+            w.add(m.beast(pts, (0.72, 0.98, 0.95, 0.9), kind))
+            t = F(e * 9.0, E + 4.8)
+            pts = [F(e * 9.4, E + 5.6, 0.8), F(e * 10.6, E + 7.8, 0.8), F(e * 12.2, E + 8.0, 1.5), F(e * 12.8, E + 6.9, 2.8), F(e * 12.0, E + 6.3, 3.9)]
+            w.add(m.beast(pts, (0.85, 0.70, 0.50, 0.32, 0.10), kind))
+            w.add(m.tower7(1.55, 8, 3 + e).put((t[0], t[1], POND + 0.30), F.yaw + np.pi / 8))
+        # 虎口裡面是死路：深紅色的喉嚨、舌頭、懸壅垂
+        w.add(join([box((-X - 1.12, E + 2.12, -0.05), (-X + 1.12, E + 2.5, 1.62), 'gloss', coat('#5a1218', 'gloss'), 0.02), m.ball((-X, E + 2.02, 1.18), 0.13, '#d8505a', 'gloss', 2), m.rod((-X, E + 2.06, 1.2), (-X, E + 2.10, 1.55), 0.06, '#d8505a', 'gloss'),
+                    box((-X - 0.55, E + 0.1, -0.05), (-X + 0.55, E + 2.1, 0.012), 'gloss', coat('#c8505a', 'gloss'), 0.01)]).put(F(0, 0), F.yaw).on_vertices())
+        # 九曲橋：從岸邊一折一折走到塔下
+        for e in (1, -1):
+            way = [(e * 9.3, 0.4), (e * 9.3, 4.2), (e * 6.7, 4.2), (e * 6.7, 8.6), (e * 9.1, 8.6), (e * 9.1, 13.0), (e * 6.7, 13.0), (e * 6.7, 17.4), (e * 9.1, 17.4), (e * 9.1, 21.8), (e * 7.6, 21.8), (e * 7.6, E + 2.4)]
+            line = LineString(way)
+            deck = line.buffer(0.55, cap_style='flat', join_style='mitre')
+            w.add(join([m.loft([m.at_z(np.array(q.exterior.coords)[:-1][::1 if q.exterior.is_ccw else -1], z) for z in (0.16, 0.30)], '#d9cbb0', 'clay', 20, '#d9cbb0') for q in [deck]]).put(F(0, 0, POND - F.o[2] + 0.12), F.yaw).on_vertices())
+            for ring in [deck.buffer(-0.05, join_style='mitre')]:
+                c = np.array(ring.exterior.coords)[:-1]
+                far = [i for i in range(len(c)) if not (min(np.hypot(*(c[i] - way[0])), np.hypot(*(c[i] - way[-1]))) < 0.8 and min(np.hypot(*(c[(i + 1) % len(c)] - way[0])), np.hypot(*(c[(i + 1) % len(c)] - way[-1]))) < 0.8)]
+                for i in far:
+                    a, b = c[i], c[(i + 1) % len(c)]
+                    z = POND - F.o[2] + 0.42
+                    w.add(town.railing(np.array([F(*a, z), F(*b, z)]), 0.42, '#c8432f', 0.9, i, False, 0.045))
+            for p in np.linspace(0.02, 0.98, 14):
+                q = line.interpolate(p, True)
+                o = F(q.x, q.y)
+                w.add(m.rod((o[0], o[1], POND - 1.2), (o[0], o[1], POND + 0.3), 0.10, '#cfc3ad', 'clay', 7).on_vertices())
+        # 外圈的荷葉和小花
         rng = np.random.default_rng(4)
-        x0, y0, x1, y1 = inner.bounds
         done = []
-        for i in range(400):
-            q = rng.uniform((x0, y0), (x1, y1))
-            if inner.contains(Point(*q)) and all(np.hypot(*(q - e)) > 4.2 for e in done):
-                done.append(q)
-                w.add(m.pads(9, (0.32, 0.60), i, 1.8).put((*q, POND + 0.02), rng.uniform(0, 6)))
-            if len(done) > 6:
+        for i in range(700):
+            u, v = rng.choice((-1, 1)) * rng.uniform(6.5, 10.0), rng.uniform(1.6, E + 0.6)
+            q = F(u, v)
+            if inside(q, 0.7) and all(np.hypot(*(np.array((u, v)) - e)) > 1.9 for e in done) and all(LineString([(s * 9.3, 0.4), (s * 9.3, 4.2), (s * 6.7, 4.2), (s * 6.7, 8.6), (s * 9.1, 8.6), (s * 9.1, 13.0), (s * 6.7, 13.0), (s * 6.7, 17.4), (s * 9.1, 17.4), (s * 9.1, 21.8), (s * 7.6, 21.8), (s * 7.6, E + 2.4)]).distance(Point(u, v)) > 1.0 for s in (-1, 1)):
+                done.append(np.array((u, v)))
+                w.add(m.pads(6, (0.26, 0.50), i, 0.9).put((q[0], q[1], POND + 0.02), rng.uniform(0, 6)))
+            if len(done) > 26:
                 break
-        q = F(-11.5, 14.8)
-        if h.pond.contains(Point(q[0], q[1])):
-            w.add(town.pavilion(1.0, 1.5, 6, '#e08a2e', 4, False, False).put((q[0], q[1], POND + 0.4), 0.3), m.drum((q[0], q[1], POND - 1.2), 1.35, 1.62, '#d9d2c2', 'clay', 20).on_vertices())
+        # 左營、高雄港
         pack(w, [(-35.6, -44.0), (-33.4, -58.0)], side_of([(-35.6, -44.0), (-34.5, -51), (-33.4, -58.0)], (-30, -50)), 51, (3, 5), 0.0)
         pack(w, [(-32.0, -43.0), (-29.6, -60.0)], side_of([(-32.0, -43.0), (-31, -51), (-29.6, -60.0)], (-25, -50)), 52, (3, 6), 0.4, True)
-        for i, (x, y, q) in enumerate(((-26.0, -62.0, 8.4), (-25.2, -67.6, 10.4), (-25.6, -73.6, 7.4))):
+        for i, (x, y, q) in enumerate(((-25.4, -61.0, 8.4), (-22.6, -66.6, 10.4), (-20.4, -73.0, 7.4))):
             foot = Point(x, y).buffer(1.9)
             if built(w, foot) and w.lanes.distance(foot) > 1:
                 w.taken.append(foot)
@@ -1198,227 +1492,260 @@ def town5(w, h):
     w.later.append(make)
 
 
-def town6(w, h):
-    """墾丁：落山風、船帆石、燈塔、沙灘傘和椰子樹"""
-    F = h.F
-
-    def make():
-        q = F(3.6, 70.0)
-        q = F(0.4, 69.2)
-        z = max(float(w.height(q[0], q[1])), 0.7)
-        w.add(m.lighthouse(6.4).put((q[0], q[1], z), F.yaw), m.rampart(2.9, 0.85, (-0.5, 0.5)).put((q[0], q[1], z), F.yaw))
-        w.taken.append(Point(q[0], q[1]).buffer(3.4))
-        w.marks.append(dict(kind='motor', at=F(0, 28.0, 2.4), size=6.0))     # 托著球的那陣風
-        r = F(-9.5, 29.0)
-        w.add(m.sail_rock().put((r[0], r[1], 0.0), 0.6))
-        r = F(-13.2, 34.5)
-        w.add(m.sail_rock(9).scale(0.45).put((r[0], r[1], 0.0), 2.1))
-        for i, (u, v, c) in enumerate(((8.6, 26, RED), (10.8, 31, YELLOW), (-15.0, 24, TEAL), (13.5, 24, '#e2622a'), (7.6, 34, '#2f6fa8'))):
-            s = F(u, v)
-            if shore(np.array([s[0]]), np.array([s[1]]))[0] < -1.2:
-                b = m.sailboard(c, i).put((s[0], s[1], 0.02), 0.6 * i)
-                shuttle(h, b, (s[0], s[1], 0.02), (s[0] + 2.4 * np.cos(i), s[1] + 2.4 * np.sin(i), 0.02), 17.0 + 2 * i, 0.02, 0.2 * i, [(s[0], s[1], 1.6)])
-        for i, (u, v, c) in enumerate(((-6.4, 41.5, RED), (-6.6, 45.0, '#2f6fa8'), (6.6, 44.0, YELLOW))):
-            s = F(u, v)
-            if float(w.height(s[0], s[1])) > 0.12:
-                w.add(m.parasol(c).put((s[0], s[1], float(w.height(s[0], s[1]))), F.yaw + 0.5 * i))
-        # 風
-        way = F.way(0, 3.4, 2.4)
-        for v in (20.0, 26.0, 32.0):
-            rig.puff(w, F(0, v, 1.2), 'Streak', tuple(way * 1.6), (3.6, 2.4, 2.4), 0.35, 1.7, 1.1, ('#ffffff', '#e6f5fb'), 1.0, 0.42, 0.0, 15)
-        for i, (u, v) in enumerate(((3.6, 1.6), (-3.4, 6.0), (3.4, 11.5), (-3.3, 13.8))):
-            s = F(u, v)
-            z = float(w.height(s[0], s[1]))
-            if z > 0.5:
-                w.add(windsock(('#e2622a', '#c8372b')[i % 2]).put((s[0], s[1], z), F.yaw))
-        x, y = F(-7.2, 50.5)[:2]
-        if shore(np.array([x]), np.array([y]))[0] > 0.8:
-            w.add(m.highway(['鵝鑾鼻', '台灣最南點'], 2.2, '#2a5f98', arrow=False).put((x, y, max(float(w.height(x, y)), 0.3)), F.yaw + 0.3))
-    w.later.append(make)
+def herds(w):
+    """同一個模型放很多次的小東西：`w.herd` 是（種類, x, y, z, 轉, 大小）"""
+    make = {'ewe': m.sheep, 'daisy': m.daisies, 'hedge': lambda i: m.hedge(i, 1.55)}
+    for k in sorted({q[0] for q in w.herd}):
+        w.kinds[k] = make[k.rstrip('0123456789')](int(k[-1]))
+    w.trees += [list(q) for q in w.herd]
 
 
-def windsock(color):
-    """風向袋：往 +y 飄"""
-    g = [m.rod((0, 0, -0.3), (0, 0, 1.9), 0.024, '#e9e6dc', 'gloss')]
-    a = np.linspace(0, 2 * np.pi, 13)
-    c = np.array([(0, 0.05, 1.82), (0, 0.35, 1.84), (0, 0.65, 1.80), (0, 0.95, 1.72), (0, 1.2, 1.62)])
-    r = (0.15, 0.135, 0.115, 0.09, 0.065)
-    p = np.stack([np.column_stack([np.cos(a) * q, np.full(13, o[1]), o[2] + np.sin(a) * q]) for o, q in zip(c, r)])
-    g.append(both_sides(m.shell(p, lambda i, j: color if i % 2 == 0 else WHITE, 'cloth'), 0.8, 0.004))
-    return join(g).on_vertices()
+def crops(w):
+    """會被球割掉的稻子：一格一叢，遊戲才知道割了哪一叢"""
+    rng = np.random.default_rng(77)
+    for h in w.holes:
+        c = h.crop
+        if not c:
+            continue
+        w.kinds |= {f'crop{i}': m.clump(i) for i in range(3)}
+        inside = h.rice.buffer(-0.03)
+        shapely.prepare(inside)
+        o = V(*h.F.back(*c['corner'][:2]))
+        n = 0
+        for j in range(c['rows']):
+            for i in range(c['cols']):
+                u, v = o[0] + (i + 0.5) * c['cell'], o[1] + (j + 0.5) * c['cell']
+                if not inside.contains(Point(u, v)):
+                    continue
+                q = h.F(u + rng.uniform(-0.05, 0.05), v + rng.uniform(-0.05, 0.05))
+                w.trees.append([f'crop{(i * 7 + j * 5) % 3}', q[0], q[1], q[2] - 0.01, rng.uniform(0, 6.28), rng.uniform(0.92, 1.12)])
+                n += 1
+        log_('會被割的稻子', n, '叢')
 
 
 def town7(w, h):
-    """縱谷：兩旁都是金黃的稻子，路的盡頭一棵大樹，天上有熱氣球"""
-    F = h.F
-    C0, C1 = h.canal
-    w.fields.append((F.shape(shapely.union_all([rect(-13.5, -3.0, 13.5, C0 - 0.6), rect(-13.5, C1 + 0.6, 13.5, 92.0)])), F.yaw, 'gold'))
+    """池上：金黃的稻田一直鋪到大樹下，伯朗大道、奉茶、熱氣球，田邊站著白鷺鷥；最南邊是鵝鑾鼻燈塔"""
+    F, G = h.F, h.G
+    road = LineString([(8.4, -2.0), (8.4, 30.0), (8.1, 44.0), (8.6, 66.0)])
+    w.fields.append((F.shape(shapely.union_all([rect(-14.5, -1.0, -6.3, 82.0), rect(-6.3, G + 7.0, 7.2, 82.0), rect(9.7, -1.0, 14.5, 82.0), rect(6.2, -1.0, 7.3, 82.0)])), F.yaw, 'gold'))
+    w.taken.append(F.shape(road.buffer(1.0, cap_style='flat')))
+    tree = F(-1.4, G + 10.4)
+    w.pads.append((tree[0], tree[1], 2.6, 0.9))
+    w.taken.append(Point(tree[0], tree[1]).buffer(3.0))
+    ground_ = lambda q: float(w.height(q[0], q[1]))
 
     def make():
-        zc = F.o[2] - 0.85
-        E1 = 15.0 + max(0.0, F.shape(LineString([(15, C0 + 1.7), (40, C0 + 1.7)])).intersection(LAND).length) + 0.4
-        water = F.shape(rect(-15.0, C0 + 0.12, E1, C1 - 0.02))
-        w.add(rig.pool(water, zc, '#4f9a94', 0.5, 0.8, flow=0.35))
-        # 水圳的兩岸
-        for v, s in ((C0 + 0.12, -1), (C1 - 0.02, 1)):
-            p = np.array([F(u, v) for u in np.linspace(-15, E1, 34)])
-            g = surface(np.stack([p + Z * (zc - F.o[2] - 0.5), p + Z * -0.12], 1), 'cobble', tint=V(1.5, 1.45, 1.35))
-            if (g.n @ F.way(0, -s)).mean() < 0:
-                g.f, g.n = g.f[:, ::-1], -g.n
-            w.add(g.on_vertices())
-            q = np.array([F(u, v) for u in np.linspace(-15, E1, 34)]) + Z * -0.06
-            w.add(m.up_side(surface(np.stack([q - F.way(0, 0.02), q + F.way(0, 0.34 * s)], 1), 'cobble', tint=V(1.7, 1.65, 1.5))).on_vertices())
-        u = np.linspace(-4.3, 4.3, 24)
-        top = -0.10 * smooth(0, 1, (np.abs(u) - 1.8) / 2.4) - 0.004
-        g = surface(np.array([[F(a, C1 + 0.195, e), F(a, C1 + 0.195, -0.6)] for a, e in zip(u, top)]), 'cobble', tint=V(1.6, 1.55, 1.42))
-        if (g.n @ F.way(0, -1)).mean() < 0:
-            g.f, g.n = g.f[:, ::-1], -g.n
-        w.add(g.on_vertices())
-        q = F(-0.6, 92.4)
-        z = float(w.height(q[0], q[1]))
-        w.add(m.big_tree().put((q[0], q[1], z)))
-        w.taken.append(Point(q[0], q[1]).buffer(3.0))
-        for i, (u, v, z0, up, c, s) in enumerate(((-15, 22, 8.5, 2.2, RED, 1.5), (17, 44, 10.5, 2.6, '#f3b62b', 1.7), (-19, 58, 12.0, 2.0, '#2f7d4f', 1.4), (19, 70, 9.0, 2.4, '#2f6fa8', 1.35), (12, 12, 12.5, 1.8, '#e2622a', 1.2))):
+        put = lambda part, u, v, a=0.0, dz=0.0: (lambda q: w.add(part.put((q[0], q[1], ground_(q) + dz), F.yaw + a)))(F(u, v))
+        # 伯朗大道
+        pave(w, F.shape(road.buffer(0.85, cap_style='flat')), ROAD, 'clay', 0.05, 0.5)
+        for e in (-1, 1):
+            pave(w, F.shape(road.parallel_offset(0.78, 'left' if e < 0 else 'right').buffer(0.045, cap_style='flat')), WHITE, 'gloss', 0.062, 0.4)
+        put(m.highway(['伯朗大道', '前方連續起伏'], 2.4, '#7a4f2a', arrow=False), 6.6, 4.6, -0.35)
+        w.add(m.big_tree().put((tree[0], tree[1], ground_(tree))))
+        put(m.tea_stand(), 2.0, G + 8.4, 0.0, 0.02)
+        for i, (u, v, a) in enumerate(((-7.2, 9.5, 1.2), (-7.0, 21.0, 1.7), (6.75, 15.5, -1.4), (6.8, 26.0, -1.7))):
+            put(m.scarecrow(i), u, v, a, 0.30)
+        put(m.tractor(), 8.4, 20.5, -np.pi / 2, 0.06)
+        for i, (u, v) in enumerate(((-7.6, 31.8), (-8.7, 33.2), (-6.9, 34.4), (-8.3, 35.4), (6.9, 32.6), (7.1, 34.6))):
+            put(m.straw(i), u, v, i, 0.0)
+        for i, (u, v, a) in enumerate(((-6.35, 14.2, 0.4), (-6.5, 16.0, 2.4), (6.2, 8.4, 3.0), (6.4, 21.2, 0.9), (-3.6, G + 6.9, 1.2), (4.3, G + 6.6, 2.2))):
+            put(m.egret(i), u, v, a, 0.02)
+        for i, (u, v, z0, up, c, s) in enumerate(((-15, 34, 8.0, 2.2, RED, 1.5), (15, 52, 9.5, 2.6, '#f3b62b', 1.7), (-11, 60, 12.0, 2.0, '#2f7d4f', 1.4), (4, 74, 9.0, 2.4, '#2f6fa8', 1.35), (18, 26, 12.5, 1.8, '#e2622a', 1.2))):
             o = F(u, v, z0)
             show_only(h, toys_models.balloon(c, s, i).put(o, i), o, [o - Z * 3.5 * s], kind='slide', **{'from': (0, 0, 0)}, to=(0.8 * np.cos(i), 0.8 * np.sin(i), up), period=19.0 + 3 * i, phase=0.23 * i)
-        for i, (u, v, e) in enumerate(((5.4, 20.0, 1), (-5.3, 49.0, -1), (5.3, 61.0, 1), (-5.4, 11.0, -1))):
-            o = F(u, v)
-            w.add(m.scarecrow(i).put((o[0], o[1], float(w.height(o[0], o[1])) + 0.05), F.yaw + e * 1.4))
-        o = F(-5.6, 28.0)
-        w.add(m.tractor().put((o[0], o[1], float(w.height(o[0], o[1])) + 0.05), F.yaw + np.pi / 2))
-        w.taken.append(Point(o[0], o[1]).buffer(1.0))
-        q = F(-5.5, 8.5)
-        w.add(m.highway(['伯朗大道', '前方連續起伏'], 2.4, '#7a4f2a', arrow=False).put((q[0], q[1], float(w.height(q[0], q[1]))), F.yaw + 0.25))
+        # 墾丁：燈塔、船帆石、風浪板
+        q = V(-10.5, -139.5)
+        z = max(ground_(q), 0.7)
+        w.add(m.lighthouse(6.4).put((q[0], q[1], z), F.yaw), m.rampart(2.9, 0.85, (-0.5, 0.5)).put((q[0], q[1], z), F.yaw))
+        w.taken.append(Point(q[0], q[1]).buffer(3.4))
+        for x, y, k, a in ((-27.0, -121.0, 1.0, 0.6), (-31.5, -124.5, 0.45, 2.1)):
+            w.add(m.sail_rock(5 if k == 1 else 9).scale(k).put((x, y, 0.0), a))
+        for i, (x, y, c) in enumerate(((-30, -112, RED), (-35, -116, YELLOW), (-27, -131, TEAL), (4, -128, '#e2622a'))):
+            if shore(np.array([x]), np.array([y]))[0] < -1.2:
+                shuttle(h, m.sailboard(c, i).put((x, y, 0.02), 0.6 * i), (x, y, 0.02), (x + 2.4 * np.cos(i), y + 2.4 * np.sin(i), 0.02), 17.0 + 2 * i, 0.02, 0.2 * i, [(x, y, 1.6)])
+        q = V(-14.5, -131.0)
+        if shore(np.array([q[0]]), np.array([q[1]]))[0] > 0.8:
+            w.add(m.highway(['鵝鑾鼻', '台灣最南點'], 2.2, '#2a5f98', arrow=False).put((q[0], q[1], max(ground_(q), 0.3)), 0.3))
     w.later.append(make)
 
 
+def waterfall(w, o, x, n, z0, z1, wide=0.9):
+    """從 `o` 往 `n` 的方向掉下去的瀑布：`z0` 上面、`z1` 水面，加上水花和聲音"""
+    o, k_ = V(o[0], o[1], 0), wide / 0.92
+    t, side = np.linspace(0, 1, 18), np.linspace(-1, 1, 33)
+    wave = kit.N0(np.stack([np.tile(side * 3.0, 18), np.repeat(t * 1.4, 33), np.full(18 * 33, 5.0)], -1), 1.0, 2).reshape(18, 33)
+    c = o + n * 0.95 + Z * z1
+    fall = np.array([[o + x * u * (0.50 + 0.42 * k) * k_ + n * (0.75 * np.sqrt(k) + 0.16 * (1 - u * u) + 0.14 * wave[i, j] * k) + Z * (z0 - (z0 - z1) * k * (0.35 + 0.65 * k)) for j, u in enumerate(side)] for i, k in enumerate(t)])
+    g = surface(fall, 'water', tint=hexa('#a9d3cf'))
+    if (g.n @ n).mean() < 0:
+        g.f, g.n = g.f[:, ::-1], -g.n
+    g.uv = np.tile(rig.stream(n), (len(g.p), 1))
+    strand = np.clip(0.5 + 0.9 * kit.N0(np.stack([np.tile(side, 18) * 6.0, np.repeat(t, 33) * 1.1, np.zeros(18 * 33)], -1), 1.0, 3), 0, 1)
+    g.mix = np.clip((0.18 + 0.55 * np.repeat(smooth(0.0, 0.9, t), 33)) * (0.35 + 1.1 * strand), 0, 0.95)
+    g.sway[:] = 1.0
+    w.add(g.on_vertices())
+    # 落到水面：一圈往外散的泡沫
+    p, f, d = rig.sheet(Point(c[0], c[1]).buffer(1.3 * k_), 0.0, 0.25)
+    p[:, 2] = z1 + np.interp(d, [0, 0.35], [-0.04, 0.02])
+    g = kit.Part(p, f, np.tile(Z, (len(p), 1)), rig.stream(p[:, :2] - c[:2] + 1e-6), 'water', hexa('#7fb8b4'), mix=0.95 * smooth(0.0, 0.85, d))
+    g.sway[:] = 0.8
+    w.add(g.on_vertices())
+    rig.puff(w, c + Z * 0.1, 'Star', tuple(n * 0.5 + Z * 1.4), (0.7, 0.4, 0.1), 0.8, 0.09, 0.8, ('#eaf8f6',), 0.9, 0.5, 5.0, 9)
+    rig.puff(w, c + Z * 0.5, 'Smoke', (0, 0, 0.35), (0.6, 0.4, 0.1), 0.25, 0.5, 1.6, ('#eef8f8',), 1.0, 0.25, 0.0, 9)
+    w.marks.append(dict(kind='stream', at=c + Z * 0.8, size=4.5))
+
+
 def town8(w, h):
-    """太魯閣：大理石峽谷、立霧溪、長春祠的瀑布、岩洞、清水斷崖"""
-    F, E = h.F, h.E
-    river = LineString([(70, 36.5), (62, 38.0), (55, 40.5), (47, 40.6), (40, 42.5), (34, 46.0)])
-    h.river = river
-    w.carve.append((river.buffer(2.7, cap_style='flat'), -0.45))
-    w.clear.append(river.buffer(3.6))
-    al = Along(h.bend)
+    """太魯閣：立霧溪切出來的峽谷、長春祠的瀑布、大理石峭壁，還有丟石頭的獼猴"""
+    F, HALF, fall = h.F, h.half, h.fall
+    J0, J1, D, E = h.J
+    X, G = h.X, h.G
+    at = lambda u, v, up=0.0: F(u, v, float(fall(v)) + up)
+    RIVER = 3.4
+    gorge = h.gorge
+    river = F.shape(gorge.buffer(2.2))
+    w.carve.append((F.shape(gorge.buffer(1.75)), RIVER - 0.7))
+    w.shores.append((river, RIVER))
+    w.lakes.append((river, RIVER))
+    w.paths.append((river.buffer(0.2).difference(river.buffer(-0.8)), 1.0))
+    w.clear += [F.shape(gorge.buffer(3.2)), F.shape(rect(-HALF - 2.6, J1 - 0.6, HALF + 2.6, G - 4.0)), F.shape(rect(-3.4, -4.0, 3.4, J0))]
+    w.clear.append(F.shape(rect(4.5, 9.5, 13.0, 17.0)))
+    w.sky.append(F.shape(rect(-7.5, -5.0, 7.5, G + 6)))
+    ground_ = lambda q: float(w.height(q[0], q[1]))
 
     def make():
-        shape = river.buffer(3.0, cap_style='flat').intersection(LAND.buffer(0.4))
-        g = rig.pool(shape, 0.0, '#7fb8b4', 0.45, 0.7, flow=0.6, foam=0.6)
-        beach = LAND.buffer(0.4)
-        level = lambda far: np.interp(far, [0, 1.2, 4, 14], [-0.03, 0.012, 0.07, 0.55])          # 離海邊越遠，溪水越高；最外面沉到海面下，才看不到邊
-        coast = beach.boundary.distance(shapely.points(g.p[:, :2]))
-        g.p[:, 2] = level(coast)
-        # 出海口的顏色慢慢換成海水的，接起來才沒有一條線
-        deep, k = np.maximum(-w.height(g.p[:, 0], g.p[:, 1]), 0), smooth(1.0, 10.0, coast)
-        sea = np.stack([np.interp(deep, [q for q, _ in rig.SEA], [hexa(c)[i] for _, c in rig.SEA]) for i in range(3)], -1)
-        g.tint = sea * (1 - k[:, None]) + g.tint * k[:, None]
-        g.mix = (1 - smooth(0.0, 0.42, deep)) * (1 - k) + g.mix * k
-        g.sway = g.sway * k
-        w.add(g)
-        # 被水沖下來的大石頭
+        w.add(rig.pool(river.buffer(0.7), RIVER, '#79b6b0', 1.2, 0.7, flow=0.7, foam=0.8))
         rng = np.random.default_rng(8)
-        mouth = min(river.project(Point(q)) for q in river.intersection(beach).coords)
-        for i in range(10):
-            q = river.interpolate(mouth + rng.uniform(-0.8, 4.5))
-            x, y, s = q.x + rng.uniform(-0.5, 0.5), q.y + (-1, 1)[i % 2] * rng.uniform(1.2, 3.0), rng.uniform(0.25, 0.7)
-            w.add(kit.rock((s * 1.3, s, s * 0.9), 40 + i, tint=V(2.2, 2.15, 2.1), snow=0).put((x, y, 0.05 - s * 0.12), rng.uniform(0, 6.3)))
-        w.lakes.append((shape, 0.55))
-        ground_ = lambda x, y: float(w.height(x, y))
+        for i in range(9):
+            q = gorge.interpolate(rng.uniform(0.1, 0.9), True)
+            o, s_ = F(q.x + rng.uniform(-0.4, 0.4), q.y + (-1, 1)[i % 2] * rng.uniform(0.9, 1.7)), rng.uniform(0.3, 0.75)
+            w.add(m.veined(kit.rock((s_ * 1.3, s_, s_ * 0.9), 40 + i, tint=V(2.2, 2.15, 2.1), snow=0), i, False).put((o[0], o[1], RIVER + 0.05 - s_ * 0.12), rng.uniform(0, 6.3)))
         # 峽谷兩岸的岩壁
-        crags = [(39.6, 35.2, 2.6, 1.9, 6.0, 0.3), (39.4, 48.4, 2.8, 2.0, 7.0, -0.2), (52.6, 34.0, 2.1, 1.7, 3.8, 0.4), (55.6, 46.0, 2.0, 2.0, 4.6, 0.1), (35.4, 39.4, 2.4, 2.4, 8.0, 0.5), (41.5, 54.4, 2.6, 2.6, 6.6, 0.9),
-                 (44.8, 61.8, 2.6, 2.4, 6.8, 0.2), (49.5, 65.6, 2.4, 2.2, 6.4, 0.6), (51.6, 70.6, 2.0, 2.4, 6.0, 0.1), (52.4, 78.6, 2.2, 2.6, 6.6, 0.0), (54.6, 85.6, 2.0, 2.2, 5.2, 0.4), (58.8, 54.4, 1.6, 1.8, 3.2, 0.7), (37.0, 40.7, 1.7, 1.3, 4.2, 0.6), (38.5, 39.8, 1.3, 1.1, 2.6, 0.2), (42.2, 38.6, 1.5, 1.0, 2.2, 0.1),
-                 (44.6, 37.95, 1.4, 0.9, 2.0, 0.05), (46.7, 37.85, 1.4, 0.95, 2.1, -0.15), (48.8, 37.8, 1.4, 0.9, 2.0, 0.15)]
-        for i, (x, y, a, b, q, yaw) in enumerate(crags):
-            foot = Point(x, y).buffer(max(a, b) * 1.08)
-            if w.lanes.distance(foot) < 0.25:
-                k = max(0.0, (w.lanes.distance(Point(x, y)) - 0.3) / (max(a, b) * 1.08))
-                if k < 0.45:
-                    continue
-                a, b = a * min(k, 1), b * min(k, 1)
-            z = ground_(x, y)
-            w.add(m.marble((a, b, max(q, 2.0)), i + 1).put((x, y, z - 0.3), yaw))
-            w.taken.append(Point(x, y).buffer(max(a, b)))
-        # 岩洞
-        s = al.long * 0.42
-        o, d = al(0, s), al.way(s)
-        w.add(m.frame_arch(2.25, 2.7, 1.9, 2).put((o[0], o[1], o[2] - 0.05), turn_to((0, 0), d)))
-        w.taken.append(Point(o[0], o[1]).buffer(4.0))
+        for i, (u, v, a, c, up, yaw) in enumerate(((-6.9, 5.2, 1.6, 2.0, -0.6, 0.2), (-10.6, 5.0, 2.2, 1.8, 0.8, -0.1), (-7.4, 12.2, 1.9, 1.9, -0.4, 0.1), (-11.4, 11.8, 2.2, 2.0, 1.6, 0.3), (5.6, 5.2, 1.7, 1.9, -0.3, 0.1), (9.4, 4.0, 2.2, 1.9, 1.2, 0.2), (13.0, 8.2, 2.2, 2.6, 2.4, 0.0), (-15.4, 9.6, 2.0, 2.6, 1.0, 0.1), (0.0, 12.9, 4.1, 0.9, -1.95, 0.0))):
+            o = F(u, v)
+            z = RIVER - 0.4
+            w.add(m.marble((a, c, F.o[2] + up - z), i + 1).put((o[0], o[1], z), F.yaw + yaw))
+            w.taken.append(Point(o[0], o[1]).buffer(max(a, c) * 0.9))
         # 長春祠和瀑布
-        q = V(37.6, 44.6)
-        z = 4.0
-        yaw = turn_to(q, (46, 41)) + np.pi
-        w.add(m.marble((3.0, 1.9, 4.6), 31).put((36.2, 45.8, -0.4), yaw))
-        w.add(m.shrine().scale(0.95).put((37.3, 45.0, z), yaw))
-        x = V(np.cos(yaw), np.sin(yaw), 0)
-        n = V(np.sin(yaw), -np.cos(yaw), 0)
-        o = V(37.3, 45.0, 0) + n * 1.35 + x * 0.3
-        t, side = np.linspace(0, 1, 18), np.linspace(-1, 1, 33)
-        wave = kit.N0(np.stack([np.tile(side * 3.0, 18), np.repeat(t * 1.4, 33), np.full(18 * 33, 5.0)], -1), 1.0, 2).reshape(18, 33)
-        c = o + n * 0.95
-        c[2] = level(beach.boundary.distance(Point(c[0], c[1])))
-        fall = np.array([[o + x * u * (0.50 + 0.42 * k) + n * (0.75 * np.sqrt(k) + 0.16 * (1 - u * u) + 0.14 * wave[i, j] * k) + Z * (z - 0.35 - (z - 0.30 - c[2]) * k * (0.35 + 0.65 * k)) for j, u in enumerate(side)] for i, k in enumerate(t)])
-        g = surface(fall, 'water', tint=hexa('#a9d3cf'))
-        if (g.n @ n).mean() < 0:
-            g.f, g.n = g.f[:, ::-1], -g.n
-        g.uv = np.tile(rig.stream(n), (len(g.p), 1))
-        strand = np.clip(0.5 + 0.9 * kit.N0(np.stack([np.tile(side, 18) * 6.0, np.repeat(t, 33) * 1.1, np.zeros(18 * 33)], -1), 1.0, 3), 0, 1)
-        g.mix = np.clip((0.18 + 0.55 * np.repeat(smooth(0.0, 0.9, t), 33)) * (0.35 + 1.1 * strand), 0, 0.95)
-        g.sway[:] = 1.0
-        w.add(g.on_vertices())
-        # 落到水面：一圈往外散的泡沫
-        p, f, d = rig.sheet(Point(c[0], c[1]).buffer(1.3), 0.0, 0.25)
-        p[:, 2] = level(beach.boundary.distance(shapely.points(p[:, :2]))) + np.interp(d, [0, 0.35], [-0.04, 0.02])          # 貼著斜斜的水面，邊緣沉下去
-        g = kit.Part(p, f, np.tile(Z, (len(p), 1)), rig.stream(p[:, :2] - c[:2] + 1e-6), 'water', hexa('#7fb8b4'), mix=0.95 * smooth(0.0, 0.85, d))
-        g.sway[:] = 0.8
-        w.add(g.on_vertices())
-        rig.puff(w, c + Z * 0.1, 'Star', tuple(n * 0.5 + Z * 1.4), (0.7, 0.4, 0.1), 0.8, 0.09, 0.8, ('#eaf8f6',), 0.9, 0.5, 5.0, 9)
-        rig.puff(w, o + n * 0.8 + Z * 0.7, 'Smoke', (0, 0, 0.35), (0.6, 0.4, 0.1), 0.25, 0.5, 1.6, ('#eef8f8',), 1.0, 0.25, 0.0, 9)
-        w.marks.append(dict(kind='stream', at=o + n * 0.8 + Z * 0.8, size=4.5))
-        # 路牌
-        q = F(3.3, 6.0)
-        w.add(m.highway(['太魯閣', '注意落石'], 2.2, '#7a4f2a', arrow=False).put((q[0], q[1], ground_(q[0], q[1])), F.yaw - 0.3))
+        o = F(8.3, 13.0)
+        top = F.o[2] - 0.15
+        w.add(m.marble((3.1, 2.4, top - RIVER - 0.3), 31).put((o[0], o[1], RIVER), F.yaw))
+        w.add(m.shrine().scale(1.05).put((o[0], o[1], top), F.yaw + 0.25))
+        x, n = F.way(1, 0), F.way(0, -1)
+        c = F(7.7, 11.35)
+        waterfall(w, c, x, n, top - 0.55, RIVER + 0.02, 1.15)
+        # 球道兩旁的岩壁：靠球的那一面是平的，外面高低起伏
+        for e in (-1, 1):
+            vs = np.concatenate([[D - 0.55], np.arange(D, X + 2.3, 0.55), [X + 2.45]])
+            line = []
+            for i, v in enumerate(vs):
+                z = float(fall(min(v, X)))
+                tall = np.interp(v, [D - 0.55, D + 0.3, E - 1.0, X + 0.4, X + 2.45], [1.3, 2.62, 2.62, 1.95, 1.25])
+                q = F(e * (HALF + 2.3), v)
+                line.append((F(e * HALF, v, z), F.way(e, 0), F.o[2] + z + tall, min(ground_(q), F.o[2] + z + 0.6)))
+            w.add(m.crag(line, 3 + e))
+        w.marks.append(dict(kind='rocks', at=at(0, (D + E) / 2, 0.6), size=5.0))
+        # 大理石樁：每一根是一個音
+        scale_ = (0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26)
+        for i, (c, n, k) in enumerate(h.pegs):
+            x = unit(np.cross(F.way(0, 1), n))
+            R = np.stack([x, np.cross(n, x), n], 1)
+            g = m.peg(k)
+            g.p, g.n = g.p @ R.T + c, g.n @ R.T
+            w.add(g)
+            w.marks.append(dict(kind='note', at=c + n * 0.35, size=scale_[max(0, 7 - k) + i % 4] - 5, reach=1.0))
+        # 五格
+        w5 = 2 * HALF / 5
+        low = float(fall(X))
+        for k in range(1, 5):
+            u = -HALF + k * w5
+            q = [(E - 1.35, 0.72), (E - 1.02, 0.66), (X, 0.62), (X, -0.3), (E - 1.35, -0.3)]
+            g = kit.plate(Polygon(q), -0.09, 0.09, 'clay', coat('#ece8de', 'clay')).turn(np.pi / 2)          # 平面從 x-z 轉成 y-z
+            w.add(join([g.put((u, 0, low)), box((u - 0.10, E - 1.30, low + 0.62), (u + 0.10, X, low + 0.68), 'gloss', coat('#e0a83a', 'gloss'), 0.015)]).put(F(0, 0), F.yaw).on_vertices())
+        # 落石攔截網
+        N, z0, z1 = h.net
+        for u0, u1 in ((-HALF, 0.0), (0.0, HALF)):
+            w.add(m.net(F(u0, N, z0), F(u1, N, z0), z1 - z0, 0.26, '#9aa3a8', 0.011, 0.06))
+        for z in (z0, z1):
+            w.add(m.rod(F(-HALF - 0.3, N, z), F(HALF + 0.3, N, z), 0.022, '#7f878c', 'gloss').on_vertices())
+        for e in (-1, 1):
+            w.add(m.rod(F(e * (HALF + 0.12), N, float(fall(N)) - 0.4), F(e * (HALF + 0.12), N, z1 + 0.25), 0.075, '#c8432f', 'gloss', 12).on_vertices(), m.rod(F(e * (HALF + 0.12), N, z1 + 0.2), F(e * (HALF + 1.5), N - 2.2, -0.95), 0.016, '#7f878c', 'gloss').on_vertices())
+        # 路牌、安全帽
+        q = F(-4.9, 13.0)
+        w.add(m.warn_sign().put((q[0], q[1], max(ground_(q), F.o[2] - 1.0)), F.yaw - 0.05))
+        q = F(3.0, 4.6)
+        w.add(m.helmets().put((q[0], q[1], ground_(q)), F.yaw - 0.35))
+        q = F(-5.6, 16.6)
+        w.add(m.highway(['太魯閣'], 1.9, '#7a4f2a', arrow=False, post=1.5).put((q[0], q[1], ground_(q)), F.yaw + 0.05))
+        # 獼猴：石頭就是牠們丟的
+        for u, v, up, a, k in ((HALF + 0.75, D + 2.6, 2.72, 1.1, 1), (-HALF - 0.8, D + 5.0, 2.70, -0.9, 0), (HALF + 0.8, E - 2.0, 2.62, 1.3, 0), (-HALF - 0.7, D + 0.9, 2.62, -0.5, 1)):
+            w.add(m.monkey(k).put(at(u, v, up - 0.05), F.yaw + a))
+        # 清水斷崖
+        for i, (u, v, a, c, q_, yaw) in enumerate(((-12.0, 30.0, 2.6, 2.2, 6.0, 0.2), (-15.5, 26.0, 2.6, 2.4, 8.0, 0.4), (11.5, 27.0, 2.4, 2.2, 6.5, 0.1), (13.0, 32.0, 2.4, 2.0, 5.0, 0.3))):
+            o = F(u, v)
+            if w.lanes.distance(Point(o[0], o[1])) > max(a, c) + 0.6 and built(w, Point(o[0], o[1]).buffer(max(a, c) * 0.8)):
+                w.add(m.marble((a, c, q_), 20 + i).put((o[0], o[1], max(ground_(o), 0) - 0.4), F.yaw + yaw))
+                w.taken.append(Point(o[0], o[1]).buffer(max(a, c)))
     w.later.append(make)
 
 
 def town9(w, h):
-    """雪隧：鋼拱、壁燈、洞口、出口的路牌；底下是台北的屋頂，終點在 101 前面的廣場"""
-    F, E = h.F, h.E
-    al = Along(h.tube)
+    """區間測速：門架上的 LED 看板、警車、雪隧；右邊是看得到龜山島的濱海公路，終點在台北街頭"""
+    F, W, G = h.F, h.W, h.G
+    a, b, c, d = h.roads
+    P, Q, turn, long = h.gate
+    tube_ = Along(b)
+    w.clear.append(F.shape(rect(-5.0, -4.0, 5.0, 16.0)))
+    w.sky.append(F.shape(rect(-3.0, -5.0, 3.0, 15.0)))
+    w.sights.append(F.shape(Polygon([(-0.5, -2.0), (0.5, -2.0), (6.4, 11.6), (2.6, 11.6)]).buffer(1.3)))          # 開球的時候看得到右邊那塊路牌
+    ground_ = lambda q: float(w.height(q[0], q[1]))
 
     def make():
-        a, b = al.long * 0.175, al.long * 0.895
-        n = int((b - a) / 2.3)
-        for i, s in enumerate(np.linspace(a, b, n + 1)):
-            o, d = al(0, s), al.way(s)
-            w.add(m.rib(2.05, 2.95).put((o[0], o[1], o[2] - 0.02), turn_to((0, 0), d)))
-        for s, back, word in ((a - 0.9, 0, '雪山隧道'), (b + 0.9, 1, '雪山隧道')):
-            o, d = al(0, s), al.way(s)
-            w.add(m.portal(word, 2.15, 3.0, 4.0, 4.3).put((o[0], o[1], o[2] - 0.02), turn_to((0, 0), d) + (np.pi if back else 0)))
+        lines(h, a, ends=(0.2, 0.0), mid=WHITE)
+        lines(h, d, ends=(0.4, 0.2))
+        w.add(m.gantry().put(F(0, h.sense), F.yaw))
+        w.marks.append(dict(kind='led', at=F(0, h.sense - 0.262, 2.78), face=F.way(0, -1), size=2.5, hole=8))
+        for u, v, k in ((2.75, 2.7, -0.18),):
+            q = F(u, v)
+            w.add(m.limits().put((q[0], q[1], F.o[2] - 0.05), F.yaw + k))
+        # 感應線：路面上兩條白色的粗線
+        face = piece_of(h, a)
+        h.show.append(stencil(face, F.shape(shapely.union_all([rect(-W + 0.1, h.sense - 0.16, W - 0.1, h.sense - 0.06), rect(-W + 0.1, h.sense + 0.06, W - 0.1, h.sense + 0.16)])), YELLOW, 'gloss', 0.007))
+        # 柵欄的機箱、警車和警察
+        w.add(m.boom_box().put(F(*P), turn))
+        q = F(-3.3, 9.0)
+        w.add(m.police().put((q[0], q[1], ground_(q) + 0.02), F.yaw - np.pi / 2 + 0.35), m.officer().put((*F(-2.55, 7.7)[:2], ground_(F(-2.55, 7.7))), F.yaw + 0.55))
+        w.taken.append(Point(q[0], q[1]).buffer(1.2))
+        # 雪隧
+        n = int(tube_.long / 2.2)
+        for s_ in np.linspace(1.4, tube_.long - 1.4, n):
+            o, t = tube_(0, s_), tube_.way(s_)
+            w.add(m.rib(2.05, 2.95).put((o[0], o[1], o[2] - 0.02), turn_to((0, 0), t)))
+        for s_, back in ((0.55, 0), (tube_.long - 0.55, 1)):
+            o, t = tube_(0, s_), tube_.way(s_)
+            w.add(m.portal('雪山隧道', 2.15, 3.0, 4.0, 4.3).put((o[0], o[1], o[2] - 0.02), turn_to((0, 0), t) + (np.pi if back else 0)))
             w.taken.append(Point(o[0], o[1]).buffer(4.4))
-        # 隧道裡抽風機的聲音
-        w.marks += [dict(kind='motor', at=al(0, al.long * f) + Z * 1.6, size=4.0) for f in (0.27, 0.50, 0.73)]
-        # 兩側的線燈
-        for e in (-1, 1):
-            p = np.array([al(e * 1.68, s) + Z * 1.55 for s in np.linspace(a, b, 60)])
-            w.add(tube(p, 0.035, 5, 'glow', hexa('#ffcf8a') * 1.6, caps=None).on_vertices())
-        q = F(-3.6, 3.6)
-        w.add(m.highway(['台北 58', '宜蘭 0'], 2.3, shield='5').put((q[0], q[1], float(w.height(q[0], q[1]))), F.yaw + 0.2))
-        q = E(-3.4, -0.2)
-        w.add(m.highway(['台北', '前方飛行 800 公尺'], 3.2, arrow=True).put((q[0], q[1], float(w.height(q[0], q[1]))), E.yaw + 0.15))
-        # 飛過去的屋頂：矮房子
-        for i, (u, v, L, D, k) in enumerate(((-1.5, 6.4, 2.3, 1.5, 1), (1.6, 6.5, 2.4, 1.6, 2), (-4.6, 6.2, 2.4, 1.6, 2), (4.9, 6.6, 2.4, 1.7, 2), (-7.0, 10.0, 2.2, 1.8, 3), (7.4, 10.6, 2.2, 1.8, 3))):
-            q = E(u, v)
-            block(w, q[0], q[1], E.yaw, L, D, k, 90 + i, keep=0.9 if u > 0 else 0.35, signed=False, roof='shed' if k < 3 else None)
+        w.marks.append(dict(kind='motor', at=tube_(0, tube_.long * 0.5) + Z * 1.6, size=4.0))
+        # 路牌
+        q = F(3.0, 11.0)
+        w.add(m.highway(['濱海公路', '超速、龜速走這邊'], 2.7, arrow=False, post=1.7, deep=1.8).put((q[0] + 1.95 * F.way(1, 0)[0], q[1] + 1.95 * F.way(1, 0)[1], F.o[2] - 0.1), F.yaw - 0.25))
+        q = F(-2.75, 13.6)
+        w.add(m.highway(['台北'], 1.7, shield='5', arrow=False, post=2.0).put((q[0], q[1], ground_(q)), F.yaw + 0.1))
+        q = F(-5.4, G - 1.2)
+        if w.lanes.distance(Point(q[0], q[1])) > 0.35:
+            w.add(m.highway(['歡迎光臨台北'], 2.6, arrow=False, post=1.9).put((q[0], q[1], ground_(q)), F.yaw + 0.3))
+        # 濱海公路旁的消波塊、釣魚的人看的燈
+        rng = np.random.default_rng(19)
+        for i in range(26):
+            q = V(66.6 + 0.5 * np.sin(i), 98.5 + i * 0.42, 0) + V(*rng.uniform(-0.8, 0.8, 2), 0)
+            if w.lanes.distance(Point(q[0], q[1])) > 0.9 and shore(np.array([q[0]]), np.array([q[1]]))[0] < 1.6:
+                w.add(m.tetrapod(0.42, i).put((q[0], q[1], max(ground_(q), -0.4) + 0.1), rng.uniform(0, 6)))
         # 進洞撒彩帶
         w.marks.append(dict(kind='party', at=h.cup + Z * 0.4, hole=8, size=1.6))
         for i, t in enumerate(np.linspace(0, 2 * np.pi, 9)[:-1]):
-            q = E(6.6 * np.cos(t), 17.4 + 7.0 * np.sin(t))
+            q = F(6.0 * np.cos(t), G + 6.0 * np.sin(t))
             if built(w, Point(q[0], q[1]).buffer(0.3)) and w.lanes.distance(Point(q[0], q[1])) > 0.7:
-                w.add(m.lamp_(2.3, 0.6).put((q[0], q[1], float(w.height(q[0], q[1]))), turn_to(q, E(0, 17.4)) + np.pi))
-        for i, (u, v) in enumerate(((-6.6, 14), (6.9, 15), (-6.5, 21), (6.4, 22))):
-            q = E(u, v)
-            if built(w, Point(q[0], q[1]).buffer(0.8)):
-                w.planted.append(('oak0', q[0], q[1], 0.7 * i, 0.55))
+                w.add(m.lamp_(2.3, 0.6).put((q[0], q[1], ground_(q)), turn_to(q, F(0, G)) + np.pi))
     w.later.append(make)
 
 
@@ -1560,8 +1887,8 @@ def forest(w):
     n.append(grow(5000, 34, 1.5, 0.35, 3.0, lambda g, r, z: f'palm{r.integers(2)}', near=(1.2, 14), box=(-60, -146, 6, -76)))
     n.append(grow(5000, 14, 1.5, 0.35, 2.6, lambda g, r, z: f'palm{r.integers(2)}', near=(1.4, 14), box=(14, -76, 60, 30)))
     n.append(grow(9000, 200, 0.7, 0.8, 14, lambda g, r, z: ('bush0', 'bush1', 'azalea')[r.choice(3, p=(0.45, 0.40, 0.15))], -0.35, near=(0.75, 5), scale=(0.6, 1.3), sink=0.02, steep=1.3))
-    back = rig.behind_tees(w)
-    w.trees = [t for t in trees + [[k, x, y, float(w.height(x, y)) - 0.1, a, s] for k, x, y, a, s in w.planted] if not back.contains(Point(t[1], t[2]))]
+    back, seen = rig.behind_tees(w), shapely.union_all(w.sights)
+    w.trees = [t for t in trees + [[k, x, y, float(w.height(x, y)) - 0.1, a, s] for k, x, y, a, s in w.planted] if not back.contains(Point(t[1], t[2])) and (t[0].startswith(('bush', 'azalea')) or not seen.contains(Point(t[1], t[2])))]
     log_('樹', n)
     # 山上連成一片的樹林：六角形的格子，每一格一叢
     s = 1.24
@@ -1713,13 +2040,13 @@ def build(pick=None, bare_only=False):
     w.shore, w.sea, w.ground_layers, w.cling = (0.30, 0.75), 0.0, ('cliff', 'sand'), 0.80
     w.bank = (3.4, 1.0, 1.1)
     w.tune = dict(glow=2.2, tree=True, cover=(0.62, 0.86, 0.34))
-    w.lamps, w.clear, w.planted, w.lakes = [], [], [], []
-    w.streets, w.taken, w.sky, w.fields = [], [], [], [(Polygon(q), a, 'mix') for q, a in FARMS]
+    w.lamps, w.clear, w.planted, w.lakes, w.herd = [], [], [], [], []
+    w.streets, w.taken, w.sky, w.sights, w.fields = [], [], [], [], [(Polygon(q), a, 'mix') for q, a in FARMS]
     w.styles.update(
-        kerb=kerb, bridge=functools.partial(parapet, high=0.40, color='#d9d6cc'), log=functools.partial(curbs.timber, high=0.26, thick=0.20, skirt=0.26, snow=0, base='#b08a62'), stone=functools.partial(curbs.stone, high=0.28, thick=0.34, snow=0, lo=0.4, hi=0.9, tint=V(1.7, 1.55, 1.25), cap=None),
+        gold=functools.partial(lip, color='#f0b93a', snug=0.45), temple=functools.partial(parapet, high=0.42, thick=0.26, color='#b5432e'), fence=functools.partial(curbs.timber, high=0.30, thick=0.16, skirt=0.26, snow=0, base='#c8a67c'), table=functools.partial(swept, high=0.30, thick=0.42, skirt=0.5, color='#8a5a3c', layer='wood'), kerb=kerb, bridge=functools.partial(parapet, high=0.40, color='#d9d6cc'), arch=functools.partial(swept, high=0.40, thick=0.2, skirt=0.62, color='#b8664c', layer='brick', mat='curb'), log=functools.partial(curbs.timber, high=0.26, thick=0.20, skirt=0.26, snow=0, base='#b08a62'), stone=functools.partial(curbs.stone, high=0.28, thick=0.34, snow=0, lo=0.4, hi=0.9, tint=V(1.7, 1.55, 1.25), cap=None),
         brick=functools.partial(curbs.stone, high=0.28, thick=0.32, snow=0, lo=0.45, hi=0.75, tint='#ffffff', layer='brick', cap=None), red=functools.partial(swept, high=0.34, thick=0.16, skirt=0.5, color='#c8432f', layer='painted'),
         marble=functools.partial(curbs.stone, high=0.32, thick=0.36, snow=0, lo=0.6, hi=1.2, tint=V(2.2, 2.15, 2.1), cap=None), steel=functools.partial(swept, high=0.34, thick=0.12, skirt=0.4, color='#cfd3d6', layer='gloss'),
-        lip=functools.partial(lip, color='#d9dcdf'), flush=functools.partial(flush, skirt=0.5, color='#b59a78'), shore=functools.partial(flush, skirt=0.5, color='#86a35a'), bund=bund, guard=guard, cut=functools.partial(parapet, high=0.95, thick=0.3, color='#b9b6ac'), planter=functools.partial(parapet, high=0.55, thick=0.6, color='#d9d3c4'), hedge=functools.partial(curbs.stone, high=0.55, thick=0.5, snow=0, lo=0.5, hi=1.0, tint=V(1.6, 1.5, 1.2), cap=None), cliff=functools.partial(curbs.stone, high=0.7, thick=0.55, snow=0, lo=0.7, hi=1.4, tint=V(2.2, 2.15, 2.1), cap=None), bore=functools.partial(swept, high=0.10, thick=0.2, skirt=0.9, color='#c9c6bd', layer='clay'), bare=bare, wall=wall_only, mouth=mouth)
+        lip=functools.partial(lip, color='#d9dcdf', snug=0.45), flush=functools.partial(flush, skirt=0.5, color='#b59a78'), shore=functools.partial(flush, skirt=0.5, color='#86a35a'), bund=bund, guard=guard, cut=functools.partial(parapet, high=0.95, thick=0.3, color='#b9b6ac'), planter=functools.partial(parapet, high=0.55, thick=0.6, color='#d9d3c4'), hedge=functools.partial(curbs.stone, high=0.55, thick=0.5, snow=0, lo=0.5, hi=1.0, tint=V(1.6, 1.5, 1.2), cap=None), cliff=functools.partial(curbs.stone, high=0.7, thick=0.55, snow=0, lo=0.7, hi=1.4, tint=V(2.2, 2.15, 2.1), cap=None), bore=functools.partial(swept, high=0.10, thick=0.2, skirt=0.9, color='#c9c6bd', layer='clay'), bare=bare, wall=wall_only, mouth=mouth)
     w.sun = dict(toward=SUN, power=4.3, color=(1.0, 0.95, 0.84), angle=1.0)
     w.sun_flat = unit(V(*SUN))[2]
     w.sky_light = noon
@@ -1739,6 +2066,8 @@ def build(pick=None, bare_only=False):
     if not bare_only:
         farms(w)
         forest(w)
+        herds(w)
+        crops(w)
         seaside(w)
     lanterns_up(w, w.holes[-1])
     plane_up(w, w.holes[0])

@@ -1,4 +1,4 @@
-// 會載著球走的配角：玩具房的火箭、茶山的大鯉魚、蘭嶼的飛魚；還有澎湖的煙火。位置只跟著物理走，不影響球。
+// 會載著球走的配角：玩具房的火箭、茶山的大鯉魚；還有澎湖的煙火。位置只跟著物理走，不影響球。
 import { Color, MathUtils, Matrix4, Quaternion, Vector3 } from 'three'
 import type { Mark } from './assets'
 import { Fx, Look } from './fx'
@@ -124,17 +124,14 @@ const UP = new Vector3(0, 1, 0)
 
 /**
  * 大鯉魚：平常張著嘴浮在池塘裡。球進了嘴就沉下去，轉個身含著球躍出水面、穿過龍門，把球放在果嶺上，自己化成一道金光；
- * 過一會兒又從水裡冒出來。飛魚也一樣，只是可以一路跳好幾次，放開球以後自己再滑一段、鑽回海裡。
+ * 過一會兒又從水裡冒出來。
  */
 export class Carp {
   readonly hole: number
   readonly mover: number
   readonly zone: number
-  /** 飛魚自己有 `enter` 的聲音 */
-  readonly sound: string | null
-  private mode: 'pond' | 'sink' | 'leap' | 'gold' | 'glide' | 'rise' = 'pond'
-  /** 放開球以後：化成金光，還是自己飛走 */
-  private readonly glides: boolean
+  readonly sound = 'gulp'
+  private mode: 'pond' | 'sink' | 'leap' | 'gold' | 'rise' = 'pond'
   private time = 0
   private readonly home = new Vector3()
   /** 停著的時候朝哪邊 */
@@ -155,8 +152,6 @@ export class Carp {
     this.mover = mark.mover ?? 0
     this.zone = mark.zone ?? 0
     this.reach = mark.size ?? 1
-    this.glides = mark.kind === 'flyfish'
-    this.sound = this.glides ? null : 'gulp'
     this.turn(this.face, this.rest).invert()
   }
 
@@ -197,14 +192,10 @@ export class Carp {
     if (this.mode === 'leap') {
       if (rider) {
         this.vel.copy(rider.vel)
-        const under = this.at.y < water
         this.way.lerp(b.copy(rider.vel).normalize(), 1 - Math.exp(-dt * 12)).normalize()
         this.at.copy(rider.at).addScaledVector(this.way, -this.reach * 0.9)
-        // 連跳好幾次：每次鑽進、鑽出水面都濺一下
-        if (this.glides && under !== this.at.y < water) this.splash(a.copy(this.at).setY(water), 1.1, fx, now)
         if (Math.random() < dt * 70) fx.burst(Look.Drop, a.copy(this.at).addScaledVector(this.way, (Math.random() - 0.7) * this.reach), 2, { up: 0.4, out: 0.8, size: 0.12, life: 0.9, color: SPRAY, alpha: 0.9, fall: 7 }, now)
-      } else if (this.glides) this.go('glide')
-      else {
+      } else {
         this.go('gold')
         fx.burst(Look.Star, a.copy(this.at), 90, { up: 1.4, out: 4.2, size: 0.42, life: 1.3, color: GOLD, alpha: 1, fall: 1.2 }, now)
       }
@@ -217,20 +208,6 @@ export class Carp {
       size = Math.max(0.001, 1 - smoothstep(this.time / FADE, 0, 1))
       if (this.time < FADE * 1.2) fx.burst(Look.Star, this.at, 3, { up: 0.6, out: 1.4 * size + 0.3, size: 0.34, life: 1.1, color: GOLD, alpha: 1, fall: 0.8 }, now)
       if (this.time > AWAY) {
-        this.go('rise')
-        this.splash(a.copy(this.home).setY(water), 0.7, fx, now)
-      }
-    }
-    if (this.mode === 'glide') {
-      const above = this.at.y > water - 0.9
-      this.vel.y -= 7.5 * dt
-      if (above) {
-        this.at.addScaledVector(this.vel, dt)
-        this.way.lerp(b.copy(this.vel).normalize(), 1 - Math.exp(-dt * 6)).normalize()
-        if (this.at.y <= water - 0.9) this.splash(a.copy(this.at).setY(water), 1.3, fx, now)
-      }
-      // 游回來：在水底下，看不到
-      if (this.time > AWAY + 0.8) {
         this.go('rise')
         this.splash(a.copy(this.home).setY(water), 0.7, fx, now)
       }
@@ -306,6 +283,11 @@ export class Fireworks {
       this.front = i
     })
     return best
+  }
+
+  /** 在 `at` 炸開一朵 */
+  pop(at: Vector3, seed: number, eye: Vector3, fx: Fx, now: number, few: boolean) {
+    this.burst(at, seed, eye, fx, now, few, 1)
   }
 
   /** 全部一起放，正前方的那一艘放最多。`mine`：看著的那顆球進洞了，放久一點 */

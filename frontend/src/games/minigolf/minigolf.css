@@ -441,7 +441,7 @@ button.gf-icon.flip svg {
   left: calc(var(--gf-l) + clamp(4px, 4vw, 60px));
   bottom: calc(var(--gf-b) + clamp(40px, 12vh, 120px));
   display: grid;
-  grid-template-columns: auto auto;
+  grid-template-columns: auto 1fr;
   align-items: center;
   column-gap: 18px;
   padding: 16px 26px 16px 16px;
@@ -478,6 +478,17 @@ button.gf-icon.flip svg {
   align-self: start;
   font-size: 16px;
   opacity: 0.85;
+}
+/* 這一洞怎麼玩 */
+.gf-intro p {
+  grid-column: 1 / -1;
+  max-width: 21em;
+  margin: 13px 0 0;
+  padding: 11px 4px 0;
+  border-top: 1.5px dashed var(--gf-line);
+  font-size: 15px;
+  line-height: 1.6;
+  text-wrap: pretty;
 }
 @keyframes gf-in {
   from {
@@ -547,9 +558,12 @@ button.gf-icon.flip svg {
   text-align: center;
   pointer-events: none;
 }
+.gf-note.good {
+  background: var(--golf-mark);
+}
 .gf-note.warn {
   background: var(--danger);
-  color: var(--golf-cream);
+  color: var(--on-accent);
 }
 .gf-watch {
   position: absolute;
@@ -1135,6 +1149,19 @@ button.gf-map:disabled:not(.on) {
     transform: none;
     text-wrap: balance;
   }
+  /* 機關說的話比較長：橫著放在上面中間，力道條和時間都蓋不到 */
+  .gf-note.wide:not(.warn) {
+    top: calc(var(--gf-t) + 118px);
+    right: 104px;
+    left: var(--gf-l);
+    max-width: none;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .gf-intro p {
+    max-width: 17.5em;
+    font-size: 14px;
+  }
   .gf-tee {
     min-width: 0;
   }
@@ -1157,7 +1184,14 @@ button.gf-map:disabled:not(.on) {
     line-height: 1.25;
   }
   .gf-intro {
-    bottom: calc(var(--gf-b) + 16px);
+    bottom: calc(var(--gf-b) + 40px);
+  }
+  .gf-intro p {
+    max-width: 25em;
+    margin-top: 9px;
+    padding-top: 8px;
+    font-size: 14px;
+    line-height: 1.45;
   }
 }
 @media (prefers-reduced-motion: reduce) {

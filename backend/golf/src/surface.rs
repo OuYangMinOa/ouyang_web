@@ -30,8 +30,10 @@ pub const WATER: u8 = 10;
 pub const OUT: u8 = 11;
 pub const CUP: u8 = 12;
 pub const KEY: u8 = 13;
+pub const LAKE: u8 = 14;
+pub const RICE: u8 = 15;
 
-pub const SURFACES: [Surface; 14] = [
+pub const SURFACES: [Surface; 16] = [
     // 草皮
     s(0.95, 0.21, 0.34, 0.0),
     // 冰
@@ -60,6 +62,10 @@ pub const SURFACES: [Surface; 14] = [
     s(3.0, 1.5, 0.2, 0.0),
     // 木琴的琴鍵：一碰就彈起來
     s(0.6, 0.12, 0.72, 3.5),
+    // 打水漂的湖面：夠快、夠平就跳起來，不然沉下去（`sim.rs`）
+    s(0.0, 0.0, 0.0, 0.0),
+    // 稻田：這是割過以後的樣子，割的時候另外花力氣（`course::Crop`）
+    s(1.0, 0.2, 0.22, 0.0),
 ];
 
 pub fn surface(mat: u8) -> &'static Surface {

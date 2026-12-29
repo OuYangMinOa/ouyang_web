@@ -16,7 +16,7 @@ RED, CORAL, MUSTARD, SKY, TEAL, GREEN, CREAM, NAVY, PLUM = '#c5392a', '#e8764f',
 BRIGHT = (RED, MUSTARD, TEAL, SKY, CORAL, GREEN)
 BEECH, OAK, WALNUT, PAPER = '#e2bd8b', '#c08d58', '#6d432b', '#f3ead3'
 # 每一種貼圖的平均顏色：除掉它，畫出來才會是想要的顏色
-AVG = dict(painted=V(.877, .848, .785), gloss=V(.878, .851, .814), clay=V(.656, .617, .575), cloth=V(.615, .578, .533), plaster=V(.747, .638, .459), wood=V(.515, .229, .078), leaf=V(.503, .521, .458))
+AVG = dict(painted=V(.877, .848, .785), gloss=V(.878, .851, .814), clay=V(.656, .617, .575), cloth=V(.615, .578, .533), plaster=V(.747, .638, .459), wood=V(.515, .229, .078), leaf=V(.503, .521, .458), brick=V(.302, .098, .059))
 
 
 def coat(color, layer='painted', k=1.0):

@@ -66,6 +66,7 @@ class World:
         self.rough = 0.0          # 泥土、石頭從草地裡露出來多少
         self.moss = 0.0           # 沒有雪的地圖：石頭上長多少青苔
         self.tune = {}            # 給 `stage.TUNE`
+        self.shores = []          # 湖和溪：(水面的形狀, 水面多高)，岸邊的地墊到跟水面一樣高
         self.shore = None         # 海邊的地圖：(低於這裡是沙灘, 高於這裡是草地)
         self.cling = 0.75         # 法線的 z 低於這個的沙灘變成岩石（越小、沙子可以待在越陡的地方）
         self.sea = None           # 海面多高：水底下的地形不用畫
@@ -127,8 +128,9 @@ class World:
                 if ground:
                     want[ii] = np.where(np.isnan(want[ii]), z - 0.16, np.minimum(want[ii], z - 0.16))
                     near[ii] = 0
-                else:
+                elif ground is not None:          # `None` 是水面：湖底怎麼樣都行
                     cap[ii] = np.minimum(cap[ii], z - (0.55 if ground is False else ground))
+        ours, roof = ~np.isnan(want), cap.copy()
         for shape, pts in self.beds:
             from scipy.spatial import cKDTree
             ii = np.nonzero(shapely.contains_xy(shape, X, Y) & np.isnan(want))
@@ -140,12 +142,13 @@ class World:
             cap = np.where(shapely.contains_xy(shape, X, Y), np.minimum(cap, z), cap)
         for h in self.holes if self.bank else ():
             reach, high, steep = self.bank
-            for poly, pts, _ in h.outlines:
+            for poly, pts, ground in h.outlines:
                 a, b, c, d = poly.bounds
                 more = reach + 4.0
                 i, j = np.nonzero((X > a - more) & (X < c + more) & (Y > b - more) & (Y < d + more) & np.isnan(want))
                 away = shapely.distance(poly, shapely.points(X[i, j], Y[i, j]))
-                i, j, away = i[away < more], j[away < more], away[away < more]
+                ok = (away < more) & ((away > 0) | (ground is not None))
+                i, j, away = i[ok], j[ok], away[ok]
                 if len(i):
                     from scipy.spatial import cKDTree
                     # 隧道、管子的邊緣比中間高：從附近最低的地方算起
@@ -182,7 +185,13 @@ class World:
                 soft = gaussian_filter(Z, 1.6)
                 band = distance_transform_edt(~over) < 4
                 Z = np.where(band & ~fixed, np.minimum(soft, cap), Z)
-            return Z + bumps
+            Z = Z + bumps
+            for shape, z in self.shores:
+                # 水底離岸越遠越深（水線才是平順的）；岸上墊得比水面高一點，再往外慢慢接回原本的坡。球道和球道底下不動
+                away = np.where(shapely.contains_xy(shape, X, Y), -1, 1) * shapely.distance(shapely.points(X, Y), shape.boundary)
+                bed = z + np.clip(0.12 + 0.6 * (away - 0.3), -1.3, 0.12 - 0.45 * np.maximum(away - 2.2, 0))
+                Z = np.where(ours, Z, np.minimum(np.where(away < 0.3, bed, np.maximum(Z, bed)), roof))
+            return Z
         self.X, self.Y, self.far = X, Y, far
         # 物理的地面格子很粗，坑的四周要一起挖低才不會伸進坑裡；看得到的地形在 `terrain` 貼齊坑的邊緣
         self.whole = self.Z = self.low = cut(cap)
@@ -198,7 +207,9 @@ class World:
         part = np.array([(a, b, 4 - a - b) for a in range(5) for b in range(5 - a)]) / 4
         pts = [np.zeros((0, 3))]
         for h in self.holes:
-            for p, f, *_ in h.pieces:
+            for k, (p, f, *_) in enumerate(h.pieces):
+                if k in h.wet:
+                    continue
                 t = p[np.vstack([f[:, [0, 1, 2]], f[:, [0, 2, 3]]]) if f.shape[1] == 4 else f]
                 pts.append(np.einsum('kc,ncd->nkd', part, t).reshape(-1, 3))
         pts = np.concatenate(pts)
@@ -264,6 +275,9 @@ class World:
                         continue
                     corners = [shapely.contains_xy(inner, X[a:r - 1 + a, b:c - 1 + b], Y[a:r - 1 + a, b:c - 1 + b]) for a in (0, 1) for b in (0, 1)]
                     under |= np.logical_and.reduce(corners)
+        for shape, _ in self.shores:          # 水不透光，湖底不用畫
+            inner = shape.buffer(-1.6)
+            under |= np.logical_and.reduce([shapely.contains_xy(inner, X[a:r - 1 + a, b:c - 1 + b], Y[a:r - 1 + a, b:c - 1 + b]) for a in (0, 1) for b in (0, 1)])
         for shape in self.bare:
             under &= ~shapely.contains_xy(shape, mid[..., 0], mid[..., 1])
         keep = ~under
@@ -354,7 +368,7 @@ class World:
         for h in self.holes:
             p, f, m = [np.concatenate(a) for a in (h.solid.p, h.solid.f, h.solid.m)]
             lo = np.min([o[1].min(0) for o in h.outlines], 0) - V(7, 7, 3.5)
-            hi = np.max([o[1].max(0) for o in h.outlines], 0) + V(7, 7, 14)
+            hi = np.max([o[1].max(0) for o in h.outlines], 0) + V(7, 7, h.sky)
             # 旁邊的房子；球道蓋在屋頂上的那幾洞自己有
             course_ = shapely.unary_union([o[0] for o in h.outlines])
             for q in self.bodies:
@@ -397,7 +411,7 @@ class World:
             lo[2] = min(lo[2], g[..., 2].min() - 1.5)
             guide = np.asarray(h.guide if len(h.guide) else [h.tee, h.cup], float)
             holes.append(dict(name=h.name, par=h.par, tee=h.tee + V(0, 0, 0.1), yaw=h.yaw, cup=h.cup, cup_r=lane.CUP_R, guide=guide, lo=lo, hi=hi,
-                              solid=(p2, f2, m2), movers=[m for m in h.movers], zones=h.zones))
+                              solid=(p2, f2, m2), movers=[m for m in h.movers], zones=h.zones, cues=h.cues, crop=h.crop))
         data = course.course(holes)
         for path in (MAPS / self.name / 'course.bin', SERVER / f'{self.name}.bin'):
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -427,7 +441,9 @@ class World:
         spot = shapely.points(s[..., :2].reshape(-1, 2))
         ring = ((0, 0), (1, 0), (1, 1), (0, 1))
         bad = np.zeros((len(q), cut, cut), bool)
-        for poly, pts, _ in hole.outlines:
+        for poly, pts, ground in hole.outlines:
+            if ground is None:
+                continue
             near = (shapely.distance(spot, poly) < 0.12).reshape(s.shape[:3])
             i = np.nonzero(np.logical_or.reduce([near[:, a:cut + a, b:cut + b] for a, b in ring]))
             if not len(i[0]):
@@ -708,6 +724,21 @@ def write_mesh(blob, part, chunk=None, extra=None):
     return dict(count=len(order), faces=len(f), lo=r(lo), hi=r(hi), uvlo=r(ulo), uvhi=r(uhi), chunks=[int(s) for s in starts])
 
 
+def reacts(h, r3):
+    """球碰到會有反應的洞：玩法提示、每一個開關要做什麼、稻田怎麼排"""
+    out = {}
+    if h.tip:
+        out['tip'] = h.tip
+    if h.pitch is not None:
+        out['pitch'] = h.pitch
+    if h.cues:
+        out['cues'] = [dict(at=r3(course.yup(np.asarray(c['at'], float))), **({'fx': c['fx']} if c['fx'] else {}), **({'size': c['size']} if c['size'] is not None else {})) for c in h.cues]
+    if h.crop:
+        c = h.crop
+        out['crop'] = dict(corner=r3(course.yup(np.asarray(c['corner'], float))), yaw=round(float(c['yaw']), 5), cols=c['cols'], rows=c['rows'], cell=c['cell'])
+    return out
+
+
 def save(world, extra=None, small=2):
     """寫出 world.bin 和光照貼圖"""
     import bake
@@ -762,14 +793,16 @@ def save(world, extra=None, small=2):
     b.put(np.clip(w.probe_sun[:base] / max(w.sun_flat, 0.05), 0, 1) * 255, 8)
     head['probes'] = dict(count=base, lo=r3(lo), hi=r3(hi))
     head['holes'] = [dict(name=h.name, par=h.par, tee=r3(course.yup(h.tee)), yaw=round(float(h.yaw), 4), cup=r3(course.yup(h.cup)),
-                          guide=[r3(q) for q in course.yup(np.asarray(h.guide, float))], fly=[r3(q) for q in course.yup(np.asarray(getattr(h, 'fly', []), float).reshape(-1, 3))])
+                          guide=[r3(q) for q in course.yup(np.asarray(h.guide, float))], fly=[r3(q) for q in course.yup(np.asarray(getattr(h, 'fly', []), float).reshape(-1, 3))],
+                          **reacts(h, r3))
                      for h in w.holes]
     turn = lambda q: r3(course.yup(np.asarray(q, float)))
-    head['marks'] = [dict(m, at=turn(m['at']), **({'face': turn(m['face'])} if 'face' in m else {})) for m in w.marks]
+    head['marks'] = [dict(m, at=turn(m['at']), **({'face': turn(m['face'])} if 'face' in m else {}), **({'path': [turn(q) for q in m['path']]} if 'path' in m else {})) for m in w.marks]
     # 用到哪些材質：遊戲只載入這些貼圖
     used = set()
     for part in [w.mapped, w.dotted, *w.kinds.values(), *[p for h in w.holes for m in h.movers for p in kit.flat(m['show'])]]:
-        used |= set(np.unique(part.layer).tolist()) | set(np.unique(part.layer2[part.mix > 0.004]).tolist())
+        # 水的第二層是記號（會分開的海、藍眼淚），不是材質
+        used |= set(np.unique(part.layer).tolist()) | set(np.unique(part.layer2[(part.mix > 0.004) & (part.layer != LAYERS.index('water'))]).tolist())
     head['layers'] = [LAYERS[i] for i in sorted(used)]
     head['sun'] = dict(way=r3(unit(course.yup(np.asarray(w.sun['toward'], float)))), color=r3(np.array(w.sun['color']) * w.sun['power'] / np.pi))
     text = json.dumps(head, ensure_ascii=False, separators=(',', ':')).encode()

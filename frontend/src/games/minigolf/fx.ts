@@ -94,7 +94,8 @@ void main() {
     c *= 0.75 + 0.4 * abs(sin(vAge * 22.0 + vPaint.r * 9.0));
   } else if (vKind == 4.0) {
     float s = 0.012 / (abs(vUv.x * vUv.y) + 0.012);
-    a = s * (1.0 - smoothstep(0.2, 1.0, r)) * sin(vAge * 3.1416);
+    float e = 1.0 - smoothstep(0.1, 1.0, r);          // 平方：很亮的閃光才不會看到方塊的邊
+    a = s * e * e * sin(vAge * 3.1416);
     c *= 2.2;
   } else if (vKind == 6.0) {
     // 火焰：剛噴出來黃得發亮，越遠越橘、越紅

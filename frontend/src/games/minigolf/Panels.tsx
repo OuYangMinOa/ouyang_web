@@ -20,7 +20,7 @@ export function MapPick({ value, onChange, disabled }: { value: MapId; onChange:
             <img src={CARDS[`./maps/${m.id}/card.webp`]} alt="" width={560} height={350} />
             <strong>
               {m.name}
-              {(m.hard || m.far) && <em>{m.hard ? '較難' : '長距離'}</em>}
+              {m.hard && <em>較難</em>}
             </strong>
           </button>
         ))}
@@ -55,7 +55,7 @@ export function Options({ party }: { party: GParty }) {
           />
           {(o.holes > FRONT || o.holes === BACK) && (
             <p className="gf-back">
-              {o.holes === BACK ? '只打後半場' : `第 ${FRONT + 1} 洞開始換到`}「{mapOf(o.map).back.name}」，{mapOf(o.map).hard ? '又更難' : mapOf(o.map).far ? '要用跳的，但不會比較難' : '比較難'}。{mapOf(o.map).back.line}
+              {o.holes === BACK ? '只打後半場' : `第 ${FRONT + 1} 洞開始換到`}「{mapOf(o.map).back.name}」，{mapOf(o.map).hard ? '又更難' : mapOf(o.map).even ? '也不會比較難' : '比較難'}。{mapOf(o.map).back.line}
             </p>
           )}
           <Segmented
