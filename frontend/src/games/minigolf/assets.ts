@@ -273,8 +273,14 @@ function probes(r: Reader, head: WorldHead) {
 /** 先抓好、還沒用到的檔案：走到後半場的時候才不用等下載 */
 const EARLY = new Map<string, Promise<Blob | null>>()
 
-/** 趁打球的時候把等一下要去的場景先抓下來 */
-export function prefetch(name: WorldId) {
+/** 只讀 `world.bin` 的標頭（格式見 `unpack`） */
+async function peek(file: Blob): Promise<WorldHead> {
+  const long = new DataView(await file.slice(4, 8).arrayBuffer()).getUint32(0, true)
+  return JSON.parse(await file.slice(8, 8 + long).text())
+}
+
+/** 趁打球的時候把等一下要去的場景先抓下來。`then`：場景抓好了，這是它的標頭 */
+export function prefetch(name: WorldId, then: (head: WorldHead) => void) {
   const s = small()
   for (const file of ['world.bin', 'course.bin', `light${s}.webp`, `sun${s}.webp`]) {
     const path = `./maps/${name}/${file}`
@@ -283,6 +289,7 @@ export function prefetch(name: WorldId) {
       .then((res) => (res.ok ? res.blob() : null))
       .catch(() => null)
     EARLY.set(path, job)
+    if (file === 'world.bin') job.then(async (b) => b && then(await peek(b))).catch(() => undefined)
   }
 }
 

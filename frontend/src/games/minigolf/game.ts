@@ -273,7 +273,7 @@ export class GolfGame {
     }
     if (v.stage === 'play') {
       const next = v.list.slice(v.hole + 1).map((h) => worldOf(v.options.map, h)).find((w) => w !== world)
-      if (next) prefetch(next)
+      if (next) prefetch(next, (head) => void this.view.warm(next, head, true))
     }
     const key = this.key(v)
     this.strolling = this.opened !== key && v.stage === 'intro' && this.until(v) > FLY + PAUSE + 0.1
