@@ -181,3 +181,38 @@ async fn every_page_gets_its_own_canonical() {
     }
     assert_eq!(get(&old, "/llms.txt").await.0, StatusCode::NOT_FOUND);
 }
+
+/// 一張拼圖的網址（jigsaw.rs）：標題是它的名字，貼到聊天室才看得出是什麼；不讓搜尋引擎收錄
+#[tokio::test]
+async fn a_shared_puzzle_shows_its_own_title() {
+    let dir = static_dir("jigsaw");
+    std::fs::create_dir_all(dir.join(".prerender")).unwrap();
+    std::fs::write(
+        dir.join(".prerender/spa.html"),
+        "<html><head>\n    <title>歐陽天地</title>\n    <meta property=\"og:title\" content=\"歐陽天地\" />\n  </head></html>",
+    )
+    .unwrap();
+    let app = app_in("prod", &dir).await;
+    for (id, title) in [("abc", "<貓>"), ("def", "")] {
+        sqlx::query(
+            "INSERT INTO jigsaws (id, title, cols, rows, seed, width, height, bytes, board, owner_key, ip)
+             VALUES (?, ?, 12, 8, 1, 600, 400, 1, '', '', '')",
+        )
+        .bind(id)
+        .bind(title)
+        .execute(&app.state.pool)
+        .await
+        .unwrap();
+    }
+
+    let (_, _, body) = get(&app, "/games/jigsaw/abc").await;
+    assert!(body.contains("<title>&lt;貓&gt;｜多人拼圖</title>"), "{body}");
+    assert!(body.contains("og:title\" content=\"&lt;貓&gt;｜多人拼圖\""), "{body}");
+    assert!(body.contains("href=\"https://ouyang.app/games/jigsaw/abc\""), "{body}");
+    assert!(body.contains("content=\"noindex\""), "{body}");
+    assert!(get(&app, "/games/jigsaw/def").await.2.contains("<title>多人拼圖</title>"));
+    // 沒有這張：一般的頁面，由前端說明
+    let (status, _, body) = get(&app, "/games/jigsaw/nope").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<title>歐陽天地</title>") && !body.contains("noindex"), "{body}");
+}

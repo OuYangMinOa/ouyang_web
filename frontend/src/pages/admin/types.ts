@@ -167,7 +167,7 @@ export type LivePlayer = {
 }
 
 export type LiveRoom = {
-  kind: 'duel' | 'arena' | 'party'
+  kind: 'duel' | 'arena' | 'party' | 'jigsaw'
   game: string
   code: string
   phase: 'waiting' | 'playing' | 'idle' | 'lobby' | 'countdown' | 'results'

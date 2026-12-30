@@ -27,7 +27,7 @@ pub struct Report {
 
 #[derive(Serialize)]
 pub struct RoomInfo {
-    /// `duel`（棋類的轉送房間）、`arena`（大逃殺）、`party`（派對）、`lobby`（遊戲室）
+    /// `duel`（棋類的轉送房間）、`arena`（大逃殺）、`party`（派對）、`lobby`（遊戲室）、`jigsaw`（多人拼圖）
     pub kind: &'static str,
     /// 遊戲 id，例如 `gomoku`、`tetris`、`undercover`；遊戲室是現在在玩的那款（還沒開過是空字串）
     pub game: &'static str,
@@ -153,6 +153,7 @@ pub async fn report(State(state): State<AppState>, _: Require<AdminUsers>) -> Re
     rooms.extend(state.mahjong.snapshot(now));
     rooms.extend(state.dinner.snapshot(now));
     rooms.extend(state.lobbies.snapshot(now));
+    rooms.extend(state.jigsaw.snapshot(now));
     // 有人連著的在前面，再來是新開的
     rooms.sort_by_key(|r| (!r.players.iter().any(|p| p.online), r.age_secs));
 

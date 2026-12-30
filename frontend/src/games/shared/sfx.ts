@@ -78,6 +78,36 @@ export class Synth {
     source.stop(t + length + 0.02)
   }
 
+  /** 先算好的一段聲音（例如 jigsaw/pingsound.ts）。不經過低通，本來多亮就多亮；要先 `start` */
+  sample(buffer: AudioBuffer, volume: number) {
+    const { ctx } = this
+    // 等 buffer 算好的時候可能已經離開這一頁了
+    if (!ctx) return
+    const source = ctx.createBufferSource()
+    const gain = ctx.createGain()
+    source.buffer = buffer
+    gain.gain.value = this.volume * volume
+    source.connect(gain).connect(ctx.destination)
+    source.start()
+  }
+
+  /**
+   * 出得了聲才做 `play`；要先 `start`。使用者還沒操作過的時候瀏覽器不准出聲，直接彈的話會全部排著，
+   * 第一次點下去就一次響完。先等一下，等太久的就不彈了
+   */
+  soon(play: () => void) {
+    const { ctx } = this
+    if (!ctx) return
+    if (ctx.state === 'running') return play()
+    const asked = performance.now()
+    ctx.resume().then(
+      () => {
+        if (this.ctx === ctx && performance.now() - asked < 300) play()
+      },
+      () => {},
+    )
+  }
+
   dispose() {
     void this.ctx?.close().catch(() => {})
     this.ctx = null
