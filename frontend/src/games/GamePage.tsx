@@ -7,8 +7,9 @@ import { HeadSlotContext } from './shared/headSlot'
 import { PageMusic } from './shared/PageMusic'
 import './games.css'
 
-export default function GamePage() {
-  const { id } = useParams()
+/** `id` 給網址底下還有東西的遊戲用（`/games/jigsaw/<哪一張>`），其他的從網址的最後一段來 */
+export default function GamePage({ id: fixed }: { id?: string }) {
+  const { id = fixed } = useParams()
   const game = findGame(id)
   const { follow } = useLobby()
   const page = useRef<HTMLDivElement>(null)

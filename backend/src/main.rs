@@ -101,6 +101,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         env::var("MICHELIN_UPLOAD_KEY").ok().map(|key| key.trim().to_owned()).filter(|key| !key.is_empty());
     let draining = state.draining.clone();
     let access = state.access_log.clone();
+    let jigsaw = state.jigsaw.clone();
     let app = router(state, &static_dir);
     let listener = tokio::net::TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await?;
     tracing::info!(%app_env, %commit, port, static_dir = %static_dir.display(), "listening");
@@ -110,6 +111,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(err) = access.flush(&pool).await {
         tracing::warn!(error = %err, "failed to write access logs");
     }
+    // 拼圖每幾秒才存一次，把最後動的存好
+    jigsaw.save_all(&pool).await;
     pool.close().await;
     Ok(())
 }
