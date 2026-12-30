@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { useAppearance, type StylePreference } from '../theme'
+import { Afterglow, LoneDuck } from './Afterglow'
 import Blossoms from './Blossoms'
 import { frameOf, peakY, skyPoint, type Frame } from './frame'
-import type { Landscape, Medium, View } from './landscape'
+import type { Medium, View } from './landscape'
 import { contrast, css, darkMoodAt, mix, moodAt, readRgb, skyAt, type Mood, type Rgb } from './mood'
 import { moonAt, sunAt, type Moon } from './sky'
+import { usePainting, type Painter } from './usePainting'
 import './vista.css'
 
 /** 風景的大小；第一次畫面出來前還不知道，用一般筆電的大小先算 */
@@ -85,121 +87,42 @@ function SunFace() {
   )
 }
 
-const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
-
-/** 山、霧、燈和芒草。view 換了就重畫；會動的風格看得到的時候每秒畫 30 格 */
+/** 山、霧、燈和芒草。會動的風格看得到的時候每秒畫 30 格 */
 function Hills({ view, still }: { view: View; still: boolean }) {
   const host = useRef<HTMLDivElement>(null)
-  const latest = useRef(view)
-  const draw = useRef<(() => void) | null>(null)
-  const [ready, setReady] = useState(false)
+  // 游標在哪裡（px）、把草撥開的力道，和正要變成多大
+  const [sweep] = useState(() => ({ x: -999, push: 0, target: 0 }))
 
+  const create = useCallback(
+    async (canvas: HTMLCanvasElement): Promise<Painter<View> | null> => {
+      const { Landscape } = await import('./landscape')
+      const scene = await Landscape.create(canvas)
+      return (
+        scene && {
+          resize: (width, height, dpr) => scene.resize(width, height, dpr),
+          step: () => {
+            sweep.push += (sweep.target - sweep.push) * 0.12
+            sweep.target *= 0.94
+          },
+          render: (view, time) => scene.render(view, time, sweep),
+          dispose: () => scene.dispose(),
+        }
+      )
+    },
+    [sweep],
+  )
+  const ready = usePainting(host, view, create, { still })
+
+  // 游標掃過去，芒草往那邊倒
   useEffect(() => {
-    latest.current = view
-    draw.current?.()
-  }, [view])
-
-  useEffect(() => {
-    const element = host.current
-    if (!element) return
-    const canvas = document.createElement('canvas')
-    element.append(canvas)
-    let scene: Landscape | null = null
-    let request = 0
-    let last = 0
-    let visible = true
-    let stopped = false
-    let size = ''
-    const sweep = { x: -999, push: 0, target: 0 }
-
-    const paint = (now: number) => {
-      if (!scene) return
-      const { frame } = latest.current
-      const dpr = Math.min(1.5, window.devicePixelRatio || 1)
-      const key = `${frame.width}x${frame.height}@${dpr}`
-      if (key !== size) {
-        size = key
-        scene.resize(frame.width, frame.height, dpr)
-      }
-      scene.render(latest.current, still || reduceMotion.matches ? 12 : now / 1000, sweep)
-    }
-    const loop = (now: number) => {
-      request = requestAnimationFrame(loop)
-      if (now - last < 32) return
-      last = now
-      sweep.push += (sweep.target - sweep.push) * 0.12
-      sweep.target *= 0.94
-      paint(now)
-    }
-    const restart = () => {
-      cancelAnimationFrame(request)
-      request = 0
-      if (!scene || !visible || document.hidden || still || reduceMotion.matches) return
-      request = requestAnimationFrame(loop)
-    }
-    // 游標掃過去，芒草往那邊倒
     const onMove = (event: PointerEvent) => {
-      if (event.pointerType === 'touch') return
-      sweep.x = event.clientX - element.getBoundingClientRect().left
+      if (event.pointerType === 'touch' || !host.current) return
+      sweep.x = event.clientX - host.current.getBoundingClientRect().left
       sweep.target = Math.max(-0.9, Math.min(0.9, sweep.target + event.movementX * 0.02))
     }
-
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting
-      restart()
-    })
-    const build = async () => {
-      let created: Landscape | null = null
-      try {
-        const { Landscape } = await import('./landscape')
-        created = await Landscape.create(canvas)
-      } catch (error) {
-        // 程式沒下載到、顯示卡或驅動不支援：留下天空和名字，頁面照常
-        console.warn(error)
-      }
-      if (stopped || !created) {
-        created?.dispose()
-        return
-      }
-      scene = created
-      size = ''
-      draw.current = () => paint(performance.now())
-      draw.current()
-      setReady(true)
-      restart()
-    }
-    // 顯示卡重設、手機把分頁放在背景太久時，瀏覽器會把畫布收回去；還回來時裡面是空的，整個重建
-    const onLost = (event: Event) => {
-      event.preventDefault()
-      cancelAnimationFrame(request)
-      scene = null
-      draw.current = null
-      setReady(false)
-    }
-    const onRestored = () => void build()
-
-    canvas.addEventListener('webglcontextlost', onLost)
-    canvas.addEventListener('webglcontextrestored', onRestored)
-    observer.observe(element)
     window.addEventListener('pointermove', onMove, { passive: true })
-    document.addEventListener('visibilitychange', restart)
-    reduceMotion.addEventListener('change', restart)
-    void build()
-
-    return () => {
-      stopped = true
-      draw.current = null
-      cancelAnimationFrame(request)
-      observer.disconnect()
-      canvas.removeEventListener('webglcontextlost', onLost)
-      canvas.removeEventListener('webglcontextrestored', onRestored)
-      window.removeEventListener('pointermove', onMove)
-      document.removeEventListener('visibilitychange', restart)
-      reduceMotion.removeEventListener('change', restart)
-      scene?.dispose()
-      canvas.remove()
-    }
-  }, [still])
+    return () => window.removeEventListener('pointermove', onMove)
+  }, [sweep])
 
   return <div ref={host} className={`vista-hills ${ready ? 'ready' : ''}`} aria-hidden="true" />
 }
@@ -236,6 +159,7 @@ function pickInks(mood: Mood, { horizon }: Frame, name: { top: number; bottom: n
 /** 每種風格的畫法，和霧有多濃 */
 const PAINTING: Record<StylePreference, { medium: Medium; fog: number }> = {
   ink: { medium: 'wash', fog: 1 },
+  dusk: { medium: 'silk', fog: 1.2 },
   bloom: { medium: 'wash', fog: 1.1 },
   porcelain: { medium: 'cobalt', fog: 0.9 },
   mist: { medium: 'wash', fog: 1.55 },
@@ -319,6 +243,9 @@ export default function Vista({ ms, name, children }: { ms: number; name: string
         {/* 天空的範圍，頁首離開這裡就恢復底色 */}
         <div className="vista-sky-end" ref={sky} aria-hidden="true" />
         <Stars frame={frame} opacity={mood.stars} />
+        {style === 'dusk' && (
+          <Afterglow frame={frame} mood={mood} sun={sunAtPx} altitude={sun.altitude} ms={minute * 60_000} />
+        )}
         <div
           className="vista-moon"
           style={{
@@ -340,6 +267,8 @@ export default function Vista({ ms, name, children }: { ms: number; name: string
         {style === 'bloom' && <Blossoms width={frame.width} height={frame.horizon} />}
         <h1 className="vista-name">{name}</h1>
         <Hills view={view} still={style === 'mist'} />
+        {/* 天黑以後就回家了 */}
+        {style === 'dusk' && sun.altitude > -7 && <LoneDuck />}
       </div>
       {children}
     </section>

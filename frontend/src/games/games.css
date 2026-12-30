@@ -1145,6 +1145,22 @@ button.music-volume-toggle {
   transform: none;
 }
 
+/* ---- 暮山紫風格（<html data-style="dusk">）：遊戲卡片的框線沾到一點霞光，滑過底下亮起來 ---- */
+:root[data-style='dusk'] .game-card {
+  border-color: transparent;
+  border-radius: var(--radius-card);
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    var(--rim) border-box;
+  box-shadow: var(--shadow-card);
+}
+:root[data-style='dusk'] .game-card:is(:hover, :focus-visible) {
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    var(--afterglow) border-box;
+  box-shadow: 0 24px 40px -22px var(--dusk-3);
+}
+
 /* ---- 貼紙風格（<html data-style="sticker">）：遊戲卡片是一張貼紙，圖示底下一塊橘，滑過往右上浮起來 ---- */
 /* 卡片外面有白邊和影子，間距要大一點才不會疊到隔壁 */
 :root[data-style='sticker'] .games-grid {

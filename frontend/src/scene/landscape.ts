@@ -1,4 +1,4 @@
-// 首頁風景的山、霧、城市燈光和芒草，用 WebGL2 直接畫（不用 three.js）。同一片地形有四種畫法（Medium），看風格選。
+// 首頁風景的山、霧、城市燈光和芒草，用 WebGL2 直接畫（不用 three.js）。同一片地形有五種畫法（Medium），看風格選。
 // 天空、太陽、月亮、星星和名字是後面的 DOM（Vista.tsx），這張畫布在山以上的地方是透明的，名字才會站在山的後面。
 //
 // 一次畫三樣：
@@ -9,9 +9,10 @@ import { BANDS, LIGHTS, RELIEF_RANGE, TOWER_AT, type Frame } from './frame'
 import type { Mood, Rgb } from './mood'
 import reliefUrl from './relief.webp'
 
-/** 畫法：wash 水墨渲染、crayon 蠟筆排線加筆的輪廓、cutout 平塗的剪紙（白邊黑框）、cobalt 青花（勾線、分水） */
-export type Medium = 'wash' | 'crayon' | 'cutout' | 'cobalt'
-const MEDIUM_IDS: Record<Medium, number> = { wash: 0, crayon: 1, cutout: 2, cobalt: 3 }
+/** 畫法：wash 水墨渲染、crayon 蠟筆排線加筆的輪廓、cutout 平塗的剪紙（白邊黑框）、cobalt 青花（勾線、分水）、
+ *  silk 絹本淡彩（一層一層的剪影，往下化進光裡） */
+export type Medium = 'wash' | 'crayon' | 'cutout' | 'cobalt' | 'silk'
+const MEDIUM_IDS: Record<Medium, number> = { wash: 0, crayon: 1, cutout: 2, cobalt: 3, silk: 4 }
 
 export type View = {
   frame: Frame
@@ -150,10 +151,15 @@ void main() {
       ink *= mix(0.84, 1.0, smoothstep(0.0, 0.7, depth));
       // 逆光時稜線上一條細細的亮邊
       ink += light * exp(-depth * view.w * 0.36) * halo * 0.6;
+    } else if (medium == 4) {
+      // 絹本：山的皺褶只在稜線附近若有似無，往下一路化開；稜線鑲一道霞光
+      ink *= 1.0 + (lit - 0.6) * 0.5 * exp(-depth * 1.5);
+      ink += light * exp(-depth * view.w * 0.22) * (0.1 + halo) * source.z * 0.45;
     }
 
     // 山腳的霧：離稜線越下面越濃，遠的山更早沒入霧裡
     float pool = 1.0 - exp(-pow(max(0.0, depth) * mix(0.5, 1.25, away), 1.5));
+    if (medium == 4) pool = 1.0 - exp(-pow(max(0.0, depth) * mix(0.8, 2.1, away), 1.25));
     float veil = clamp(pool * (0.52 + drift * 0.72) * fog, 0.0, 0.95);
     vec3 cloud = mix(mist, light, halo * 0.5);
     ink = mix(ink, cloud, veil);
@@ -164,7 +170,7 @@ void main() {
     vec3 sea = mix(low, haze, 0.25) + light * streak * ripple * 0.7;
     ink = mix(ink, sea, water * 0.72);
 
-    if (medium > 0) {
+    if (medium > 0 && medium < 4) {
       // 輪廓：離稜線幾 px，陡的地方要換算成垂直於線的距離，粗細才會一致
       float slope = (ridge(i, u + view.y) - ridge(i, u)) * view.w;
       float inside = max(0.0, depth) * view.w / sqrt(1.0 + slope * slope);
@@ -203,7 +209,7 @@ void main() {
   // 最前面的山坡是頁面的底色；上緣前面一小段先起霧，交界才不會像貼上去的
   float ground = hill(px.x);
   float approach = smoothstep(ground - size.y * 0.13, ground, px.y);
-  sum = mix(sum, paper * alpha, approach * approach * 0.6);
+  sum = mix(sum, paper * alpha, approach * approach * (medium == 4 ? 0.94 : 0.6));
   float slope = smoothstep(-0.75 / dpr, 0.75 / dpr, px.y - ground);
   sum = mix(sum, paper, slope);
   alpha = mix(alpha, 1.0, slope);
@@ -297,7 +303,7 @@ void main() {
   color = vec4(c * a, a);
 }`
 
-function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
+export function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
   const program = gl.createProgram()
   for (const [type, source] of [
     [gl.VERTEX_SHADER, vertex],
@@ -324,7 +330,7 @@ function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
   }
   return { program, uniforms }
 }
-type Program = ReturnType<typeof compile>
+export type Program = ReturnType<typeof compile>
 
 /** 固定種子的亂數：每次來看到的草都長在同一個地方 */
 function random(seed: number) {
@@ -335,13 +341,13 @@ function random(seed: number) {
   }
 }
 
-/** 稜線照畫法修一下：剪紙要圓滑、少一點細節，蠟筆手會抖 */
+/** 稜線照畫法修一下：剪紙要圓滑、少一點細節，絹本柔一點，蠟筆手會抖 */
 function ridgePixels(medium: Medium) {
   const width = BANDS[0].values.length
   const pixels = new Uint8Array(BANDS.length * width)
   const next = random(23)
   BANDS.forEach((band, row) => {
-    const reach = medium === 'cutout' ? 13 : medium === 'crayon' ? 3 : 0
+    const reach = medium === 'cutout' ? 13 : medium === 'silk' ? 4 : medium === 'crayon' ? 3 : 0
     let shake = 0
     for (let i = 0; i < width; i++) {
       let sum = 0
@@ -358,9 +364,9 @@ function ridgePixels(medium: Medium) {
   return pixels
 }
 
-const NOISE = 256
+export const NOISE = 256
 /** 上下左右接得起來的雲霧紋理：四層越來越細的平滑雜訊疊起來 */
-function noiseTexture() {
+export function noiseTexture() {
   const out = new Float32Array(NOISE * NOISE)
   const next = random(7)
   let weight = 0.5

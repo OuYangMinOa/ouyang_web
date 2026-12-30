@@ -42,7 +42,7 @@ export type StageProps = {
 }
 
 /**
- * 假的聊天畫面。放在 shadow DOM 裡：網站的按鈕、標題、六種風格都漏不進來，
+ * 假的聊天畫面。放在 shadow DOM 裡：網站的按鈕、標題、每一種風格都漏不進來，
  * 存圖片時也只要帶 stage.css 這一份，就跟畫面上一模一樣（shot.ts）
  */
 export function Stage(props: StageProps) {

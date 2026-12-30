@@ -1,5 +1,5 @@
 /* 頁首右上角的「外觀」按鈕和面板（components/Appearance.tsx），最後面是換外觀時的轉場。
-   框線、圓角、陰影用 index.css 的 --line、--stroke、--radius-* 變數，六種風格會自動長得不一樣 */
+   框線、圓角、陰影用 index.css 的 --line、--stroke、--radius-* 變數，每種風格會自動長得不一樣 */
 
 .appearance-button {
   display: inline-flex;
@@ -30,7 +30,7 @@
   inset: auto;
   top: var(--panel-top, 64px);
   right: var(--panel-right, 16px);
-  width: min(520px, 100vw - 32px);
+  width: min(640px, 100vw - 32px);
   margin: 0;
   box-sizing: border-box;
   padding: 0;
@@ -117,11 +117,11 @@
   pointer-events: none;
 }
 
-/* ---- 風格：一種一張色票，三張一排 ---- */
+/* ---- 風格：一種一張色票，四張一排，最後一格是說明 ---- */
 
 .appearance-styles {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 .appearance-option {
@@ -268,6 +268,33 @@
   border-radius: var(--radius-ctl);
   background: var(--accent);
 }
+/* 暮山紫：快下山的太陽、幾條橫的雲，頁面上的按鈕是霞光。夜裡換成一條斜的銀河 */
+[data-preview^='dusk'].appearance-thumb::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 30%;
+  background:
+    radial-gradient(34cqw 2.6cqw at 18% 34%, var(--thumb-orb), transparent),
+    radial-gradient(44cqw 3cqw at 78% 20%, color-mix(in srgb, var(--thumb-orb) 70%, var(--dusk-3)), transparent),
+    radial-gradient(38cqw 2.2cqw at 64% 60%, var(--thumb-orb), transparent);
+  opacity: 0.75;
+}
+[data-preview^='dusk'].is-night::before {
+  inset: -10% -10% 10%;
+  background:
+    radial-gradient(60cqw 7cqw, color-mix(in srgb, var(--thumb-orb) 60%, transparent), transparent),
+    radial-gradient(40cqw 3cqw at 56% 48%, color-mix(in srgb, white 45%, transparent), transparent);
+  rotate: 28deg;
+}
+[data-preview^='dusk']:not(.is-night) .thumb-orb {
+  top: 31cqw;
+  right: 9cqw;
+  background: var(--dusk-sun);
+  box-shadow: 0 0 9cqw 2cqw color-mix(in srgb, var(--dusk-sun) 70%, transparent);
+}
+[data-preview^='dusk'] .thumb-page i:last-child {
+  background: var(--afterglow);
+}
 /* 花季：天空角落三朵櫻花 */
 [data-preview^='bloom'].appearance-thumb::before {
   content: '';
@@ -398,6 +425,11 @@
   font-size: 13px;
   color: var(--text);
 }
+.appearance-tip {
+  align-self: center;
+  margin: 0;
+  line-height: 1.6;
+}
 /* 「拖到頁面上」只有滑鼠做得到 */
 .appearance-tip-drag {
   display: none;
@@ -445,6 +477,22 @@
 :root[data-style='doodle'] .appearance-option:has(input:focus-visible),
 :root[data-style='doodle'] .appearance-themes label:has(input:focus-visible) {
   outline-style: dashed;
+}
+
+/* ---- 暮山紫：面板和選到的色票，框線都是霞光 ---- */
+
+:root[data-style='dusk'] .appearance-panel {
+  border-color: transparent;
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    var(--rim) border-box;
+}
+:root[data-style='dusk'] .appearance-option:has(input:checked) {
+  border-color: transparent;
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    var(--afterglow) border-box;
+  box-shadow: 0 12px 24px -14px var(--dusk-3);
 }
 
 /* ---- 山嵐：面板只淡入，不彈一下 ---- */
@@ -535,11 +583,13 @@
     padding: 4px 16px 12px;
   }
   .appearance-styles {
-    gap: 10px;
+    gap: 8px;
   }
   .appearance-option {
     gap: 4px;
-    padding: 6px;
+    padding: 5px;
+    /* 四張一排，三個字的名字也要放得下 */
+    font-size: 13px;
   }
   /* 說明收起來，色票加深淺才不會佔掉大半個畫面 */
   .appearance-option-text small {
@@ -618,6 +668,36 @@
   -webkit-mask-image: var(--blot);
   mask-image: var(--blot);
   animation: vt-progress 0.85s cubic-bezier(0.3, 0.6, 0.3, 1) both;
+}
+
+/* 暮山紫：天邊先亮起一條細細的線，再往上下打開。寬一下子就長滿，高慢慢跟上；
+   新畫面和舊畫面的邊都是糊的，中間露出來的是底下這層霞光 */
+:root[data-vt='dusk']::view-transition-image-pair(root),
+:root[data-vt='dusk']::view-transition-old(root),
+:root[data-vt='dusk']::view-transition-new(root) {
+  --w: calc(var(--vt-max) * (0.05 + 2.6 * var(--vt-t)));
+  --h: calc(var(--vt-max) * (0.006 + 1.9 * var(--vt-t) * var(--vt-t) * var(--vt-t)));
+  animation: vt-progress 0.95s cubic-bezier(0.35, 0.35, 0.7, 0.9) both;
+}
+:root[data-vt='dusk']::view-transition-image-pair(root) {
+  background: radial-gradient(
+    circle at var(--vt-x) var(--vt-y),
+    #fff,
+    var(--dusk-4) 9vmax,
+    var(--dusk-3) 32vmax,
+    var(--dusk-2) 64vmax,
+    var(--dusk-1) 100vmax
+  );
+}
+:root[data-vt='dusk']::view-transition-new(root) {
+  --glow-edge: radial-gradient(var(--w) var(--h) at var(--vt-x) var(--vt-y), #000 62%, transparent 94%);
+  -webkit-mask-image: var(--glow-edge);
+  mask-image: var(--glow-edge);
+}
+:root[data-vt='dusk']::view-transition-old(root) {
+  --glow-edge: radial-gradient(var(--w) var(--h) at var(--vt-x) var(--vt-y), transparent 88%, #000 130%);
+  -webkit-mask-image: var(--glow-edge);
+  mask-image: var(--glow-edge);
 }
 
 /* 花季：一朵五瓣的花從那個點綻開 */

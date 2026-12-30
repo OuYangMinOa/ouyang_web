@@ -458,6 +458,17 @@ button.lobby-start-close:hover {
   box-shadow: var(--shadow-card);
 }
 
+/* ---- 暮山紫風格（<html data-style="dusk">）：「和朋友一起玩」的框線是一整圈霞光 ---- */
+:root[data-style='dusk'] .lobby-entry {
+  --face: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  border-color: transparent;
+  border-radius: var(--radius-card);
+  background:
+    linear-gradient(var(--face), var(--face)) padding-box,
+    var(--afterglow) border-box;
+  box-shadow: var(--shadow-card);
+}
+
 /* ---- 貼紙風格（<html data-style="sticker">）：「和朋友一起玩」是一張貼紙 ---- */
 :root[data-style='sticker'] .lobby-entry {
   border: 2px solid var(--ink);

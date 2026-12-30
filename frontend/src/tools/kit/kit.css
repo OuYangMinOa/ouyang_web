@@ -287,11 +287,11 @@ button.kit-mic.on {
   background: var(--cell);
 }
 
-/* 花季和青花：小格子跟共用的 .card 一樣的圓角和影子（花季是帶粉的淡影，青花是裡面多一圈細線） */
-:root:is([data-style='bloom'], [data-style='porcelain']) :is(.kit-stats li, .kit-out) {
+/* 暮山紫、花季和青花：小格子跟共用的 .card 一樣的圓角和影子（暮山紫、花季是淡影，青花是裡面多一圈細線） */
+:root:is([data-style='dusk'], [data-style='bloom'], [data-style='porcelain']) :is(.kit-stats li, .kit-out) {
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-card);
 }
-:root:is([data-style='bloom'], [data-style='porcelain']) .kit-stage {
+:root:is([data-style='dusk'], [data-style='bloom'], [data-style='porcelain']) .kit-stage {
   border-radius: var(--radius-card);
 }
