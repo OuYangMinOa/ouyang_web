@@ -26,7 +26,7 @@ main:has(.app-layout) {
 /* 淺色的字：天頂壓暗一點，日落那幾分鐘天空半亮不暗也看得清楚 */
 :root[data-sky='light'] {
   --sky-ink: var(--on-sky-light);
-  --sky-strip: color-mix(in srgb, var(--sky-zenith) 70%, #060a1c);
+  --sky-strip: color-mix(in srgb, var(--sky-zenith) 70%, var(--sky-deep));
 }
 :root[data-sky] .site-top {
   background: none;

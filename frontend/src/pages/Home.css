@@ -749,6 +749,146 @@ a.plate:focus-visible,
   }
 }
 
+/* ---- 暮山紫：標題像遠山一樣往下化開、底下拖一道霞光；日曆上面是一小幅日落，字牌的字浮在各個時刻的天空裡 ---- */
+
+:root[data-style='dusk'] .hero-range::-webkit-slider-thumb {
+  background: radial-gradient(circle at 50% 38%, white, var(--dusk-sun) 34%, var(--dusk-4) 72%, var(--dusk-3));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--dusk-3) 60%, transparent), 0 0 16px 2px var(--dusk-4);
+}
+:root[data-style='dusk'] .hero-range::-moz-range-thumb {
+  background: radial-gradient(circle at 50% 38%, white, var(--dusk-sun) 34%, var(--dusk-4) 72%, var(--dusk-3));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--dusk-3) 60%, transparent), 0 0 16px 2px var(--dusk-4);
+}
+:root[data-style='dusk'] .home-facts {
+  border-image: linear-gradient(90deg, var(--dusk-1), var(--dusk-2) 34%, var(--dusk-3) 70%, var(--dusk-4)) 1;
+}
+:root[data-style='dusk'] .home-title {
+  color: transparent;
+  background: linear-gradient(var(--text-h) 24%, var(--accent)) text;
+  -webkit-background-clip: text;
+}
+:root[data-style='dusk'] .home-title::after {
+  content: '';
+  display: inline-block;
+  inline-size: 108px;
+  block-size: 2px;
+  margin-block: 0.56em;
+  margin-inline-start: 6px;
+  border-radius: 2px;
+  background: linear-gradient(var(--dusk-2), var(--dusk-3) 45%, var(--dusk-4) 70%, transparent);
+}
+:root[data-style='dusk'] .day-paper {
+  padding-top: 120px;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+/* 日曆上半張的圖：天空、快下山的太陽，前面三層山往下化進紙裡 */
+:root[data-style='dusk'] .day-paper::before {
+  inset: 0 0 auto;
+  height: 112px;
+  border-radius: 0;
+  background:
+    radial-gradient(circle at 22% 13px, var(--surface) 4px, transparent 4.5px),
+    radial-gradient(circle at 78% 13px, var(--surface) 4px, transparent 4.5px),
+    radial-gradient(circle at 26% 62px, var(--dusk-sun) 11px, transparent 12px),
+    radial-gradient(circle at 26% 62px, color-mix(in srgb, var(--dusk-sun) 60%, transparent), transparent 60px),
+    var(--sunset);
+  -webkit-mask: linear-gradient(#000 62%, transparent);
+  mask: linear-gradient(#000 62%, transparent);
+}
+:root[data-style='dusk'] .day-paper::after {
+  content: '';
+  position: absolute;
+  inset: 34px 0 auto;
+  height: 90px;
+  background: color-mix(in srgb, var(--dusk-1) 42%, var(--on-sky-dark));
+  -webkit-mask: var(--ridge) 60% 0 / 190% 100% no-repeat;
+  mask: var(--ridge) 60% 0 / 190% 100% no-repeat;
+  pointer-events: none;
+}
+:root[data-style='dusk'] .cover-frame {
+  box-shadow: var(--shadow-card);
+  transition: box-shadow 0.35s;
+}
+:root[data-style='dusk'] .shelf h3 {
+  border-image: var(--afterglow) 1;
+}
+:root[data-style='dusk'] .plates {
+  gap: 20px;
+}
+:root[data-style='dusk'] .plate {
+  align-items: center;
+  padding: 18px 20px 20px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-card);
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    var(--rim) border-box;
+  box-shadow: var(--shadow-card);
+  transition: box-shadow 0.35s;
+}
+:root[data-style='dusk'] .plate-glyph {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: var(--sunset) 0 78% / 100% 300%;
+  color: var(--on-sky-light);
+  font-size: 27px;
+  line-height: 1;
+}
+/* 一塊一個時刻：日落、天剛黑、入夜、快日落 */
+:root[data-style='dusk'] .plates li:nth-child(4n + 2) .plate-glyph {
+  background-position-y: 52%;
+}
+:root[data-style='dusk'] .plates li:nth-child(4n + 3) .plate-glyph {
+  background:
+    radial-gradient(circle at 24% 27%, var(--on-sky-light) 0.7px, transparent 1.3px),
+    radial-gradient(circle at 71% 14%, var(--on-sky-light) 0.9px, transparent 1.5px),
+    radial-gradient(circle at 87% 47%, var(--on-sky-light) 0.6px, transparent 1.2px),
+    var(--sunset) 0 18% / 100% 300%;
+}
+:root[data-style='dusk'] .plates li:nth-child(4n + 4) .plate-glyph {
+  background-position-y: 64%;
+}
+@media (hover: hover) {
+  :root[data-style='dusk'] .cover:hover .cover-frame,
+  :root[data-style='dusk'] a.plate:hover {
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.03), 0 24px 40px -22px var(--dusk-3);
+  }
+}
+:root[data-style='dusk'] .note {
+  border-color: transparent;
+  border-radius: 10px;
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    var(--rim) border-box;
+  box-shadow: var(--shadow-card);
+}
+:root[data-style='dusk'] .note::before {
+  background: var(--afterglow);
+  opacity: 0.5;
+}
+/* 頁尾：最後再看一次那幾層山 */
+:root[data-style='dusk'] .home-foot {
+  position: relative;
+  padding-bottom: 176px;
+  border-image: linear-gradient(90deg, transparent, var(--dusk-1) 9%, var(--dusk-2) 36%, var(--dusk-3) 66%, var(--dusk-4) 90%, transparent) 1;
+}
+:root[data-style='dusk'] .home-foot::after {
+  content: '';
+  position: absolute;
+  inset: auto calc(50% - 50vw) 0;
+  z-index: -1;
+  height: 170px;
+  background: linear-gradient(100deg, var(--dusk-1), var(--dusk-2) 55%, var(--dusk-3));
+  opacity: 0.42;
+  -webkit-mask: var(--ridge) center / max(100%, 900px) 100% no-repeat;
+  mask: var(--ridge) center / max(100%, 900px) 100% no-repeat;
+  pointer-events: none;
+}
+
 /* ---- 花季：白色的圓角卡片，字牌的字放在一片花瓣色的圓裡 ---- */
 
 :root[data-style='bloom'] .home-title::before {

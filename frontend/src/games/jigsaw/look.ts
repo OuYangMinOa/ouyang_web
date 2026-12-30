@@ -1,5 +1,5 @@
 /**
- * 桌面的顏色：從網站現在的風格（六種 × 深淺）算出來，寫在 jigsaw.css 的 `--jg-*`，這裡只是讀出來給 WebGL 用。
+ * 桌面的顏色：從網站現在的風格（和深淺）算出來，寫在 jigsaw.css 的 `--jg-*`，這裡只是讀出來給 WebGL 用。
  */
 
 import type { Look, Rgb } from './painter'
