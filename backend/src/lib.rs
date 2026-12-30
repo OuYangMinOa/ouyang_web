@@ -30,6 +30,8 @@ pub mod games;
 pub mod haunted;
 pub mod honeypot;
 pub mod invoice;
+pub mod jigsaw;
+pub mod jigsaw_board;
 pub mod justone;
 pub mod liarsdice;
 pub mod lobby;
@@ -91,7 +93,7 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Request, State},
+    extract::{DefaultBodyLimit, Path as UrlPath, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -152,6 +154,8 @@ pub struct AppState {
     pub dinner: Arc<party::Parties<dinner::Dinner>>,
     /// 遊戲室：同一群人換著玩不同遊戲（只在記憶體裡，見 lobby.rs）
     pub lobbies: Arc<lobby::Lobbies>,
+    /// 多人拼圖中有人在的（拼圖本身存在資料庫，見 jigsaw.rs）
+    pub jigsaw: Arc<jigsaw::Tables>,
     /// 俄羅斯方塊單人模式進行中的局（上傳排行榜前檢查中間態用）
     pub tetris_runs: Arc<tetris_scores::Runs>,
     /// 魔法氣泡單人模式進行中的局
@@ -238,6 +242,7 @@ impl AppState {
             mahjong: Arc::default(),
             dinner: Arc::default(),
             lobbies: Arc::default(),
+            jigsaw: Arc::default(),
             tetris_runs: Arc::default(),
             puyo_runs: Arc::default(),
             music_dir: PathBuf::from("data/music"),
@@ -416,6 +421,13 @@ pub fn router(state: AppState, static_dir: &Path) -> Router {
         .route("/games/dinner/party/{code}/ws", get(party::connect::<dinner::Dinner>))
         .route("/games/lobby", post(lobby::create))
         .route("/games/lobby/{code}/ws", get(lobby::connect))
+        .route(
+            "/games/jigsaw",
+            get(jigsaw::list).post(jigsaw::create).layer(DefaultBodyLimit::max(jigsaw::MAX_IMAGE_BYTES)),
+        )
+        .route("/games/jigsaw/{id}", delete(jigsaw::remove))
+        .route("/games/jigsaw/{id}/image", get(jigsaw::image))
+        .route("/games/jigsaw/{id}/ws", get(jigsaw::connect))
         .route("/music", get(music::list_tracks))
         .route("/music/files/{name}", get(music::track_file))
         .route("/music/s/{alias}", get(music::shared_file))
@@ -473,6 +485,12 @@ pub fn router(state: AppState, static_dir: &Path) -> Router {
         .delete(mcp_server::not_allowed)
         .options(mcp_server::preflight);
 
+    // 一張拼圖的頁面：標題換成它的名字（見 jigsaw.rs）
+    let jigsaw_page = prerender.clone();
+    let jigsaw_page = get(move |State(state): State<AppState>, UrlPath(id): UrlPath<String>, request: Request| {
+        jigsaw::page(jigsaw_page.clone(), state, id, request)
+    });
+
     let recorder = access_log::Recorder::new(state.clone(), static_dir);
     Router::new()
         .nest("/api", api)
@@ -488,6 +506,7 @@ pub fn router(state: AppState, static_dir: &Path) -> Router {
         .route_service("/about/", get(prerender::about).with_state(prerender.clone()))
         .route_service("/llms.txt", get(prerender::llms_txt).with_state(prerender.clone()))
         .route_service("/index.md", get(prerender::index_md).with_state(prerender))
+        .route("/games/jigsaw/{id}", jigsaw_page)
         .fallback_service(spa)
         // 在 /api 和前端之前攔下 `.env`（含 `/api/.env`），IP 訪問紀錄在外層，所以也會記到
         .layer(middleware::from_fn_with_state(state.clone(), honeypot::intercept))

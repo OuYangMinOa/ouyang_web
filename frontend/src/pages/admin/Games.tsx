@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router'
 import { api, errorMessage } from '../../api'
 import { usePolling } from '../../feedback/util'
 import { GAMES } from '../../games/registry'
@@ -10,6 +11,7 @@ const KIND_LABELS: Record<LiveRoom['kind'], string> = {
   duel: '雙人對戰',
   arena: '大逃殺',
   party: '派對',
+  jigsaw: '拼圖',
 }
 
 const PHASE_LABELS: Record<LiveRoom['phase'], string> = {
@@ -83,7 +85,14 @@ function RoomCard({ room }: { room: LiveRoom }) {
         <span className="live-game">
           {game.icon} {game.name}
         </span>
-        <code className="live-code">{room.code}</code>
+        {/* 拼圖的代號就是網址，點進去可以看圖、刪掉不適合的 */}
+        {room.kind === 'jigsaw' ? (
+          <Link to={`/games/jigsaw/${room.code}`}>
+            <code className="live-code">{room.code}</code>
+          </Link>
+        ) : (
+          <code className="live-code">{room.code}</code>
+        )}
         <span className={`live-phase is-${room.phase}`}>{PHASE_LABELS[room.phase] ?? room.phase}</span>
       </header>
       <p className="muted">{meta.join(' · ')}</p>

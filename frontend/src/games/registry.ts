@@ -82,6 +82,16 @@ export const GAMES: GameInfo[] = [
     music: () => import('./draw/song'),
   },
   {
+    id: 'jigsaw',
+    name: '多人拼圖',
+    icon: '🧩',
+    blurb: '放上一張圖、選要切成幾片，把網址傳出去就能一起拼。看得到彼此的滑鼠，沒有人數上限，也不會過期，隨時都能回來接著拼。',
+    tags: ['多人', '線上', '合作'],
+    category: '派對',
+    component: lazyPage(() => import('./jigsaw')),
+    fullscreen: true,
+  },
+  {
     id: 'antique',
     name: '古董局中局',
     icon: '🏺',

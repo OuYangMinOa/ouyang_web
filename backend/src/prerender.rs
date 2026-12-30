@@ -6,6 +6,7 @@
 //! - `/about`：`.prerender/about.html`，關於頁
 //! - 其他網址：`.prerender/spa.html`，標題是站名、內容是首頁（React 載入後換成那一頁）。
 //!   canonical 和 og:url 要看網址，這裡在 `</head>` 前補上；帶參數或結尾斜線的網址都指向同一個正式網址
+//! - 靠傳網址給別人的頁面（一張拼圖）：同一份 spa.html，標題和說明換成它自己的，見 `Prerender::unlisted`
 //! - `/llms.txt`、`/index.md`：給 AI 看的網站簡介，和首頁的 Markdown 版
 //!
 //! `.prerender` 是點開頭的資料夾，`hide_dot_paths` 讓 `/.prerender/…` 回 404，只能從這裡的路由拿到。
@@ -40,9 +41,19 @@ impl Prerender {
 
     /// 首頁和關於頁以外的前端頁面：spa.html 補上這一頁的 canonical 和 og:url
     pub async fn page(&self, request: Request) -> Response {
+        self.shell(request, |html| html).await
+    }
+
+    /// 拿到網址的人才知道的頁面：標題和說明換成它自己的，貼到聊天室的預覽才看得出是什麼；請搜尋引擎不要收錄
+    pub async fn unlisted(&self, request: Request, title: &str, description: &str) -> Response {
+        self.shell(request, |html| with_card(&html, title, description)).await
+    }
+
+    async fn shell(&self, request: Request, dress: impl FnOnce(String) -> String) -> Response {
         let Ok(html) = tokio::fs::read_to_string(self.static_dir.join(DIR).join("spa.html")).await else {
             return self.index(request).await;
         };
+        let html = dress(html);
         let html = match site_origin(request.headers(), self.secure) {
             Some(origin) => with_page_url(&html, &format!("{origin}{}", canonical_path(request.uri().path()))),
             None => html,
@@ -111,9 +122,41 @@ fn with_page_url(html: &str, url: &str) -> String {
     html.replacen("</head>", &tags, 1)
 }
 
+/// 換上這一頁自己的標題和說明
+fn with_card(html: &str, title: &str, description: &str) -> String {
+    let html = replace_between(html, "<title>", "</title>", title);
+    let html = replace_between(&html, "<meta property=\"og:title\" content=\"", "\"", title);
+    let html = replace_between(&html, "<meta property=\"og:description\" content=\"", "\"", description);
+    let html = replace_between(&html, "<meta name=\"description\" content=\"", "\"", description);
+    html.replacen("</head>", "  <meta name=\"robots\" content=\"noindex\" />\n  </head>", 1)
+}
+
+/// 把 `before` 到下一個 `after` 之間換成 `text`；找不到就不動
+fn replace_between(html: &str, before: &str, after: &str, text: &str) -> String {
+    let Some(start) = html.find(before).map(|at| at + before.len()) else { return html.to_owned() };
+    let Some(len) = html[start..].find(after) else { return html.to_owned() };
+    format!("{}{}{}", &html[..start], escape_xml(text), &html[start + len..])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_can_wear_its_own_title() {
+        let html = "<head><title>歐陽天地</title><meta name=\"description\" content=\"網站\" />\
+                    <meta property=\"og:title\" content=\"歐陽天地\" /><meta property=\"og:description\" content=\"網站\" /></head>";
+        let page = with_card(html, "\"貓\"</title><script>", "96 片");
+        assert_eq!(
+            page,
+            "<head><title>&quot;貓&quot;&lt;/title&gt;&lt;script&gt;</title><meta name=\"description\" content=\"96 片\" />\
+             <meta property=\"og:title\" content=\"&quot;貓&quot;&lt;/title&gt;&lt;script&gt;\" />\
+             <meta property=\"og:description\" content=\"96 片\" />  <meta name=\"robots\" content=\"noindex\" />\n  </head>"
+        );
+        // 少了哪個標籤就跳過
+        assert_eq!(replace_between("<title>x", "<title>", "</title>", "y"), "<title>x");
+        assert_eq!(replace_between("x", "<title>", "</title>", "y"), "x");
+    }
 
     #[test]
     fn trailing_slashes_point_to_the_same_page() {

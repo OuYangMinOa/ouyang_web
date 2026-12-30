@@ -27,6 +27,7 @@ mod game_monitor;
 mod game_settings;
 mod games;
 mod honeypot;
+mod jigsaw;
 mod lobby;
 mod mcp_server;
 mod mecha;

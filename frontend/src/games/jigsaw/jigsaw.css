@@ -1,0 +1,1655 @@
+/* 多人拼圖。
+   一張拼圖（.jg-root）是整個畫面的桌面，蓋住網站的頁首和側邊欄，按鈕浮在上面；建立頁（.jg-create）是一般的頁面。
+   桌墊、底板、縫線、畫框的顏色都從現在的風格（六種 × 深淺）混出來，look.ts 讀給 WebGL 用。 */
+.jg-root,
+.jg-create {
+  --jg-mat: color-mix(in oklab, var(--bg), var(--text) 26%);
+  --jg-tray: color-mix(in oklab, var(--bg), var(--text) 5%);
+  --jg-stitch: color-mix(in oklab, var(--jg-mat), var(--accent) 62%);
+  /* 影子的顏色和濃度：對話框後面的遮罩，每種風格都是自己色調的深色 */
+  --jg-shade: var(--scrim);
+  --jg-paper: color-mix(in oklab, var(--piece-face), var(--surface) 45%);
+  --jg-frame: color-mix(in oklab, var(--board), var(--board-line) 62%);
+  --jg-glow: color-mix(in oklab, var(--accent), var(--on-sky-light) 72%);
+  --jg-tip: var(--surface);
+}
+
+.jg-root {
+  --jg-t: max(12px, env(safe-area-inset-top));
+  --jg-r: max(12px, env(safe-area-inset-right));
+  --jg-b: max(12px, env(safe-area-inset-bottom));
+  --jg-l: max(12px, env(safe-area-inset-left));
+  /* 浮在桌面上的牌子 */
+  --jg-panel: color-mix(in srgb, var(--surface) 93%, transparent);
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  overflow: hidden;
+  /* 有的風格 --paper 是好幾層，不能跟底色寫在同一行 */
+  background-color: var(--bg);
+  background-image: var(--paper);
+  background-size: var(--paper-size);
+  color: var(--text-h);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+/* ───────── 桌面 ───────── */
+.jg-table,
+.jg-table canvas,
+.jg-cursors {
+  position: absolute;
+  inset: 0;
+}
+.jg-table canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.jg-table > canvas {
+  touch-action: none;
+}
+.jg-table > canvas[data-over='piece'] {
+  cursor: grab;
+}
+.jg-table > canvas[data-hand='hold'],
+.jg-table > canvas[data-hand='pan'] {
+  cursor: grabbing;
+}
+.jg-table > canvas[data-hand='ping'] {
+  cursor: help;
+}
+.jg-cursors {
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* 別人的名牌，掛在箭頭右下；箭頭畫在畫布上（cursors.ts） */
+.jg-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 9em;
+  padding: 2px 9px 3px;
+  border-radius: 4px 11px 11px 11px;
+  background: var(--who);
+  color: var(--lot-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 2px 6px -1px var(--scrim);
+  will-change: transform;
+  animation: jg-tag 0.16s ease-out;
+}
+@keyframes jg-tag {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ───────── 「？」（pings.ts） ─────────
+   .jg-ping 是一個點，裡面的東西都繞著它擺：漣漪貼在桌上，拼圖立在上面，名字在最上面
+   （下面要留給那個人的滑鼠和名牌，按 G 點的時候就在同一個地方） */
+.jg-pings {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.jg-ping {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+}
+.jg-root .jg-pings [hidden] {
+  display: none;
+}
+.jg-ping > * {
+  position: absolute;
+  animation: jg-ping 3.4s linear both;
+}
+/* 三圈的時間差就是聲音那三下的時間差 */
+.jg-ping i {
+  top: -64px;
+  left: -64px;
+  width: 128px;
+  height: 128px;
+  box-sizing: border-box;
+  border: 4px solid var(--who);
+  border-radius: 50%;
+  /* 底下的圖什麼顏色都有，兩邊描亮才看得到 */
+  box-shadow:
+    0 0 0 1.5px color-mix(in srgb, var(--jg-tip) 80%, transparent),
+    inset 0 0 0 1.5px color-mix(in srgb, var(--jg-tip) 80%, transparent);
+  opacity: 0;
+  animation: jg-ripple 0.8s 0.1s cubic-bezier(0.15, 0.6, 0.4, 1) backwards;
+}
+.jg-ping i:nth-of-type(2) {
+  animation-duration: 1.15s;
+  animation-delay: 0.14s;
+}
+.jg-ping i:nth-of-type(3) {
+  animation-duration: 1.6s;
+  animation-delay: 0.18s;
+}
+/* 凸出來的那一頭在 55.5% 的地方，對準點的位置 */
+.jg-ping svg {
+  top: -72px;
+  left: -38.3px;
+  width: 69px;
+  height: 68px;
+  transform-origin: 55.5% 104%;
+  animation-name: jg-stamp;
+  filter: drop-shadow(0 6px 5px color-mix(in srgb, var(--jg-shade), transparent 45%));
+}
+.jg-ping-piece {
+  fill: var(--who);
+  stroke: var(--jg-tip);
+  stroke-width: 1.1;
+}
+.jg-ping-ask {
+  fill: none;
+  stroke: var(--lot-ink);
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.jg-ping b,
+.jg-away b {
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 9em;
+  padding: 2px 9px 3px;
+  border-radius: 11px;
+  background: var(--who);
+  color: var(--lot-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jg-ping b {
+  bottom: 74px;
+  translate: -50%;
+}
+/* 太靠近上緣就整個翻到下面：拼圖不轉那半圈，凸出來的那一頭朝上 */
+.jg-ping[data-low] svg {
+  top: 4px;
+  left: -30.7px;
+  transform-origin: 44.5% -4%;
+}
+.jg-ping[data-low] .jg-ping-piece {
+  transform: none;
+}
+/* 這樣問號的點會碰到下面的凹洞，縮小一點塞在中間 */
+.jg-ping[data-low] .jg-ping-ask {
+  transform: translate(0.1px, 1.3px) scale(0.83);
+}
+.jg-ping[data-low] b {
+  top: 76px;
+  bottom: auto;
+}
+@keyframes jg-ping {
+  0% {
+    opacity: 0;
+  }
+  5%,
+  88% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+/* 從上面蓋下來、彈一下，站著，最後縮回去 */
+@keyframes jg-stamp {
+  0% {
+    opacity: 0;
+    transform: translateY(-34px) scale(1.7) rotate(-14deg);
+  }
+  3.4% {
+    opacity: 1;
+    transform: scale(0.86, 0.8) rotate(4deg);
+  }
+  5.6% {
+    transform: scale(1.07) rotate(-3deg);
+  }
+  8.5% {
+    transform: none;
+  }
+  88% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@keyframes jg-ripple {
+  0% {
+    opacity: 1;
+    transform: scale(0.1);
+  }
+  45% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: none;
+    border-width: 1.5px;
+  }
+}
+
+/* 點在畫面外面的：在邊緣指方向，按了飛過去 */
+.jg-root .jg-away {
+  position: absolute;
+  top: -24px;
+  left: -24px;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  pointer-events: auto;
+  animation: jg-tag 0.2s ease-out;
+}
+.jg-away svg {
+  width: 44px;
+  height: 44px;
+  filter: drop-shadow(0 3px 4px color-mix(in srgb, var(--jg-shade), transparent 40%));
+}
+.jg-away .jg-ping-piece {
+  stroke-width: 1.5;
+}
+/* 指方向的箭頭：繞著拼圖轉 */
+.jg-away i {
+  position: absolute;
+  inset: 0;
+  transform: rotate(var(--turn));
+}
+.jg-away i::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: -9px;
+  border: 7px solid transparent;
+  border-left: 9px solid var(--who);
+  border-right: 0;
+  transform: translateY(-50%);
+  animation: jg-nudge 0.9s ease-in-out infinite alternate;
+}
+@keyframes jg-nudge {
+  to {
+    transform: translate(5px, -50%);
+  }
+}
+.jg-away b {
+  position: absolute;
+  top: 45px;
+  font-size: 11px;
+}
+
+/* ───────── 聊天（Chat.tsx） ───────── */
+.jg-who {
+  display: inline-block;
+  max-width: 9em;
+  padding: 1px 8px 2px;
+  border-radius: 4px 10px 10px 10px;
+  color: var(--lot-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
+}
+/* 剛說的話在左下角飄過，不擋住拼圖的操作 */
+.jg-floats {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(var(--jg-b) + 62px);
+  left: var(--jg-l);
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  width: min(360px, calc(100% - var(--jg-l) - var(--jg-r)));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+.jg-floats li {
+  display: -webkit-box;
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: calc(4.5em + 14px);
+  padding: 6px 13px 7px 7px;
+  border: var(--stroke) solid var(--line);
+  border-radius: 6px 15px 15px 15px;
+  background: var(--jg-panel);
+  box-shadow: var(--shadow-ctl);
+  color: var(--text-h);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  animation: jg-float 9s both;
+}
+.jg-floats .jg-who {
+  margin-right: 7px;
+}
+@keyframes jg-float {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  2.5%,
+  93% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.jg-chat {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(var(--jg-b) + 62px);
+  left: var(--jg-l);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(330px, calc(100% - var(--jg-l) - var(--jg-r)));
+  max-height: min(440px, calc(100dvh - var(--jg-t) - var(--jg-b) - 130px));
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  animation: jg-rise 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+@keyframes jg-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+/* 鍵盤蓋上來了：貼著鍵盤上緣 */
+.jg-chat[data-typing] {
+  bottom: calc(var(--under) + 8px);
+  max-height: calc(var(--room) - var(--jg-t) - 64px);
+}
+.jg-chat header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 3px 0 16px;
+}
+.jg-chat h2 {
+  margin: 0;
+  font: 700 16px/1.4 var(--serif);
+  color: var(--text-h);
+}
+.jg-chat ol {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 2px 16px 12px;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+  -webkit-user-select: text;
+  color: var(--text-h);
+  font-size: 15px;
+  line-height: 1.55;
+}
+.jg-chat ol:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+.jg-chat li {
+  margin-top: 11px;
+}
+.jg-chat li:first-child {
+  margin-top: 2px;
+}
+.jg-chat li.again {
+  margin-top: 2px;
+}
+.jg-chat li p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.jg-by {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+.jg-by time {
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.jg-chat .jg-day {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+  font-size: 12px;
+}
+.jg-day::before,
+.jg-day::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.jg-chat .jg-quiet {
+  padding: 6px 0 8px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.7;
+}
+.jg-chat form {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+}
+.jg-chat input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  box-sizing: border-box;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.jg-root .jg-send {
+  flex: none;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+/* ───────── 牌子和按鈕 ───────── */
+.jg-plate,
+.jg-tools,
+.jg-pop,
+.jg-label,
+.jg-peek,
+.jg-top-end > button {
+  border: var(--stroke) solid var(--line);
+  background: var(--jg-panel);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+}
+
+.jg-root button {
+  font-size: 15px;
+}
+button.jg-icon,
+a.jg-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  box-sizing: border-box;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--text);
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+/* 觸控螢幕點過之後 :hover 會留著，關掉的開關看起來還像開著，所以滑過的樣子只給有滑鼠的裝置 */
+@media (hover: hover) {
+  .jg-icon:hover {
+    background: color-mix(in srgb, var(--text) 13%, transparent);
+    color: var(--text-h);
+  }
+}
+.jg-icon[aria-pressed='true'] {
+  color: var(--accent);
+}
+.jg-tools .jg-icon[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+.jg-icon {
+  position: relative;
+}
+/* 聊天有新的話 */
+.jg-new {
+  position: absolute;
+  top: 8px;
+  right: 7px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.jg-button,
+.jg-root :where(button:not(.jg-icon)) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.jg-button {
+  min-height: 44px;
+  padding: 8px 16px;
+  box-sizing: border-box;
+  border-radius: var(--radius-ctl);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 15px;
+}
+.jg-button.quiet {
+  background: transparent;
+  color: var(--text-h);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+@media (hover: hover) {
+  .jg-button.quiet:hover {
+    background: color-mix(in srgb, var(--text) 10%, transparent);
+  }
+}
+.jg-button:focus-visible,
+.jg-icon:focus-visible,
+.jg-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ───────── 上面一排 ───────── */
+.jg-top {
+  position: absolute;
+  z-index: 5;
+  top: var(--jg-t);
+  left: var(--jg-l);
+  right: var(--jg-r);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+}
+.jg-top > * {
+  pointer-events: auto;
+}
+.jg-plate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 1px 18px 1px 2px;
+  box-sizing: border-box;
+  border-radius: var(--radius-card);
+}
+.jg-plate:not(:has(.jg-plate-text)) {
+  padding-right: 2px;
+}
+.jg-plate-text {
+  min-width: 0;
+}
+.jg-plate h1 {
+  margin: 0;
+  max-width: 22em;
+  overflow: hidden;
+  font: 700 15px/1.35 var(--serif);
+  color: var(--text-h);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jg-plate p {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.jg-plate strong {
+  color: var(--text-h);
+}
+
+.jg-meter {
+  flex: none;
+  overflow: visible;
+}
+.jg-meter-back {
+  fill: color-mix(in srgb, var(--text) 18%, transparent);
+}
+.jg-meter-fill {
+  fill: var(--accent);
+  transition: clip-path 0.5s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.jg-meter-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.1;
+}
+
+.jg-top-end {
+  display: flex;
+  gap: 8px;
+}
+.jg-root .jg-top-end > button {
+  min-height: 48px;
+  border-radius: var(--radius-card);
+  background: var(--jg-panel);
+  color: var(--text-h);
+  font-variant-numeric: tabular-nums;
+}
+.jg-root .jg-top-end > button[aria-expanded='true'],
+.jg-root .jg-top-end > .jg-icon[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--surface), var(--text) 12%);
+  color: var(--text-h);
+}
+@media (hover: hover) {
+  .jg-root .jg-top-end > button:hover {
+    background: color-mix(in srgb, var(--surface), var(--text) 12%);
+    color: var(--text-h);
+  }
+}
+.jg-root .jg-top-end > .jg-icon {
+  width: 48px;
+  height: 48px;
+}
+.jg-root .jg-top-end > .jg-invite-button {
+  padding: 0 16px 0 13px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.jg-root .jg-top-end > .jg-invite-button[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--accent), var(--text-h) 14%);
+  color: var(--on-accent);
+}
+@media (hover: hover) {
+  .jg-root .jg-top-end > .jg-invite-button:hover {
+    background: color-mix(in srgb, var(--accent), var(--text-h) 14%);
+    color: var(--on-accent);
+  }
+}
+.jg-root .jg-top-end > .jg-people-button {
+  padding: 0 14px 0 9px;
+}
+.jg-faces {
+  display: flex;
+}
+.jg-faces i {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--surface);
+  color: var(--lot-ink);
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 1;
+}
+.jg-faces i + i {
+  margin-left: -5px;
+}
+/* 前面的疊在後面的上面，才看得到每個人的第一個字 */
+.jg-faces i {
+  position: relative;
+}
+.jg-faces i:nth-child(1) {
+  z-index: 3;
+}
+.jg-faces i:nth-child(2) {
+  z-index: 2;
+}
+.jg-faces i:nth-child(3) {
+  z-index: 1;
+}
+
+/* ───────── 掉下來的小卡片 ───────── */
+.jg-pop {
+  position: absolute;
+  top: 58px;
+  right: 0;
+  width: min(312px, 100%);
+  max-height: calc(100dvh - var(--jg-t) - var(--jg-b) - 70px);
+  padding: 16px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  animation: jg-drop 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+@keyframes jg-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+.jg-pop h2 {
+  margin: 0 0 12px;
+  font: 700 16px/1.4 var(--serif);
+  color: var(--text-h);
+}
+.jg-note {
+  margin: 12px 0 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.jg-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+.jg-count {
+  flex: none;
+  margin-left: auto;
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.jg-me {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+}
+.jg-me input {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.jg-people {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.jg-root .jg-people button {
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 4px 10px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-h);
+}
+@media (hover: hover) {
+  .jg-root .jg-people button:not(:disabled):hover {
+    background: color-mix(in srgb, var(--text) 10%, transparent);
+  }
+}
+.jg-people button:disabled {
+  opacity: 0.6;
+}
+.jg-people svg {
+  color: var(--text);
+}
+.jg-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jg-rest {
+  padding: 8px 10px 0;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.jg-qr {
+  display: block;
+  width: 168px;
+  height: 168px;
+  margin: 0 auto 14px;
+  border-radius: 8px;
+  image-rendering: pixelated;
+}
+.jg-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-ctl);
+}
+.jg-url code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-h);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: all;
+  -webkit-user-select: all;
+}
+.jg-root .jg-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-h);
+  font-size: 15px;
+  text-decoration: none;
+}
+.jg-url + .jg-row {
+  margin-top: 8px;
+}
+.jg-row svg {
+  color: var(--text);
+}
+@media (hover: hover) {
+  .jg-row:hover {
+    background: color-mix(in srgb, var(--text) 10%, transparent);
+  }
+}
+.jg-root .jg-row.danger,
+.jg-row.danger svg {
+  color: var(--danger);
+}
+.jg-menu {
+  margin: -8px;
+}
+.jg-ask {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* ───────── 下面的工具 ───────── */
+.jg-tools {
+  position: absolute;
+  z-index: 4;
+  bottom: var(--jg-b);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: calc(var(--radius-card) + 2px);
+  transform: translateX(-50%);
+}
+.jg-tools hr {
+  flex: none;
+  width: 1px;
+  height: 22px;
+  margin: 0 5px;
+  border: 0;
+  background: var(--border);
+}
+
+/* ───────── 原圖 ───────── */
+.jg-peek {
+  position: absolute;
+  z-index: 3;
+  top: calc(var(--jg-t) + 60px);
+  right: var(--jg-r);
+  width: min(270px, 42vw);
+  margin: 0;
+  padding: 6px;
+  border-radius: var(--radius-card);
+  animation: jg-drop 0.2s ease-out;
+}
+.jg-root .jg-peek-image {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.jg-peek img {
+  display: block;
+  width: 100%;
+  max-height: 46vh;
+  object-fit: contain;
+  border-radius: calc(var(--radius-ctl) - 2px);
+}
+.jg-root .jg-peek > .jg-icon {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  border-radius: 50%;
+  background: var(--jg-panel);
+  color: var(--text-h);
+  scale: 0.82;
+}
+.jg-peek[data-size='big'] {
+  z-index: 8;
+  inset: calc(var(--jg-t) + 56px) var(--jg-r) calc(var(--jg-b) + 60px) var(--jg-l);
+  display: grid;
+  place-items: center;
+  width: auto;
+}
+.jg-peek[data-size='big'] .jg-peek-image {
+  height: 100%;
+  cursor: zoom-out;
+}
+.jg-peek[data-size='big'] img {
+  position: absolute;
+  inset: 6px;
+  width: calc(100% - 12px);
+  height: calc(100% - 12px);
+  max-height: none;
+}
+
+/* ───────── 短短一句話 ───────── */
+.jg-toasts {
+  position: absolute;
+  z-index: 6;
+  top: calc(var(--jg-t) + 60px);
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.jg-toast,
+.jg-hint {
+  margin: 0;
+  padding: 7px 16px;
+  border-radius: var(--radius-pill);
+  background: var(--text-h);
+  color: var(--bg);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.jg-toast {
+  animation: jg-toast 2.6s both;
+}
+.jg-toast.steady {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  animation: jg-drop 0.2s ease-out;
+}
+@keyframes jg-toast {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  8%,
+  88% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.jg-spin {
+  width: 13px;
+  height: 13px;
+  box-sizing: border-box;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: jg-turn 0.9s linear infinite;
+}
+@keyframes jg-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.jg-hint {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(var(--jg-b) + 64px);
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+  text-align: center;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* ───────── 載入、打不開 ───────── */
+.jg-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 18px;
+  padding: 24px;
+  text-align: center;
+  background-color: var(--bg);
+  background-image: var(--paper);
+  background-size: var(--paper-size);
+}
+.jg-veil p {
+  margin: 0;
+  max-width: 24em;
+  color: var(--text);
+  line-height: 1.7;
+}
+.jg-veil-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+/* ───────── 拼完的說明牌：像美術館掛在畫框旁邊的作品標籤 ─────────
+   位置由 stage.ts 的 hang() 決定：寬螢幕在畫框右邊，窄螢幕在畫框下面 */
+.jg-label {
+  position: absolute;
+  z-index: 4;
+  right: 0;
+  left: 0;
+  width: min(420px, calc(100% - var(--jg-l) - var(--jg-r)));
+  max-height: calc(44dvh - var(--jg-b));
+  margin: 0 auto;
+  padding: 18px 20px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  border-radius: var(--radius-ctl);
+  background: var(--jg-paper);
+  animation: jg-hang 0.7s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+.jg-label[data-beside] {
+  right: auto;
+  width: 256px;
+  max-height: calc(100dvh - var(--jg-t) - var(--jg-b) - 64px);
+  margin: 0;
+}
+@keyframes jg-hang {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+}
+.jg-label > .jg-icon {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+.jg-label h2 {
+  margin: 0 32px 4px 0;
+  font: 700 21px/1.4 var(--serif);
+  color: var(--text-h);
+}
+.jg-label-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+}
+.jg-label-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin: 12px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--border);
+  color: var(--text-h);
+  font-size: 15px;
+  list-style: none;
+}
+.jg-label-names b {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.jg-label-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.jg-root .jg-label-actions > * {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+.jg-root .jg-label-tab {
+  position: absolute;
+  z-index: 4;
+  bottom: var(--jg-b);
+  left: 50%;
+  min-height: 44px;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--jg-panel);
+  box-shadow: var(--shadow);
+  color: var(--text-h);
+  transform: translateX(-50%);
+}
+
+/* ───────── 窄螢幕 ───────── */
+@media (max-width: 640px) {
+  .jg-root {
+    --jg-t: max(8px, env(safe-area-inset-top));
+    --jg-r: max(8px, env(safe-area-inset-right));
+    --jg-l: max(8px, env(safe-area-inset-left));
+  }
+  .jg-top {
+    gap: 6px;
+  }
+  .jg-top-end {
+    gap: 6px;
+  }
+  .jg-plate {
+    gap: 6px;
+    padding-right: 12px;
+  }
+  .jg-faces i:nth-child(n + 2) {
+    display: none;
+  }
+  .jg-root .jg-top-end > .jg-people-button {
+    gap: 5px;
+    padding: 0 10px 0 7px;
+  }
+  .jg-root .jg-top-end > .jg-invite-button {
+    width: 46px;
+    padding: 0;
+  }
+  .jg-invite-button span {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .jg-root .jg-top-end > .jg-icon {
+    width: 40px;
+  }
+  .jg-tools .wide-only,
+  .jg-tools hr:first-of-type {
+    display: none;
+  }
+  /* 七個按鈕，360px 也要放得下 */
+  .jg-tools .jg-icon {
+    width: 41px;
+  }
+  .jg-floats li:nth-last-child(n + 4) {
+    display: none;
+  }
+  .jg-floats,
+  .jg-chat {
+    width: calc(100% - var(--jg-l) - var(--jg-r));
+  }
+  /* 拼完了上面多一個聊天按鈕，進度也不用看了：位置讓給標題 */
+  .jg-root[data-finished] .jg-plate .jg-meter {
+    display: none;
+  }
+  /* 第一次來的提示還在，讓到它上面 */
+  .jg-hint ~ .jg-floats {
+    bottom: calc(var(--jg-b) + 126px);
+  }
+}
+/* 夠寬的話，聊天就在工具列旁邊，不用讓到它上面 */
+@media (min-width: 1240px) {
+  .jg-floats,
+  .jg-chat {
+    bottom: var(--jg-b);
+  }
+}
+/* 拼完了沒有工具列 */
+.jg-root[data-finished] .jg-floats,
+.jg-root[data-finished] .jg-chat:not([data-typing]) {
+  bottom: var(--jg-b);
+}
+/* 手機的說明牌在下面，話改從上面飄過（讓開牌子和「誰來了」的提示） */
+@media (max-width: 640px) {
+  .jg-root[data-finished] .jg-floats {
+    top: calc(var(--jg-t) + 100px);
+    bottom: auto;
+  }
+}
+
+/* 前面的 .jg-root 是為了蓋過上面各自的 animation；::after 放進 :is() 會整條失效，要分開寫 */
+@media (prefers-reduced-motion: reduce) {
+  .jg-root :is(.jg-pop, .jg-peek, .jg-label, .jg-tag, .jg-chat, .jg-floats li, .jg-ping > *, .jg-away),
+  .jg-root .jg-away i::after {
+    animation: none;
+  }
+  .jg-ping i:first-of-type {
+    opacity: 0.8;
+    scale: 0.42;
+  }
+}
+
+/* ───────── 各種風格 ───────── */
+/* 紙做的風格：牌子是實心的紙，不要毛玻璃 */
+:root:is([data-style='doodle'], [data-style='sticker']) .jg-root {
+  --jg-panel: var(--surface);
+}
+:root:is([data-style='doodle'], [data-style='sticker'], [data-style='mist'])
+  :is(.jg-plate, .jg-tools, .jg-pop, .jg-label, .jg-peek, .jg-top-end > button) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+/* 貼紙的實心影子很大，並排的牌子會壓到隔壁，改用按鈕的小影子 */
+:root[data-style='sticker'] .jg-root :is(.jg-plate, .jg-tools, .jg-top-end > button) {
+  box-shadow: var(--shadow-ctl);
+}
+/* 山嵐很安靜：不要彈跳的動畫 */
+:root[data-style='mist']
+  .jg-root
+  :is(.jg-pop, .jg-peek, .jg-label, .jg-tag, .jg-chat, .jg-floats li, .jg-ping > *, .jg-away),
+:root[data-style='mist'] .jg-root .jg-away i::after {
+  animation: none;
+}
+/* 漣漪不會動，留一圈圈住點的地方 */
+:root[data-style='mist'] .jg-ping i:first-of-type {
+  opacity: 0.8;
+  scale: 0.42;
+}
+
+/* ───────── 建立頁 ───────── */
+.jg-bench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
+  gap: 32px;
+  align-items: center;
+}
+/* 桌墊：跟拼的時候同一塊，縫線也一樣 */
+.jg-mat {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 300px;
+  padding: clamp(26px, 5cqi, 48px);
+  box-sizing: border-box;
+  border-radius: var(--radius-card);
+  background: linear-gradient(
+    158deg,
+    color-mix(in oklab, var(--jg-mat), var(--surface) 22%),
+    var(--jg-mat) 62%
+  );
+  box-shadow: 0 16px 34px -22px var(--jg-shade);
+}
+.jg-mat::before {
+  content: '';
+  position: absolute;
+  inset: 11px;
+  border: 1.5px dashed var(--jg-stitch);
+  border-radius: calc(var(--radius-card) * 0.6);
+  opacity: 0.75;
+  pointer-events: none;
+}
+.jg-mat[data-over]::before {
+  border: 2px solid var(--accent);
+  opacity: 1;
+}
+.jg-preview {
+  display: block;
+  width: 100%;
+  max-height: min(62vh, 600px);
+  /* 預覽裡被拿走那片留下的洞 */
+  color: var(--jg-tray);
+  object-fit: contain;
+  filter: drop-shadow(0 1px 1px var(--jg-shade));
+}
+button.jg-drop {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  width: 100%;
+  padding: 0;
+  border-radius: 4px;
+  background: none;
+  box-shadow: none;
+  color: var(--text-h);
+}
+button.jg-drop:disabled {
+  opacity: 1;
+}
+.jg-blank {
+  display: block;
+  width: 100%;
+  max-width: 620px;
+  overflow: visible;
+}
+.jg-blank rect {
+  fill: var(--jg-tray);
+}
+.jg-blank > path {
+  fill: none;
+  stroke: color-mix(in oklab, var(--jg-mat), var(--text) 26%);
+  stroke-width: 1.6;
+}
+.jg-blank-piece {
+  fill: var(--accent);
+  filter: drop-shadow(0 0.5px 0.7px var(--jg-shade));
+}
+.jg-blank-plus {
+  fill: none;
+  stroke: var(--on-accent);
+  stroke-width: 1.1;
+  stroke-linecap: round;
+}
+.jg-blank g {
+  transform-box: fill-box;
+}
+.jg-blank-piece,
+.jg-blank-plus {
+  transition: translate 0.35s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+.jg-mat[data-over] :is(.jg-blank-piece, .jg-blank-plus) {
+  translate: 0.5px -1.2px;
+}
+@media (hover: hover) {
+  .jg-drop:not(:disabled):hover :is(.jg-blank-piece, .jg-blank-plus) {
+    translate: 0.5px -1.2px;
+  }
+}
+.jg-drop-text {
+  display: grid;
+  gap: 2px;
+  text-align: center;
+  font-size: 14px;
+  color: color-mix(in oklab, var(--text), var(--text-h) 55%);
+}
+.jg-drop-text strong {
+  color: var(--text-h);
+  font: 700 19px/1.4 var(--serif);
+}
+
+.jg-form {
+  display: grid;
+  gap: 18px;
+  align-content: center;
+  min-width: 0;
+}
+.jg-form fieldset {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.jg-form h2 {
+  margin: 0;
+  font: 700 23px/1.45 var(--serif);
+  color: var(--text-h);
+}
+/* 換行只斷在詞組之間 */
+.jg-form h2 span {
+  display: inline-block;
+}
+.jg-steps li,
+.jg-note {
+  text-wrap: pretty;
+}
+.jg-steps {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0 0 0 1.3em;
+  color: var(--text);
+  line-height: 1.7;
+}
+.jg-steps li::marker {
+  color: var(--accent);
+  font-weight: 700;
+}
+.jg-size-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.jg-size-head output {
+  color: var(--text-h);
+}
+.jg-size-head strong {
+  font: 700 42px/1 var(--serif);
+}
+.jg-size-head .muted {
+  margin-left: auto;
+}
+.jg-form input[type='range'] {
+  width: 100%;
+  min-height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  accent-color: var(--accent);
+}
+.jg-sizes {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.jg-sizes button {
+  display: grid;
+  justify-items: center;
+  padding: 6px 2px;
+  line-height: 1.35;
+}
+.jg-sizes small {
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.jg-sizes button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+.jg-title {
+  display: grid;
+  gap: 6px;
+}
+.jg-go {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.jg-go button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+}
+.jg-go button:first-child {
+  flex: 1 1 12em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.jg-go .jg-meter-back,
+.jg-go .jg-meter-line {
+  fill: color-mix(in srgb, var(--on-accent) 30%, transparent);
+  stroke: var(--on-accent);
+}
+.jg-go .jg-meter-line {
+  fill: none;
+}
+.jg-go .jg-meter-fill {
+  fill: var(--on-accent);
+}
+
+/* 最近拼過的：一幅一幅裱好的小畫 */
+.jg-recent {
+  margin-top: 44px;
+}
+.jg-recent h2 {
+  margin: 0 0 16px;
+  font-size: 18px;
+}
+.jg-recent ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 176px), 1fr));
+  gap: 26px 22px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.jg-recent li {
+  position: relative;
+}
+.jg-recent a {
+  display: grid;
+  gap: 3px;
+  color: inherit;
+  text-decoration: none;
+}
+.jg-frame {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  margin-bottom: 9px;
+  padding: 11px;
+  box-sizing: border-box;
+  border: 6px solid var(--jg-frame);
+  border-radius: 2px;
+  background: var(--jg-paper);
+  box-shadow:
+    inset 0 2px 5px -1px var(--jg-shade),
+    0 10px 18px -11px var(--jg-shade);
+  overflow: hidden;
+  transition: transform 0.2s;
+}
+@media (hover: hover) {
+  .jg-recent a:hover .jg-frame {
+    transform: translateY(-3px);
+  }
+}
+.jg-frame img {
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+.jg-frame svg {
+  width: 46px;
+  fill: color-mix(in srgb, var(--text) 26%, transparent);
+}
+.jg-recent strong {
+  overflow: hidden;
+  color: var(--text-h);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jg-status {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.jg-status b {
+  color: var(--accent);
+  font-weight: 600;
+}
+.jg-status::after,
+.jg-status i {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  border-radius: 2px;
+}
+.jg-status:has(i)::after {
+  content: '';
+  right: 0;
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+}
+.jg-status i {
+  z-index: 1;
+  min-width: 3px;
+  background: var(--accent);
+}
+.jg-recent li > .jg-icon {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  box-shadow: none;
+  color: var(--text-h);
+  opacity: 0;
+  scale: 0.8;
+  transition: opacity 0.15s;
+}
+.jg-recent li:is(:hover, :focus-within) > .jg-icon {
+  opacity: 1;
+}
+@media (hover: none) {
+  .jg-recent li > .jg-icon {
+    opacity: 0.8;
+  }
+}
+:root[data-style='mist'] :is(.jg-frame, .jg-blank-piece, .jg-blank-plus) {
+  transition: none;
+}
+:root[data-style='mist'] .jg-recent a:hover .jg-frame {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .jg-frame,
+  .jg-blank-piece,
+  .jg-blank-plus {
+    transition: none;
+  }
+}
+
+@container (max-width: 760px) {
+  .jg-bench {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
+  }
+}

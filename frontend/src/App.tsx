@@ -222,6 +222,7 @@ function App() {
                     <Route index element={<GamesHub />} />
                     <Route path="room/:code" element={<LobbyPage />} />
                     <Route path=":id" element={<GamePage />} />
+                    <Route path="jigsaw/:puzzle" element={<GamePage id="jigsaw" />} />
                   </Route>
                 </Route>
                 <Route path="/calendar" element={<AppLayout />}>
