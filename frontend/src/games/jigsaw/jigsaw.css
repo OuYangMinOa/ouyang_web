@@ -1,6 +1,6 @@
 /* 多人拼圖。
    一張拼圖（.jg-root）是整個畫面的桌面，蓋住網站的頁首和側邊欄，按鈕浮在上面；建立頁（.jg-create）是一般的頁面。
-   桌墊、底板、縫線、畫框的顏色都從現在的風格（六種 × 深淺）混出來，look.ts 讀給 WebGL 用。 */
+   桌墊、底板、縫線、畫框的顏色都從現在的風格（和深淺）混出來，look.ts 讀給 WebGL 用。 */
 .jg-root,
 .jg-create {
   --jg-mat: color-mix(in oklab, var(--bg), var(--text) 26%);

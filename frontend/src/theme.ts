@@ -1,13 +1,13 @@
 // 外觀偏好存在 localStorage，分成兩個獨立的選擇：
 // - 深淺（theme）：跟隨系統／亮色／深色 → <html data-theme>，跟隨系統時不設
-// - 風格（style）：墨與陽／花季／青花／山嵐／塗鴉／貼紙 → <html data-style>，墨與陽是預設、不設
+// - 風格（style）：墨與陽／暮山紫／花季／青花／山嵐／塗鴉／貼紙 → <html data-style>，墨與陽是預設、不設
 // index.html 裡有一段同樣邏輯的 inline script，在畫面出來前先套用，避免閃一下
 import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 
 export type ThemePreference = 'system' | 'light' | 'dark'
 /** 順序就是外觀設定裡色票的順序。加一種的時候 index.html 的 inline script 也要認得它 */
-export const STYLE_IDS = ['ink', 'bloom', 'porcelain', 'mist', 'doodle', 'sticker'] as const
+export const STYLE_IDS = ['ink', 'dusk', 'bloom', 'porcelain', 'mist', 'doodle', 'sticker'] as const
 export type StylePreference = (typeof STYLE_IDS)[number]
 /** 畫面上的一個點（clientX／clientY），新的外觀從這裡暈開 */
 export type Origin = { x: number; y: number }
@@ -84,7 +84,7 @@ function applyToRoot() {
 // ---- 換外觀的轉場 ----
 // 用 View Transitions：瀏覽器先把舊畫面拍成一張圖，新畫面從 origin 那個點蓋上去。
 // 怎麼蓋看「要換成的風格」（<html data-vt>，動畫在 components/Appearance.css）：
-// 墨與陽是墨暈開、花季是一朵花綻開、青花是轆轤上一圈一圈的弦紋、山嵐是霧漫上來、塗鴉是用筆塗滿、
+// 墨與陽是墨暈開、暮山紫是天邊亮起一條線再打開、花季是一朵花綻開、青花是轆轤上一圈一圈的弦紋、山嵐是霧漫上來、塗鴉是用筆塗滿、
 // 貼紙是一個帶白邊黑框的圓彈開。
 // 瀏覽器不支援、使用者要求減少動態，或沒給 origin（別的分頁改的）就直接換。
 

@@ -1,0 +1,196 @@
+/* 風格「暮山紫」的共用元件：顏色、形狀、霞光（--afterglow）和山的剪影（--ridge）在 index.css，這裡只調全站共用元件的質感。
+   各頁面自己的暮山紫樣式放在該頁的 CSS 裡（例如 pages/Home.css），首頁的雲、銀河和野鴨在 scene/Afterglow.tsx。
+
+   名字出自王勃〈滕王閣序〉的「煙光凝而暮山紫」。底色是煙，字是山的影子，頁面最底下永遠有一層淡淡的遠山；
+   霞光只用在細線、卡片的邊和光暈，不拿來寫字（漸層中段的對比不夠）。
+
+   權重的規則跟 doodle.css 一樣：每條都跟 App.css 裡對應的那條一樣重（前面的 :where() 不算權重），
+   App.css 沒有的新屬性整條包在 :where() 裡、權重是 0。這個檔案要在 App.css 後面載入。 */
+
+:where(:root[data-style='dusk']) {
+  accent-color: var(--accent);
+}
+:where(:root[data-style='dusk']) ::selection {
+  background: color-mix(in srgb, var(--dusk-3) 38%, transparent);
+}
+/* 沒有另外指定顏色的連結：瀏覽器預設的亮藍放在紫色底上很刺眼 */
+:where(:root[data-style='dusk'] a) {
+  color: var(--accent);
+}
+
+/* ---- 整頁的底：右上角一片霞光、最底下一層遠山，都很淡，不跟著捲。首頁有真的風景，只留霞光 ----
+   內頁的字會直接壓在上面：調濃之前先算過，--ok、--danger、--warn 在最濃的地方也要有 4.5 */
+
+/* 底色 :root 也有一份（index.css），body 的拿掉，下面兩層才不會被它蓋住 */
+:where(:root[data-style='dusk']) body {
+  background: none;
+}
+:where(:root[data-style='dusk'] body)::before,
+:where(:root[data-style='dusk'] body:not(:has(.home)))::after {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  pointer-events: none;
+}
+:where(:root[data-style='dusk'] body)::before {
+  inset: 0;
+  background:
+    radial-gradient(64vmax 40vmax at 100% -6%, color-mix(in srgb, var(--dusk-3) 12%, transparent), transparent),
+    radial-gradient(52vmax 44vmax at 34% -14%, color-mix(in srgb, var(--dusk-1) 12%, transparent), transparent);
+}
+:where(:root[data-style='dusk'] body:not(:has(.home)))::after {
+  inset: auto 0 0;
+  height: clamp(150px, 30vh, 320px);
+  background: linear-gradient(100deg, var(--dusk-1), var(--dusk-2) 55%, var(--dusk-3));
+  opacity: var(--far-hills);
+  -webkit-mask: var(--ridge) center / max(100%, 900px) 100% no-repeat;
+  mask: var(--ridge) center / max(100%, 900px) 100% no-repeat;
+}
+
+/* ---- 頁首：頁面從底下捲過去時是一層煙，下緣一條霞光 ---- */
+
+:where(:root[data-style='dusk']) .site-top {
+  background: none;
+}
+/* 糊的那層畫在 ::before：放在 .site-top 自己身上的話，裡面 position: fixed 的東西會改成以頁首為準 */
+:where(:root[data-style='dusk']:not([data-sky]) .site-top)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.5);
+  backdrop-filter: blur(14px) saturate(1.5);
+}
+/* 首頁疊在天空上的時候，天頂的顏色化得比別的風格長，雲才不會像被切了一刀 */
+:root[data-style='dusk'][data-sky] .site-top::before {
+  bottom: -58px;
+  background: linear-gradient(
+    var(--sky-strip) 34%,
+    color-mix(in srgb, var(--sky-strip) 78%, transparent) 52%,
+    color-mix(in srgb, var(--sky-strip) 34%, transparent) 74%,
+    color-mix(in srgb, var(--sky-strip) 9%, transparent) 90%,
+    transparent
+  );
+}
+:where(:root[data-style='dusk']) .site-header {
+  border-bottom-color: transparent;
+}
+:where(:root[data-style='dusk'] .site-header)::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--dusk-1) 9%,
+    var(--dusk-2) 36%,
+    var(--dusk-3) 66%,
+    var(--dusk-4) 90%,
+    transparent
+  );
+  pointer-events: none;
+}
+
+/* 站名前面一顆剛碰到地平線的太陽 */
+:where(:root[data-style='dusk']) .brand {
+  letter-spacing: 0.03em;
+}
+:where(:root[data-style='dusk'] .brand)::before {
+  content: '';
+  display: inline-block;
+  width: 1.2em;
+  height: 0.64em;
+  margin-right: 0.42em;
+  background:
+    linear-gradient(currentColor, currentColor) bottom / 100% 1.5px no-repeat,
+    radial-gradient(circle at 50% 100%, var(--dusk-4) 0.1em, var(--dusk-3) 0.34em, var(--dusk-2) 0.5em, transparent 0.53em) 0
+      0 / 100% calc(100% - 3px) no-repeat;
+}
+
+/* ---- 按鈕：主要按鈕的右邊沾到一點霞光，滑過去時漫過來 ---- */
+
+:where(:root[data-style='dusk']) button {
+  border-radius: var(--radius-ctl);
+}
+:where(:root[data-style='dusk']) button:where(:not([class])) {
+  background: linear-gradient(100deg, var(--accent) 34%, color-mix(in srgb, var(--accent) 56%, var(--dusk-3))) 0 0 / 190% 100%
+    no-repeat;
+}
+:where(:root[data-style='dusk'] button:is(:not([class]), .secondary, .danger)) {
+  transition:
+    background-position 0.4s,
+    background-color 0.15s,
+    box-shadow 0.25s;
+}
+@media (hover: hover) {
+  :where(:root[data-style='dusk']) button:where(:not([class]):enabled:hover) {
+    background-position: 100% 0;
+  }
+  :where(:root[data-style='dusk'] button:not([class]):enabled:hover) {
+    box-shadow: 0 10px 22px -12px var(--dusk-3);
+  }
+  :where(:root[data-style='dusk']) button.secondary:where(:enabled:hover),
+  :where(:root[data-style='dusk']) button.danger:where(:enabled:hover) {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+  }
+}
+
+/* ---- 輸入框：有底色，聚焦時外面一圈紫色的光 ---- */
+
+:where(:root[data-style='dusk'])
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+:where(:root[data-style='dusk']) select,
+:where(:root[data-style='dusk']) textarea {
+  border-radius: var(--radius-ctl);
+  background: var(--surface);
+}
+:where(:root[data-style='dusk']) input:focus-visible,
+:where(:root[data-style='dusk']) select:focus-visible,
+:where(:root[data-style='dusk']) textarea:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  outline-offset: 0;
+  border-color: var(--accent);
+}
+:where(:root[data-style='dusk']) button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 80%, transparent);
+  outline-offset: 2px;
+}
+
+/* ---- 卡片和選單：框線是 --rim，左上角沾到一點霞光 ---- */
+
+:where(:root[data-style='dusk']) .card,
+:where(:root[data-style='dusk']) .menu-panel {
+  border-color: transparent;
+  border-radius: var(--radius-card);
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    var(--rim) border-box;
+}
+:where(:root[data-style='dusk'] .card) {
+  box-shadow: var(--shadow-card);
+}
+
+/* 選到的頁面：左邊一道直的霞光 */
+:where(:root[data-style='dusk'] .side-nav-link.active)::before {
+  content: '';
+  position: absolute;
+  inset: 9px auto 9px 0;
+  width: 3px;
+  border-radius: 3px;
+  background: linear-gradient(var(--dusk-4), var(--dusk-3) 45%, var(--dusk-2));
+}
+
+@media (max-width: 640px) {
+  /* 窄螢幕上表格的每一列是一張卡片 */
+  :where(:root[data-style='dusk'] table.responsive tr) {
+    box-shadow: var(--shadow-card);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(:root[data-style='dusk'] button:is(:not([class]), .secondary, .danger)) {
+    transition: none;
+  }
+}

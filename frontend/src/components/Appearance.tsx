@@ -13,6 +13,7 @@ import './Appearance.css'
 
 const STYLES: { value: StylePreference; name: string; desc: string }[] = [
   { value: 'ink', name: '墨與陽', desc: '白紙墨字，一點日頭的橘紅' },
+  { value: 'dusk', name: '暮山紫', desc: '煙光、落霞、遠山' },
   { value: 'bloom', name: '花季', desc: '陽明山的櫻花與夜櫻' },
   { value: 'porcelain', name: '青花', desc: '白釉鈷藍，藍釉描金' },
   { value: 'mist', name: '山嵐', desc: '霧灰與松綠，安靜耐看' },
@@ -28,6 +29,7 @@ const THEMES: { value: ThemePreference; icon: string; label: string }[] = [
 
 const HINTS: Record<StylePreference, { light: string; dark: string }> = {
   ink: { light: '亮色是白紙上的墨', dark: '深色是深藍的夜' },
+  dusk: { light: '亮色是「煙光凝而暮山紫」', dark: '深色是「塞上燕脂凝夜紫」' },
   bloom: { light: '亮色是滿山的櫻花', dark: '深色是夜櫻' },
   porcelain: { light: '亮色是白釉上的青花', dark: '深色是描金的藍釉' },
   mist: { light: '亮色是清晨起霧的山', dark: '深色是入夜的山谷' },
@@ -39,7 +41,7 @@ const HINTS: Record<StylePreference, { light: string; dark: string }> = {
 const DRAG_START = 8
 
 /** 縮圖裡太陽有多高（度）：亮色挑最像那個風格的一刻，深色都是夜裡 */
-const THUMB_SUN: Record<StylePreference, number> = { ink: 2, bloom: 14, porcelain: 25, mist: 14, doodle: 25, sticker: 25 }
+const THUMB_SUN: Record<StylePreference, number> = { ink: 2, dusk: 0, bloom: 14, porcelain: 25, mist: 14, doodle: 25, sticker: 25 }
 
 /**
  * 色票的縮圖：首頁風景的小模型，天空和山的顏色跟真的一樣（scene/mood.ts）。
@@ -197,7 +199,7 @@ export default function Appearance() {
 
           <section className="appearance-section">
             <h3 id={`${id}-style`}>風格</h3>
-            <div className="appearance-styles" role="radiogroup" aria-labelledby={`${id}-style`}>
+            <div className="appearance-styles" role="radiogroup" aria-labelledby={`${id}-style`} aria-describedby={`${id}-tip`}>
               {STYLES.map((s) => (
                 <label
                   key={s.value}
@@ -231,10 +233,11 @@ export default function Appearance() {
                   </span>
                 </label>
               ))}
+              {/* 七張色票，說明填最後一格 */}
+              <p id={`${id}-tip`} className="appearance-hint appearance-tip">
+                點一下就換<span className="appearance-tip-drag">；也可以把它拖到頁面上，從放開的地方換過去</span>。
+              </p>
             </div>
-            <p className="appearance-hint appearance-tip">
-              點一下就換<span className="appearance-tip-drag">；也可以把它拖到頁面上，從放開的地方換過去</span>。
-            </p>
           </section>
 
           <section className="appearance-section">

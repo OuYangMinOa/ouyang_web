@@ -1,6 +1,6 @@
 /* 外觀分成兩個獨立的選擇（切換邏輯在 theme.ts）：
    - 深淺：亮色是預設；深色在兩種情況套用：使用者選了深色（data-theme="dark"），或沒選、系統是深色
-   - 風格：「墨與陽」是預設；其他五種寫在 <html data-style>：花季 bloom、青花 porcelain、山嵐 mist、塗鴉 doodle、
+   - 風格：「墨與陽」是預設；其他六種寫在 <html data-style>：暮山紫 dusk、花季 bloom、青花 porcelain、山嵐 mist、塗鴉 doodle、
      貼紙 sticker，色票在這個檔案的最後面
    data-preview 是外觀設定裡的縮圖：把某個風格＋深淺的變數套在縮圖上，不管目前選的是哪一種 */
 
@@ -21,6 +21,8 @@
   /* 首頁風景（scene/）：壓在天空上的字、月亮、拉桿上的夜晚／日出日落／白天。畫裡的顏色，亮色和深色都一樣 */
   --on-sky-dark: #0f1622;
   --on-sky-light: #fdfaf4;
+  /* 頁首疊在天空上、字是淺色的時候，天頂往這個顏色壓暗（App.css） */
+  --sky-deep: #060a1c;
   --moon: #fff8e4;
   --hour-night: #1d2b57;
   --hour-dawn: #f79a68;
@@ -207,7 +209,7 @@
   --sheet-ink: #241f18;
   --sheet-line: #d8ceb6;
   --sheet-red: #b02c1a;
-  /* 假裝很忙的 Windows 桌面：淺色和深色照 Windows 11 的兩種模式，六種風格共用。前半是視窗，--win-speed*、--win-hold* 是
+  /* 假裝很忙的 Windows 桌面：淺色和深色照 Windows 11 的兩種模式，每種風格共用。前半是視窗，--win-speed*、--win-hold* 是
      複製檔案的速度圖（複製中、暫停）的填色、走過的底色、兩種格線，--win-sky 以後是桌布 */
   --win-surface: #ffffff;
   --win-bar: #eef4fa;
@@ -263,7 +265,7 @@
   --win-photo: #59a9e8;
   --win-start-1: #4cc2ff;
   --win-start-2: #0067c0;
-  /* 假裝很忙的 Claude Code 終端機：照它自己的深色配色，不分亮色深色和六種風格。mine 是使用者打的那一行的底，auto、plan 是兩種模式，
+  /* 假裝很忙的 Claude Code 終端機：照它自己的深色配色，不分亮色深色和風格。mine 是使用者打的那一行的底，auto、plan 是兩種模式，
      add、del 是差異的底色，-word 是真正改到的字 */
   --claude-bg: #0c0c0c;
   --claude-frame: #262626;
@@ -1137,6 +1139,32 @@
   --chalk: none;
 }
 
+:root[data-style='dusk'],
+[data-preview^='dusk'] {
+  --on-sky-dark: #24103f;
+  --sky-deep: #16062f;
+  /* 畫裡的顏色：快下山的太陽，和拉桿上的夜晚／日出日落／白天 */
+  --dusk-sun: #ffe2a0;
+  --hour-night: #33205f;
+  --hour-dawn: #f59b86;
+  --hour-day: #c0b6ec;
+  --radius-card: 14px;
+  --radius-ctl: 10px;
+  /* 霞光：一條從青紫到杏的漸層。rim 是卡片的框線，左上角和右下角沾到一點霞光；sunset 是一小片從夜到日落的天空，上面的字用 --on-sky-light */
+  --afterglow: linear-gradient(100deg, var(--dusk-1), var(--dusk-2) 34%, var(--dusk-3) 70%, var(--dusk-4));
+  --rim: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--dusk-3) 62%, var(--border)),
+    var(--border) 32%,
+    var(--border) 72%,
+    color-mix(in srgb, var(--dusk-1) 52%, var(--border))
+  );
+  --sunset: linear-gradient(#1b0f3d, #35217a 22%, #6c3f9c 42%, #a4508f 58%, #d9698a 72%, #f79a80 87%, #ffcf96);
+  /* 三層往下化開的山，當遮罩用，顏色由用的地方給。是真的地形：從 scene/skyline.json 的稜線簡化來的 */
+  --ridge: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 200' preserveAspectRatio='none'%3E%3ClinearGradient id='g' x2='0' y2='1'%3E%3Cstop/%3E%3Cstop offset='1' stop-opacity='0'/%3E%3C/linearGradient%3E%3Cg fill='url(%23g)'%3E%3Cpath d='M0 200L0 143L427 143L433 141L445 122L460 123L469 115L478 114L493 96L502 97L511 93L520 103L541 82L553 87L568 74L577 77L589 71L602 72L614 64L650 54L668 64L683 52L692 39L701 36L719 18L725 19L749 46L770 52L788 43L806 28L818 28L839 16L869 35L881 35L893 47L923 61L935 63L956 57L971 76L986 75L1011 113L1038 122L1059 137L1110 138L1134 143L1200 143V200Z' opacity='.5'/%3E%3Cpath d='M0 200L0 134L45 154L60 153L84 158L111 145L150 140L168 132L186 131L198 126L217 128L241 121L256 128L307 108L343 113L376 124L388 117L469 99L487 107L508 105L523 114L538 108L550 117L565 98L574 94L598 105L611 120L635 94L662 100L677 98L698 113L710 104L725 103L740 87L749 84L761 87L773 102L788 112L800 111L812 118L824 107L845 107L860 115L875 117L914 141L932 130L941 131L956 137L977 154L1008 153L1023 158L1044 154L1200 158V200Z' opacity='.72'/%3E%3Cpath d='M0 200L0 163L33 140L54 141L84 125L99 128L117 141L177 131L205 139L247 142L286 138L304 123L328 114L355 120L376 133L409 128L430 131L454 128L493 141L511 134L535 142L544 142L583 128L595 129L629 125L638 131L665 163L674 168L695 167L713 151L731 152L758 136L773 141L788 140L818 162L842 151L866 151L884 156L899 156L917 167L929 170L977 170L1023 151L1056 163L1071 161L1092 165L1146 158L1200 164V200Z'/%3E%3C/g%3E%3C/svg%3E");
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.03), 0 18px 34px -22px var(--shade);
+}
+
 :root[data-style='bloom'],
 [data-preview^='bloom'] {
   --on-sky-dark: #3a1a2e;
@@ -1550,6 +1578,143 @@
   --sheet: #2d3763;
   --sheet-ink: #fdf7e6;
   --sheet-line: #5b68a0;
+  color-scheme: dark;
+}
+
+/* 配色「暮山紫」：亮色是《滕王閣序》的「煙光凝而暮山紫」，遠山隔著煙光的淡紫；深色是李賀的「塞上燕脂凝夜紫」，霞光收盡後的深紫。
+   字和強調色是紫，另外有一道霞光（dusk-1 到 dusk-4：青紫、紫、薔薇、杏），只當細線、漸層和光暈用，不拿來寫小字。
+   shade 是卡片底下的影子。最後一段是遊戲裡的中性色，其他專用色沿用墨與陽。
+   亮色和深色要列一樣的變數，深色才蓋得乾淨 */
+:root[data-style='dusk'],
+[data-preview='dusk-light'] {
+  --text: #62557e;
+  --text-h: #2a1846;
+  --bg: #f5f1fb;
+  --surface: #fefcff;
+  --border: #dfd5ee;
+  --accent: #6d3aa8;
+  --on-accent: #ffffff;
+  --ok: #24704a;
+  --danger: #b8233f;
+  --warn: #904b0b;
+  --shadow: 0 18px 44px -14px rgb(48 22 88 / 0.3);
+  --shade: rgb(72 38 130 / 0.24);
+  --scrim: rgb(42 24 70 / 0.42);
+  --glow: rgb(109 58 168 / 0.16);
+  --highlight: rgb(109 58 168 / 0.28);
+  --dusk-1: #5f5bb0;
+  --dusk-2: #9356b4;
+  --dusk-3: #d5718f;
+  --dusk-4: #f0a077;
+  --far-hills: 0.13;
+  --stone-edge: #62557e;
+  --cell: #d9ceec;
+  --cell-open: #fefcff;
+  --cell-alt: #ece5f7;
+  --n7: #2a1846;
+  --n8: #62557e;
+  --tet-8: #9a8db3;
+  --tet-bg: #eae3f6;
+  --puyo-5: #a699bd;
+  --puyo-bg: #eae3f6;
+  --card-face: #fffeff;
+  --card-edge: #cfc2e4;
+  --card-ink: #2a1846;
+  --mg-board: #cabde2;
+  --mg-slot: #ded4ef;
+  --mg-1: #fbf8ff;
+  --sheet: #fdf8fb;
+  --sheet-ink: #2a1846;
+  --sheet-line: #d8c8e2;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-style='dusk']:not([data-theme='light']) {
+    --text: #b5a6cc;
+    --text-h: #f6f0fd;
+    --bg: #160e24;
+    --surface: #211634;
+    --border: #3a2a55;
+    --accent: #cba4ff;
+    --on-accent: #1e0d36;
+    --ok: #8ad8ac;
+    --danger: #ff8795;
+    --warn: #f7c272;
+    --shadow: 0 18px 44px -14px rgb(5 2 12 / 0.8);
+    --shade: rgb(5 2 12 / 0.62);
+    --scrim: rgb(9 5 18 / 0.66);
+    --glow: rgb(203 164 255 / 0.18);
+    --highlight: rgb(203 164 255 / 0.32);
+    --dusk-1: #7f78e0;
+    --dusk-2: #b678e4;
+    --dusk-3: #f08aae;
+    --dusk-4: #ffbf99;
+    --far-hills: 0.17;
+    --stone-edge: #b5a6cc;
+    --cell: #433163;
+    --cell-open: #211634;
+    --cell-alt: #2b1e43;
+    --n7: #f6f0fd;
+    --n8: #b5a6cc;
+    --tet-8: #6e5f8a;
+    --tet-bg: #0e0818;
+    --puyo-5: #8475a2;
+    --puyo-bg: #0e0818;
+    --card-face: #2b1e43;
+    --card-edge: #574379;
+    --card-ink: #f6f0fd;
+    --mg-board: #1c122e;
+    --mg-slot: #2e2148;
+    --mg-1: #463a66;
+    --sheet: #31234b;
+    --sheet-ink: #f6f0fd;
+    --sheet-line: #69548d;
+    color-scheme: dark;
+  }
+}
+
+:root[data-style='dusk'][data-theme='dark'],
+[data-preview='dusk-dark'] {
+  --text: #b5a6cc;
+  --text-h: #f6f0fd;
+  --bg: #160e24;
+  --surface: #211634;
+  --border: #3a2a55;
+  --accent: #cba4ff;
+  --on-accent: #1e0d36;
+  --ok: #8ad8ac;
+  --danger: #ff8795;
+  --warn: #f7c272;
+  --shadow: 0 18px 44px -14px rgb(5 2 12 / 0.8);
+  --shade: rgb(5 2 12 / 0.62);
+  --scrim: rgb(9 5 18 / 0.66);
+  --glow: rgb(203 164 255 / 0.18);
+  --highlight: rgb(203 164 255 / 0.32);
+  --dusk-1: #7f78e0;
+  --dusk-2: #b678e4;
+  --dusk-3: #f08aae;
+  --dusk-4: #ffbf99;
+  --far-hills: 0.17;
+  --stone-edge: #b5a6cc;
+  --cell: #433163;
+  --cell-open: #211634;
+  --cell-alt: #2b1e43;
+  --n7: #f6f0fd;
+  --n8: #b5a6cc;
+  --tet-8: #6e5f8a;
+  --tet-bg: #0e0818;
+  --puyo-5: #8475a2;
+  --puyo-bg: #0e0818;
+  --card-face: #2b1e43;
+  --card-edge: #574379;
+  --card-ink: #f6f0fd;
+  --mg-board: #1c122e;
+  --mg-slot: #2e2148;
+  --mg-1: #463a66;
+  --sheet: #31234b;
+  --sheet-ink: #f6f0fd;
+  --sheet-line: #69548d;
   color-scheme: dark;
 }
 
