@@ -4,6 +4,8 @@
 //! 一片的位置 = 拼好時的位置 + 它那一組的位移。同一組共用一個位移，所以接在一起的片永遠對得剛好；
 //! 位移 `(0, 0)` 就是在底板上正確的位置，放到那裡的組會固定住，不能再拿起來。
 //!
+//! 手上可以同時拿著好幾組（框選），一起移動一樣多，放下時再一組一組看有沒有吸過去、接起來。
+//!
 //! 拼片的形狀（凸耳、凹槽）由前端照 seed 畫，這裡不用知道。
 //! 放下的規則在前端也有一份（`frontend/src/games/jigsaw/board.ts`）：放手的瞬間先自己算一次，不用等伺服器才「喀」一聲。
 //! 改這裡的規則時兩邊要一起改，不一樣的話前端會跟伺服器重拿一次整張桌面。
@@ -64,14 +66,26 @@ pub struct Saved {
 /// 放下之後變成怎樣
 #[derive(Debug, PartialEq)]
 pub struct Dropped {
+    /// 手上的第一組移到哪裡（吸過去之前）；其他組跟著移動一樣多
+    pub x: i32,
+    pub y: i32,
+    /// 吸過去、接起來的組，照發生的順序；只是換個地方放的不在裡面
+    pub hits: Vec<Hit>,
+}
+
+/// 一組吸過去之後變成怎樣，也直接送給前端
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Hit {
+    /// 手上的哪一片（它那一組）
+    pub p: u32,
     pub x: i32,
     pub y: i32,
     /// 接上了哪幾組（每組裡編號最小的那片）
-    pub joined: Vec<u32>,
+    pub j: Vec<u32>,
     /// 接完之後這組有幾片
-    pub size: u32,
+    pub n: u32,
     /// 固定在底板上了
-    pub locked: bool,
+    pub lock: bool,
 }
 
 fn near(a: (i32, i32), b: (i32, i32), reach: i32) -> bool {
@@ -204,10 +218,14 @@ impl Board {
         (g.x, g.y)
     }
 
-    /// 拿起來的疊到最上面
-    pub fn raise(&mut self, group: u32) {
-        self.top += 1;
-        self.groups[group as usize].z = self.top;
+    /// 手上的都疊到最上面，彼此的前後不變
+    pub fn raise(&mut self, hand: &[u32]) {
+        let mut order = hand.to_vec();
+        order.sort_by_key(|&g| self.groups[g as usize].z);
+        for group in order {
+            self.top += 1;
+            self.groups[group as usize].z = self.top;
+        }
     }
 
     fn cell(&self, piece: u32) -> (i32, i32) {
@@ -228,23 +246,48 @@ impl Board {
         .flatten()
     }
 
-    /// 整組都要留在桌面上
-    fn clamp(&self, group: u32, x: i32, y: i32) -> (i32, i32) {
-        let [c0, r0, c1, r1] = self.groups[group as usize].span;
+    /// 手上的每一組一起移動 `(dx, dy)`，最多能走多遠：全部都要留在桌面上，最靠近桌邊的那組說了算
+    fn slide(&self, hand: &[u32], dx: i32, dy: i32) -> (i32, i32) {
         let [x0, y0, x1, y1] = self.table;
+        let (mut lo, mut hi) = ((i32::MIN, i32::MIN), (i32::MAX, i32::MAX));
+        for &group in hand {
+            let g = &self.groups[group as usize];
+            let [c0, r0, c1, r1] = g.span;
+            lo.0 = lo.0.max(x0 + EDGE - c0 * UNIT - g.x);
+            lo.1 = lo.1.max(y0 + EDGE - r0 * UNIT - g.y);
+            hi.0 = hi.0.min(x1 - EDGE - (c1 + 1) * UNIT - g.x);
+            hi.1 = hi.1.min(y1 - EDGE - (r1 + 1) * UNIT - g.y);
+        }
         let keep = |v: i32, lo: i32, hi: i32| v.clamp(lo.min(hi), hi.max(lo));
-        (
-            keep(x, x0 + EDGE - c0 * UNIT, x1 - EDGE - (c1 + 1) * UNIT),
-            keep(y, y0 + EDGE - r0 * UNIT, y1 - EDGE - (r1 + 1) * UNIT),
-        )
+        (keep(dx, lo.0, hi.0), keep(dy, lo.1, hi.1))
     }
 
-    /// 把一組放在位移 `(x, y)`：離底板上正確的位置夠近就固定住，不然對齊旁邊最大的一組；
-    /// 對齊之後旁邊位移差不多的組也一起接上。`held` 是別人正拿著的組，不能接。
-    pub fn drop(&mut self, group: u32, x: i32, y: i32, reach: i32, held: impl Fn(u32) -> bool) -> Dropped {
+    /// 放下手上的東西：`hand` 是每一組各一片，第一片那組放在位移 `(x, y)`，其他的跟著移動一樣多，
+    /// 再照順序一組一組看有沒有吸過去（`snap`）。`held` 是別人正拿著的組，不能接。
+    pub fn drop(&mut self, hand: &[u32], x: i32, y: i32, reach: i32, held: impl Fn(u32) -> bool) -> Dropped {
         let reach = reach.clamp(MIN_REACH, MAX_REACH);
-        let (x, y) = self.clamp(group, x, y);
-        let mut to = (x, y);
+        let hand: Vec<(u32, u32)> = hand.iter().filter_map(|&p| Some((p, self.group_of(p)?))).collect();
+        let groups: Vec<u32> = hand.iter().map(|&(_, g)| g).collect();
+        let Some(&first) = groups.first() else { return Dropped { x, y, hits: Vec::new() } };
+        let from = self.at(first);
+        let (dx, dy) = self.slide(&groups, x.saturating_sub(from.0), y.saturating_sub(from.1));
+        for &g in &groups {
+            let g = &mut self.groups[g as usize];
+            (g.x, g.y) = (g.x + dx, g.y + dy);
+        }
+        self.raise(&groups);
+        let hits = hand.iter().filter_map(|&(piece, group)| self.snap(piece, group, reach, &held)).collect();
+        Dropped { x: from.0 + dx, y: from.1 + dy, hits }
+    }
+
+    /// 放在現在的位置：離底板上正確的位置夠近就固定住，不然對齊旁邊最大的一組；
+    /// 對齊之後旁邊位移差不多的組也一起接上。都沒有就是 None
+    fn snap(&mut self, piece: u32, group: u32, reach: i32, held: &impl Fn(u32) -> bool) -> Option<Hit> {
+        // 被同一手的別組接走了
+        if self.groups[group as usize].pieces.is_empty() {
+            return None;
+        }
+        let mut to = self.at(group);
         if !near(to, (0, 0), reach) {
             let anchor = self.groups[group as usize]
                 .pieces
@@ -288,7 +331,6 @@ impl Board {
                 self.loose -= 1;
             }
         }
-        self.raise(group);
         let g = &mut self.groups[group as usize];
         (g.x, g.y) = to;
         let size = g.pieces.len() as u32;
@@ -298,8 +340,11 @@ impl Board {
             }
             self.loose -= 1;
         }
+        if joined.is_empty() && !locked {
+            return None;
+        }
         joined.sort_unstable();
-        Dropped { x: to.0, y: to.1, joined, size, locked }
+        Some(Hit { p: piece, x: to.0, y: to.1, j: joined, n: size, lock: locked })
     }
 }
 
@@ -346,8 +391,13 @@ mod tests {
     }
 
     fn put(board: &mut Board, piece: u32, x: i32, y: i32) -> Dropped {
-        let group = board.group_of(piece).unwrap();
-        board.drop(group, x, y, MIN_REACH, NOBODY)
+        board.drop(&[piece], x, y, MIN_REACH, NOBODY)
+    }
+
+    /// 只拿一組放下，而且吸過去了
+    fn one(dropped: Dropped) -> Hit {
+        assert_eq!(dropped.hits.len(), 1, "{dropped:?}");
+        dropped.hits.into_iter().next().unwrap()
     }
 
     #[test]
@@ -375,9 +425,9 @@ mod tests {
     fn a_piece_dropped_near_its_place_locks() {
         let mut board = small();
         let miss = put(&mut board, 0, 300, 0);
-        assert_eq!(miss, Dropped { x: 300, y: 0, joined: vec![], size: 1, locked: false });
+        assert_eq!(miss, Dropped { x: 300, y: 0, hits: vec![] });
         let hit = put(&mut board, 0, 150, -180);
-        assert_eq!(hit, Dropped { x: 0, y: 0, joined: vec![], size: 1, locked: true });
+        assert_eq!(hit, Dropped { x: 150, y: -180, hits: vec![Hit { p: 0, x: 0, y: 0, j: vec![], n: 1, lock: true }] });
         assert_eq!(board.group_of(0), None, "固定住就不能再拿");
         assert_eq!(board.joined(), 1);
     }
@@ -385,9 +435,8 @@ mod tests {
     #[test]
     fn wider_reach_when_zoomed_out_has_a_limit() {
         let mut board = small();
-        let group = board.group_of(0).unwrap();
-        assert!(!board.drop(group, 430, 0, 9999, NOBODY).locked);
-        assert!(board.drop(group, 400, 0, 9999, NOBODY).locked);
+        assert!(board.drop(&[0], 430, 0, 9999, NOBODY).hits.is_empty());
+        assert!(one(board.drop(&[0], 400, 0, 9999, NOBODY)).lock);
     }
 
     #[test]
@@ -395,14 +444,14 @@ mod tests {
         let mut board = small();
         put(&mut board, 0, -3000, 3000);
         // 1 在 0 的右邊：位移差不多就接上，對齊 0 的位移
-        let joined = put(&mut board, 1, -3120, 3090);
-        assert_eq!(joined, Dropped { x: -3000, y: 3000, joined: vec![0], size: 2, locked: false });
+        let joined = one(put(&mut board, 1, -3120, 3090));
+        assert_eq!(joined, Hit { p: 1, x: -3000, y: 3000, j: vec![0], n: 2, lock: false });
         assert_eq!(board.group_of(0), board.group_of(1));
         assert_eq!(board.joined(), 1);
         // 0 和 3 是對角，不相鄰，靠得再近也不會接
         let mut board = small();
         put(&mut board, 0, -3000, 3000);
-        assert_eq!(put(&mut board, 3, -3000, 3000).joined, Vec::<u32>::new());
+        assert!(put(&mut board, 3, -3000, 3000).hits.is_empty());
     }
 
     #[test]
@@ -411,13 +460,13 @@ mod tests {
         put(&mut board, 0, -3000, 3000);
         put(&mut board, 3, -3050, 3050);
         // 1 同時碰到 0（左）和 3（下）
-        let both = put(&mut board, 1, -3000, 3010);
-        assert_eq!((both.joined.clone(), both.size), (vec![0, 3], 3));
+        let both = one(put(&mut board, 1, -3000, 3010));
+        assert_eq!((both.j, both.n), (vec![0, 3], 3));
         assert_eq!(board.joined(), 2);
         // 最後一片先放到底板上，整組放下時全部固定
-        assert!(put(&mut board, 2, 0, 0).locked);
-        let last = put(&mut board, 3, 90, 90);
-        assert_eq!((last.size, last.locked), (3, true));
+        assert!(one(put(&mut board, 2, 0, 0)).lock);
+        let last = one(put(&mut board, 3, 90, 90));
+        assert_eq!((last.n, last.lock), (3, true));
         assert!(board.done());
         assert_eq!(board.joined(), 4);
     }
@@ -427,9 +476,73 @@ mod tests {
         let mut board = small();
         put(&mut board, 0, -3000, 3000);
         let held = board.group_of(0).unwrap();
-        let group = board.group_of(1).unwrap();
-        let dropped = board.drop(group, -3000, 3000, MIN_REACH, |g| g == held);
-        assert_eq!((dropped.joined, dropped.size), (vec![], 1));
+        assert!(board.drop(&[1], -3000, 3000, MIN_REACH, |g| g == held).hits.is_empty());
+    }
+
+    /// 一起拿著的排列不會變：碰到桌邊就整手一起停下來，不會擠成一堆
+    #[test]
+    fn a_handful_moves_as_one_and_stops_at_the_edge() {
+        let mut board = small();
+        let spots = |b: &Board| [0, 1, 3].map(|p| b.at(b.group_of(p).unwrap()));
+        let before = spots(&board);
+        let moved = |b: &Board| {
+            let now = spots(b);
+            let by = (now[0].0 - before[0].0, now[0].1 - before[0].1);
+            for (now, before) in now.iter().zip(before) {
+                assert_eq!((now.0 - before.0, now.1 - before.1), by, "每一組移動的一樣多");
+            }
+            by
+        };
+        let other = board.at(board.group_of(2).unwrap());
+        let down = board.drop(&[0, 1, 3], before[0].0 + 700, before[0].1 - 900, MIN_REACH, NOBODY);
+        assert_eq!((down.x, down.y, down.hits), (before[0].0 + 700, before[0].1 - 900, vec![]));
+        assert_eq!(moved(&board), (700, -900));
+        // 3 在最右邊，離桌邊剩下的最少：大家都只能走這麼多
+        let far = board.drop(&[0, 1, 3], i32::MAX, i32::MIN, MIN_REACH, NOBODY);
+        let by = moved(&board);
+        assert_eq!((far.x, far.y), (before[0].0 + by.0, before[0].1 + by.1));
+        let at = board.at(board.group_of(3).unwrap());
+        assert_eq!(at.0 + 2 * UNIT, 7000 - EDGE, "最右邊的那片貼著桌邊");
+        assert_eq!(board.at(board.group_of(2).unwrap()), other, "沒拿的不會動");
+        // 手上的都疊到最上面，抓著哪一片都一樣，彼此的前後不變
+        let order = |b: &Board| b.save().groups.iter().map(|g| g[2]).collect::<Vec<i32>>();
+        assert_eq!(order(&board), [2, 0, 1, 3]);
+        board.drop(&[3, 0], 0, -4000, MIN_REACH, NOBODY);
+        assert_eq!(order(&board), [2, 1, 0, 3]);
+    }
+
+    #[test]
+    fn each_group_in_a_handful_snaps_on_its_own() {
+        // 2 在一邊，手上的 0 吸過去接起來；1 差 300，留在手放開的地方
+        let mut board = small();
+        put(&mut board, 2, -3000, 3000);
+        put(&mut board, 1, 1900, -3060);
+        put(&mut board, 0, 2300, -3060);
+        let down = board.drop(&[0, 1], -2900, 3050, MIN_REACH, NOBODY);
+        assert_eq!(
+            down,
+            Dropped { x: -2900, y: 3050, hits: vec![Hit { p: 0, x: -3000, y: 3000, j: vec![2], n: 2, lock: false }] }
+        );
+        assert_eq!(board.at(board.group_of(1).unwrap()), (-3300, 3050));
+
+        // 0 吸過去之後剛好離 1 夠近，一起接上：1 已經在 0 那組裡，不會再算一次
+        let mut board = small();
+        put(&mut board, 2, -3000, 3000);
+        put(&mut board, 1, 2000, -3060);
+        put(&mut board, 0, 2300, -3060);
+        let down = board.drop(&[0, 1], -2900, 3050, MIN_REACH, NOBODY);
+        assert_eq!(down.hits, [Hit { p: 0, x: -3000, y: 3000, j: vec![1, 2], n: 3, lock: false }]);
+
+        // 一起放到底板上：夠近的都固定，其他的留在手放開的地方
+        let mut board = small();
+        put(&mut board, 0, 3000, -4000);
+        put(&mut board, 3, 3300, -4000);
+        put(&mut board, 2, 3000, -3000);
+        let down = board.drop(&[0, 2, 3], -150, -70, MIN_REACH, NOBODY);
+        let lock = |p| Hit { p, x: 0, y: 0, j: vec![], n: 1, lock: true };
+        assert_eq!(down.hits, [lock(0), lock(3)]);
+        assert_eq!(board.at(board.group_of(2).unwrap()), (-150, 930));
+        assert_eq!(board.joined(), 2);
     }
 
     #[test]
@@ -480,7 +593,15 @@ mod tests {
             turns += 1;
             assert!(turns < 20_000, "拼不完");
             let piece = rng.below(35) as u32;
-            let Some(group) = board.group_of(piece) else { continue };
+            // 有時候一次拿好幾組
+            let mut hand = vec![piece];
+            let more = if rng.chance(0.4) { rng.below(6) } else { 0 };
+            hand.extend((0..more).map(|_| rng.below(35) as u32));
+            let mut groups = std::collections::HashSet::new();
+            hand.retain(|&p| board.group_of(p).is_some_and(|g| groups.insert(g)));
+            if hand.first() != Some(&piece) {
+                continue;
+            }
             // 一半的時候往隨便一片的位移放，另一半亂放
             let (x, y) = match board.group_of(rng.below(35) as u32) {
                 Some(other) if rng.chance(0.5) => board.at(other),
@@ -488,8 +609,9 @@ mod tests {
                 _ => (rng.range(-6000.0, 6000.0) as i32, rng.range(-6000.0, 6000.0) as i32),
             };
             let before = board.joined();
-            let dropped = board.drop(group, x, y, MIN_REACH, NOBODY);
-            assert_eq!(board.joined() - before, dropped.joined.len() as u32 + u32::from(dropped.locked));
+            let dropped = board.drop(&hand, x, y, MIN_REACH, NOBODY);
+            let gained: u32 = dropped.hits.iter().map(|h| h.j.len() as u32 + u32::from(h.lock)).sum();
+            assert_eq!(board.joined() - before, gained);
             let saved = board.save();
             let count = saved.locked.len() + saved.groups.iter().map(|g| g.len() - 2).sum::<usize>();
             assert_eq!(count, 35);

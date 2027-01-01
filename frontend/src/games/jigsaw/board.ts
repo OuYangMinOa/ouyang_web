@@ -1,9 +1,11 @@
 /**
  * 桌面上每一片在哪裡、誰跟誰接在一起。規則跟伺服器的 `backend/src/jigsaw_board.rs` 一模一樣：
  * 放手的瞬間先在這裡算一次，馬上「喀」一聲接好，不用等伺服器回來；伺服器說的才算數，不一樣就重拿整張桌面。
+ *
+ * 「手」（`hand`）是一次拿著的東西，每一組各一片，第一片是滑鼠抓著的。
  */
 
-import type { DropEvent, StateMessage } from './types'
+import type { DropEvent, Hit, StateMessage } from './types'
 
 export const UNIT = 1000
 export const MIN_REACH = 200
@@ -25,7 +27,7 @@ export type Group = {
   z: number
 }
 
-export type Dropped = Pick<DropEvent, 'x' | 'y' | 'j' | 'n' | 'lock'>
+export type Dropped = Pick<DropEvent, 'x' | 'y' | 'hits'>
 
 const near = (ax: number, ay: number, bx: number, by: number, reach: number) =>
   Math.abs(ax - bx) <= reach && Math.abs(ay - by) <= reach
@@ -73,8 +75,14 @@ export class Board {
     return [piece % this.cols, Math.floor(piece / this.cols)]
   }
 
-  raise(group: Group) {
-    group.z = ++this.top
+  /** 手上的每一組，順序一樣 */
+  inHand(hand: number[]): Group[] {
+    return hand.flatMap((p) => this.of[p] ?? [])
+  }
+
+  /** 手上的都疊到最上面，彼此的前後不變 */
+  raise(groups: Group[]) {
+    for (const group of [...groups].sort((a, b) => a.z - b.z)) group.z = ++this.top
   }
 
   /** 上、右、下、左的片，邊緣外是 -1 */
@@ -93,63 +101,97 @@ export class Board {
     return this.beside(piece).includes(-1)
   }
 
-  /** 整組都要留在桌面上 */
-  clamp(group: Group, x: number, y: number): [number, number] {
+  /** 這幾組一起移動 (dx, dy)，最多能走多遠：全部都要留在桌面上，最靠近桌邊的那組說了算 */
+  slide(groups: Group[], dx: number, dy: number): [number, number] {
     const [x0, y0, x1, y1] = this.table
-    return [
-      clamp(x, x0 + EDGE - group.c0 * UNIT, x1 - EDGE - (group.c1 + 1) * UNIT),
-      clamp(y, y0 + EDGE - group.r0 * UNIT, y1 - EDGE - (group.r1 + 1) * UNIT),
-    ]
+    let [left, top, right, bottom] = [-Infinity, -Infinity, Infinity, Infinity]
+    for (const g of groups) {
+      left = Math.max(left, x0 + EDGE - g.c0 * UNIT - g.x)
+      top = Math.max(top, y0 + EDGE - g.r0 * UNIT - g.y)
+      right = Math.min(right, x1 - EDGE - (g.c1 + 1) * UNIT - g.x)
+      bottom = Math.min(bottom, y1 - EDGE - (g.r1 + 1) * UNIT - g.y)
+    }
+    return [clamp(dx, left, right), clamp(dy, top, bottom)]
   }
 
-  /** 放在位移 (x, y)；`held` 是別人正拿著的組，不能接 */
-  drop(group: Group, x: number, y: number, reach: number, held: (g: Group) => boolean): Dropped {
+  /** 第一組放到 (x, y)（超出桌面就停在桌邊），其他的移動一樣多 */
+  carry(groups: Group[], x: number, y: number) {
+    const [dx, dy] = this.slide(groups, x - groups[0].x, y - groups[0].y)
+    for (const g of groups) {
+      g.x += dx
+      g.y += dy
+    }
+    this.raise(groups)
+  }
+
+  /** 放下手上的東西，第一組放在 (x, y)，再照順序一組一組看有沒有吸過去；`held` 是別人正拿著的組，不能接 */
+  drop(hand: number[], x: number, y: number, reach: number, held: (g: Group) => boolean): Dropped {
+    const pairs = hand.flatMap((p): [number, Group][] => (this.of[p] ? [[p, this.of[p]]] : []))
+    const groups = pairs.map(([, group]) => group)
+    if (!groups.length) return { x, y, hits: [] }
+    this.carry(groups, x, y)
+    ;({ x, y } = groups[0])
     reach = clamp(reach, MIN_REACH, MAX_REACH)
-    let [tx, ty] = this.clamp(group, x, y)
-    if (!near(tx, ty, 0, 0, reach)) {
+    // 已經不在 `this.groups` 裡的，是被同一手的別組接走了
+    const hits = pairs.flatMap(([p, group]) => (this.groups.has(group) ? (this.snap(p, group, reach, held) ?? []) : []))
+    return { x, y, hits }
+  }
+
+  /**
+   * 放在現在的位置：離底板上正確的位置夠近就固定住，不然對齊旁邊最大的一組；
+   * 對齊之後旁邊位移差不多的組也一起接上。都沒有就是 null
+   */
+  private snap(piece: number, group: Group, reach: number, held: (g: Group) => boolean): Hit | null {
+    let { x, y } = group
+    if (!near(x, y, 0, 0, reach)) {
       let anchor: Group | null = null
       for (const p of group.pieces) {
         for (const q of this.beside(p)) {
           const g = q < 0 ? null : this.of[q]
-          if (!g || g === group || held(g) || !near(g.x, g.y, tx, ty, reach)) continue
+          if (!g || g === group || held(g) || !near(g.x, g.y, x, y, reach)) continue
           const size = g.pieces.length - (anchor?.pieces.length ?? 0)
           if (!anchor || size > 0 || (size === 0 && g.first < anchor.first)) anchor = g
         }
       }
-      if (anchor) [tx, ty] = [anchor.x, anchor.y]
+      if (anchor) ({ x, y } = anchor)
     }
-    const lock = near(tx, ty, 0, 0, reach)
-    if (lock) tx = ty = 0
+    const lock = near(x, y, 0, 0, reach)
+    if (lock) x = y = 0
 
     const j: number[] = []
     const queue = [...group.pieces]
     for (let p = queue.pop(); p !== undefined; p = queue.pop()) {
       for (const q of this.beside(p)) {
         const g = q < 0 ? null : this.of[q]
-        if (!g || g === group || held(g) || !near(g.x, g.y, tx, ty, reach)) continue
+        if (!g || g === group || held(g) || !near(g.x, g.y, x, y, reach)) continue
         j.push(g.first)
         queue.push(...g.pieces)
         this.absorb(group, g)
       }
     }
-    j.sort((a, b) => a - b)
-    const n = group.pieces.length
-    this.put(group, tx, ty, lock)
-    return { x: tx, y: ty, j, n, lock }
+    if (!j.length && !lock) return null
+    this.put(group, x, y, lock)
+    return { p: piece, x, y, j: j.sort((a, b) => a - b), n: group.pieces.length, lock }
   }
 
   /** 照伺服器說的放好；false 是這裡跟伺服器對不起來了 */
-  settle(event: DropEvent): boolean {
-    const group = this.of[event.p]
-    if (!group) return false
-    for (const q of event.j) {
-      const g = this.of[q]
-      if (!g) return false
-      if (g !== group) this.absorb(group, g)
+  settle(hand: number[], event: DropEvent): boolean {
+    const groups = this.inHand(hand)
+    if (!groups.length || groups.length !== event.k) return false
+    this.carry(groups, event.x, event.y)
+    if (groups[0].x !== event.x || groups[0].y !== event.y) return false
+    for (const { p, x, y, j, n, lock } of event.hits) {
+      const group = this.of[p]
+      if (!group) return false
+      for (const q of j) {
+        const g = this.of[q]
+        if (!g) return false
+        if (g !== group) this.absorb(group, g)
+      }
+      if (group.pieces.length !== n) return false
+      this.put(group, x, y, lock)
     }
-    const same = group.pieces.length === event.n
-    this.put(group, event.x, event.y, event.lock)
-    return same
+    return true
   }
 
   private absorb(group: Group, other: Group) {
@@ -168,7 +210,6 @@ export class Board {
   private put(group: Group, x: number, y: number, lock: boolean) {
     group.x = x
     group.y = y
-    this.raise(group)
     if (lock) {
       for (const p of group.pieces) this.of[p] = null
       this.groups.delete(group)

@@ -43,7 +43,10 @@ function strike(synth: Synth, { kind, mine, joined, gained }: Sound) {
   const v = mine ? 1 : 0.42
   switch (kind) {
     case 'pick':
-      synth.noise(1500, 2600, 0, 0.04, 0.09 * v, 1.2)
+      // 一次拿好幾組就連著幾聲，像把一疊紙板掃起來
+      for (let i = 0; i < Math.min(4, Math.max(1, gained)); i++) {
+        synth.noise(1500 + i * 170, 2600 + i * 240, i * 0.034, 0.04, 0.09 * v * 0.82 ** i, 1.2)
+      }
       break
     case 'put':
       tock(synth, 0, 0.16 * v, 0.8)

@@ -1,20 +1,20 @@
 //! 多人拼圖（`/games/jigsaw`）：一個人上傳圖片、選切成幾片，拿到網址的人都能進來一起拼。
 //!
 //! - 沒有房間、沒有人數上限：一張拼圖就是一個網址（`/games/jigsaw/<id>`），存在資料庫裡不會過期，隨時回來都能接著拼。
-//! - 誰跟誰接在一起、放下時吸到哪裡由伺服器決定（`jigsaw_board.rs`）；拼片長什麼樣子是前端照 `seed` 畫的。
+//! - 誰跟誰接在一起、放下時吸到哪裡由伺服器決定（`jigsaw_board.rs`）；拼片長什麼樣子是前端照 `seed` 和 `shape` 畫的。
 //! - 有人在的拼圖整張放在記憶體，每幾秒存回資料庫（`SAVE_EVERY`），最後一個人離開、換版關機前也會存。
 //!   換版的幾秒新舊兩個容器可能各開著同一張：存檔時版本對不上，就把這份丟掉、請大家重連，從資料庫重新載入。
 //! - 人再多，送出去的訊息也不會跟著暴增：發生的事和滑鼠位置都是每隔一小段時間（`TICK`）整批送一次，每個人收到同一份。
 //!   人多時間隔會拉長，一張拼圖每秒最多送大約 `BYTES_PER_SEC`。
 //! - 桌邊可以聊天，最近的 `CHAT_LINES` 句跟著拼圖一起存；也可以在桌上點一個「？」叫大家看那裡，點完就過了，不存。
 //!
-//! 協定（WebSocket，`/api/games/jigsaw/{id}/ws?player=<這個瀏覽器>&tab=<這個分頁>&name=<名字>`；登入的人用帳號認）。
-//! 座標的單位是千分之一片，見 `jigsaw_board.rs`：
+//! 協定（WebSocket，`/api/games/jigsaw/{id}/ws?v=<PROTOCOL>&player=<這個瀏覽器>&tab=<這個分頁>&name=<名字>`；登入的人用帳號認）。
+//! 座標的單位是千分之一片，見 `jigsaw_board.rs`；「手」是一次拿著的東西，每一組各記一片，第一片是滑鼠抓著的：
 //!
 //! ```text
 //! client → server  4 bytes [x u16][y u16]            滑鼠在哪（little endian，見 `pack`）；其他長度是離開桌面了
-//!                  { type: 'grab', p, x, y }          拿起第 p 片（連同它那一組），x、y 是滑鼠的位置
-//!                  { type: 'drop', x, y, r }          放在位移 (x, y)，r 是多近就吸過去
+//!                  { type: 'grab', p: [片, …], x, y } 拿起這一手（每一片連同它那一組），x、y 是滑鼠的位置
+//!                  { type: 'drop', x, y, r }          第一組放在位移 (x, y)，其他的移動一樣多，r 是多近就吸過去
 //!                  { type: 'name', name }             改名字
 //!                  { type: 'sync' }                   整張桌面再送一次（前端發現跟伺服器對不起來）
 //!                  { type: 'again', key? }            重新打散：拼完之後誰都可以，還沒拼完只有上傳的人可以
@@ -26,12 +26,13 @@
 //!                  { type: 'state', … }               整張桌面，見 `StateMessage`
 //!                  { type: 'ev', e: [事件] }           照順序發生的事：
 //!                      { e: 'join', p: [id, 名字, 顏色, 接上幾片] }、{ e: 'leave', id }、{ e: 'name', id, name }
-//!                      { e: 'grab', id, p, x, y }      拿起來了，x、y 是滑鼠減掉那組的位移
-//!                      { e: 'drop', id, p, x, y, j, n, lock, c, s }  放在 (x, y)，接上了 j 裡那些片的組，接完這組有 n 片；
+//!                      { e: 'grab', id, p: [片, …], x, y }  真的拿起來的這一手，x、y 是滑鼠減掉第一組的位移
+//!                      { e: 'drop', id, p, k, x, y, hits: [Hit], c, s }  p 是第一片、k 是這一手有幾組，第一組移到 (x, y)，
+//!                                                      其他的移動一樣多；吸過去、接起來的組再照 hits 改（見 `jigsaw_board::Hit`）。
 //!                                                      c 是整張接上幾片，s 是這個人接上幾片
 //!                      { e: 'done', … }、{ e: 'again', id }、{ e: 'ping', id, x, y }
 //!                  { type: 'chat', all?, lines: [Line] }  新說的話；有 all 的是全部（剛進來、被清掉的時候），換掉手上的
-//!                  { type: 'deny', p }                那片已經在別人手上
+//!                  { type: 'deny', p }                第一片已經在別人手上，這一手都沒拿到
 //!                  { type: 'notice', message }
 //!                  { type: 'error', code, message }   之後會關閉連線，不要再重連
 //! ```
@@ -73,6 +74,11 @@ use crate::{
     party::{MAX_CHAT_CHARS, MAX_NAME_CHARS, clean},
     prerender::Prerender,
 };
+
+/// 協定的版本。訊息的格式改得舊的前端看不懂時加一：一直開著舊頁面的人重連時，會請他重新整理
+const PROTOCOL: u32 = 2;
+/// 拼片可以切成哪些形狀；怎麼切在前端（`cut.ts` 的 `SHAPES`），這裡只認名字
+const SHAPES: [&str; 8] = ["classic", "square", "round", "star", "triangle", "wave", "arc", "lace"];
 
 /// 上傳的圖片上限；前端會先縮小、重新壓縮，一般照片大約 1–3 MB
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
@@ -120,7 +126,8 @@ const BREAK_AFTER: Duration = Duration::from_secs(60);
 const PING_INTERVAL: Duration = Duration::from_secs(25);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const SEND_TIMEOUT: Duration = Duration::from_secs(20);
-const MAX_FRAME_BYTES: usize = 1024;
+/// 最長的是一次拿起 2000 片
+const MAX_FRAME_BYTES: usize = 12 * 1024;
 const MAX_MSGS_PER_SEC: u32 = 90;
 const MAX_ID_CHARS: usize = 64;
 /// 拼完的名單最多列幾個人
@@ -132,6 +139,10 @@ const CHAT_BURST: u32 = 6;
 const CHAT_EVERY: Duration = Duration::from_millis(1200);
 const PING_BURST: u32 = 6;
 const PING_EVERY: Duration = Duration::from_millis(800);
+/// 一次拿好幾組的額度：第二組開始每組算一次。拿了什麼要告訴每個人，不能讓亂送的人一直拿起整桌再放下；
+/// 正常玩用不完，把 2000 片全部選起來也能連搬三次
+const HAUL_BURST: u32 = 6000;
+const HAUL_EVERY: Duration = Duration::from_millis(1);
 /// 整桌一次最多送幾個「？」，人很多的時候一起亂點也不會塞爆大家
 const MAX_PINGS: u32 = 8;
 
@@ -139,6 +150,7 @@ type Reject = (&'static str, &'static str);
 const NOT_FOUND: Reject = ("not_found", "找不到這張拼圖，可能網址不完整，或是上傳的人刪掉了");
 const DELETED: Reject = ("deleted", "上傳的人把這張拼圖刪掉了");
 const UNAVAILABLE: Reject = ("unavailable", "現在打不開這張拼圖，請稍後再試");
+const OUTDATED: Reject = ("outdated", "網站更新了，重新整理就能接著拼");
 
 // ---- 桌面 ----
 
@@ -148,6 +160,7 @@ struct Info {
     title: String,
     cols: u32,
     rows: u32,
+    shape: String,
     seed: u32,
     width: u32,
     height: u32,
@@ -169,10 +182,11 @@ struct Who {
     admin: bool,
 }
 
+/// 手上拿著的東西
 struct Hold {
-    group: u32,
-    piece: u32,
-    /// 滑鼠減掉那組的位移
+    /// 每一組各記一片，第一片是滑鼠抓著的。拿著的時候別人動不了，所以一直都是一片一組
+    hand: Vec<u32>,
+    /// 滑鼠減掉第一組的位移
     grip: (i32, i32),
 }
 
@@ -192,9 +206,10 @@ struct Person {
     hold: Option<Hold>,
     /// 還沒送出去的事件（`Table::events`）從第幾件開始才要給他：前面的已經包含在他剛拿到的整張桌面裡
     from: usize,
-    /// 說話、點「？」的額度什麼時候全部補滿（見 `allow`）
+    /// 說話、點「？」、一次拿好幾組的額度什麼時候全部補滿（見 `allow`）
     chat_full: Instant,
     ping_full: Instant,
+    haul_full: Instant,
 }
 
 /// 一個人接上了幾片
@@ -252,6 +267,7 @@ struct StateMessage<'a> {
     title: &'a str,
     cols: u32,
     rows: u32,
+    shape: &'a str,
     seed: u32,
     width: u32,
     height: u32,
@@ -261,8 +277,8 @@ struct StateMessage<'a> {
     joined: u32,
     /// `[id, 名字, 顏色, 接上幾片, x, y]`
     people: Vec<(u16, &'a str, u8, u32, u16, u16)>,
-    /// `[id, 片, 滑鼠減位移的 x, y]`
-    held: Vec<(u16, u32, i32, i32)>,
+    /// `[id, 滑鼠減掉第一組位移的 x, y, 片, 片, …]`
+    held: Vec<Vec<i32>>,
     done: Option<Done<'a>>,
 }
 
@@ -280,7 +296,7 @@ struct Done<'a> {
 #[serde(tag = "type", rename_all = "lowercase")]
 enum ClientMessage {
     Grab {
-        p: u32,
+        p: Vec<u32>,
         x: i32,
         y: i32,
     },
@@ -311,9 +327,9 @@ enum ClientMessage {
     },
 }
 
-/// 一口氣最多 `burst` 次，之後每 `every` 補回一次；`full` 是額度全部補滿的時間
-fn allow(full: &mut Instant, now: Instant, burst: u32, every: Duration) -> bool {
-    let next = (*full).max(now) + every;
+/// 一口氣最多 `burst` 次，之後每 `every` 補回一次，這次要用掉 `n` 次；`full` 是額度全部補滿的時間
+fn allow(full: &mut Instant, now: Instant, n: u32, burst: u32, every: Duration) -> bool {
+    let next = (*full).max(now) + every * n;
     let ok = next <= now + every * burst;
     if ok {
         *full = next;
@@ -409,6 +425,7 @@ impl Table {
             from: self.events.len(),
             chat_full: now,
             ping_full: now,
+            haul_full: now,
         };
         self.people.insert(pid, person);
         // 佇列是空的，一定放得下
@@ -436,6 +453,7 @@ impl Table {
             title: &self.info.title,
             cols: self.info.cols,
             rows: self.info.rows,
+            shape: &self.info.shape,
             seed: self.info.seed,
             width: self.info.width,
             height: self.info.height,
@@ -450,7 +468,11 @@ impl Table {
             held: self
                 .people
                 .iter()
-                .filter_map(|(&pid, p)| p.hold.as_ref().map(|h| (pid, h.piece, h.grip.0, h.grip.1)))
+                .filter_map(|(&pid, p)| {
+                    let hold = p.hold.as_ref()?;
+                    let head = [i32::from(pid), hold.grip.0, hold.grip.1];
+                    Some(head.into_iter().chain(hold.hand.iter().map(|&p| p as i32)).collect())
+                })
                 .collect(),
             done: self.done(),
         })
@@ -529,28 +551,40 @@ impl Table {
         self.people.get(&pid).is_some_and(|p| p.owner) || key.is_some_and(|key| token_hash(key) == self.info.owner_key)
     }
 
-    fn grab(&mut self, pid: u16, piece: u32, at: (i32, i32), now: Instant) {
-        // 一次只拿一組：前一組沒放下就先放在原地
+    /// 拿起這一手，第一片是滑鼠抓著的：它拿不到就都不拿，其他的在別人手上、固定住了就少拿那幾組
+    fn grab(&mut self, pid: u16, mut hand: Vec<u32>, at: (i32, i32), now: Instant) {
+        // 手上只有一份：前一手沒放下就先放在原地
         self.release(pid, None, MIN_REACH, now);
-        let Some(group) = self.board.group_of(piece).filter(|g| !self.held.contains(g)) else {
+        let (Some(&piece), Some(person)) = (hand.first(), self.people.get_mut(&pid)) else { return };
+        let free = self.board.group_of(piece).filter(|g| !self.held.contains(g));
+        let (Some(group), true) =
+            (free, allow(&mut person.haul_full, now, hand.len() as u32 - 1, HAUL_BURST, HAUL_EVERY))
+        else {
             return self.tell(pid, &json!({ "type": "deny", "p": piece }));
         };
-        let Some(person) = self.people.get_mut(&pid) else { return };
         let (x, y) = self.board.at(group);
+        // 選起來之後兩組被別人接成一組了，也只算一組
+        let mut groups = Vec::new();
+        hand.retain(|&p| {
+            let group = self.board.group_of(p).filter(|&g| self.held.insert(g));
+            groups.extend(group);
+            group.is_some()
+        });
+        self.board.raise(&groups);
         // 滑鼠最遠到桌面外一點點，超過的是亂送的
         let pointer = pack(self.board.table(), at);
         let at = unpack(self.board.table(), pointer);
         let grip = (at.0 - x, at.1 - y);
+        // 手指剛按下去、還沒動：也要告訴大家，不然手上的東西會畫在他上次停的地方
+        person.moved |= person.pointer != pointer;
         person.pointer = pointer;
         person.moved_at = now;
-        person.hold = Some(Hold { group, piece, grip });
-        self.held.insert(group);
-        self.board.raise(group);
-        self.events.push(json!({ "e": "grab", "id": pid, "p": piece, "x": grip.0, "y": grip.1 }));
+        self.events.push(json!({ "e": "grab", "id": pid, "p": hand, "x": grip.0, "y": grip.1 }));
+        person.hold = Some(Hold { hand, grip });
         self.clock(now);
     }
 
-    /// 放下手上的組；`to` 是 None 就放在滑鼠現在的位置（斷線、太久沒動）
+    /// 放下手上的東西；`to` 是 None 就放在滑鼠現在的位置（斷線、太久沒動）
     fn release(&mut self, pid: u16, to: Option<(i32, i32)>, reach: i32, now: Instant) {
         let Some(person) = self.people.get_mut(&pid) else { return };
         let Some(hold) = person.hold.take() else { return };
@@ -558,10 +592,14 @@ impl Table {
             let (x, y) = unpack(self.board.table(), person.pointer);
             (x - hold.grip.0, y - hold.grip.1)
         });
-        self.held.remove(&hold.group);
+        for &p in &hold.hand {
+            if let Some(group) = self.board.group_of(p) {
+                self.held.remove(&group);
+            }
+        }
         let before = self.board.joined();
         let held = &self.held;
-        let dropped = self.board.drop(hold.group, x, y, reach, |g| held.contains(&g));
+        let dropped = self.board.drop(&hold.hand, x, y, reach, |g| held.contains(&g));
         let joined = self.board.joined();
         if joined > before {
             let credit = self
@@ -573,8 +611,8 @@ impl Table {
         }
         let snaps = self.credits.get(&person.who.key).map_or(0, |c| c.n);
         self.events.push(json!({
-            "e": "drop", "id": pid, "p": hold.piece, "x": dropped.x, "y": dropped.y,
-            "j": dropped.joined, "n": dropped.size, "lock": dropped.locked, "c": joined, "s": snaps,
+            "e": "drop", "id": pid, "p": hold.hand[0], "k": hold.hand.len(), "x": dropped.x, "y": dropped.y,
+            "hits": dropped.hits, "c": joined, "s": snaps,
         }));
         self.clock(now);
         self.edits += 1;
@@ -637,7 +675,7 @@ impl Table {
     fn say(&mut self, pid: u16, raw: &str, now: Instant) {
         let text = clean(raw, MAX_CHAT_CHARS);
         let Some(person) = self.people.get_mut(&pid).filter(|_| !text.is_empty()) else { return };
-        if !allow(&mut person.chat_full, now, CHAT_BURST, CHAT_EVERY) {
+        if !allow(&mut person.chat_full, now, 1, CHAT_BURST, CHAT_EVERY) {
             return self.tell(pid, &json!({ "type": "notice", "message": "說得太快了，稍等一下" }));
         }
         let line =
@@ -671,7 +709,7 @@ impl Table {
         if self.pings < MAX_PINGS
             && x != HIDDEN
             && y != HIDDEN
-            && allow(&mut person.ping_full, now, PING_BURST, PING_EVERY)
+            && allow(&mut person.ping_full, now, 1, PING_BURST, PING_EVERY)
         {
             self.pings += 1;
             self.events.push(json!({ "e": "ping", "id": pid, "x": x, "y": y }));
@@ -852,6 +890,7 @@ struct Row {
     title: String,
     cols: u32,
     rows: u32,
+    shape: String,
     seed: u32,
     width: u32,
     height: u32,
@@ -869,7 +908,7 @@ struct Row {
 impl Live {
     async fn load(pool: &SqlitePool, id: &str) -> Result<Self, Reject> {
         let row = sqlx::query_as::<_, Row>(
-            "SELECT title, cols, rows, seed, width, height, played_ms, version, owner_user, owner_key, created_at,
+            "SELECT title, cols, rows, shape, seed, width, height, played_ms, version, owner_user, owner_key, created_at,
                 finished_at, credits, chat, board FROM jigsaws WHERE id = ?",
         )
         .bind(id)
@@ -890,6 +929,7 @@ impl Live {
             title: row.title,
             cols: row.cols,
             rows: row.rows,
+            shape: row.shape,
             seed: row.seed,
             width: row.width,
             height: row.height,
@@ -1140,9 +1180,11 @@ pub struct NewPuzzle {
     title: String,
     cols: u32,
     rows: u32,
+    /// 沒說就是經典
+    shape: Option<String>,
 }
 
-/// POST /api/games/jigsaw?title=&cols=&rows=：內容就是圖片本身。
+/// POST /api/games/jigsaw?title=&cols=&rows=&shape=：內容就是圖片本身。
 /// 回傳的 `key` 只給一次，沒登入的人靠它之後刪除或重新打散自己的拼圖
 pub async fn create(
     State(state): State<AppState>,
@@ -1163,6 +1205,10 @@ pub async fn create(
     let stretch = f64::from(width) / f64::from(cols) / (f64::from(height) / f64::from(rows));
     if !(1.0 / MAX_STRETCH..=MAX_STRETCH).contains(&stretch) {
         return Err(bad("這樣切出來的拼片太扁了，換一種切法"));
+    }
+    let shape = input.shape.as_deref().unwrap_or(SHAPES[0]);
+    if !SHAPES.contains(&shape) {
+        return Err(bad("沒有這種形狀"));
     }
 
     let ip = client_key(&headers);
@@ -1196,13 +1242,14 @@ pub async fn create(
     let board = Board::scatter(cols, rows, &mut rng).save();
     let mut tx = state.pool.begin().await?;
     sqlx::query(
-        "INSERT INTO jigsaws (id, title, cols, rows, seed, width, height, bytes, owner_user, owner_key, ip, board)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO jigsaws (id, title, cols, rows, shape, seed, width, height, bytes, owner_user, owner_key, ip, board)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(clean(&input.title, MAX_TITLE_CHARS))
     .bind(cols)
     .bind(rows)
+    .bind(shape)
     .bind(rng.below(u32::MAX as usize) as i64)
     .bind(width)
     .bind(height)
@@ -1236,6 +1283,7 @@ pub struct Summary {
     title: String,
     cols: i64,
     rows: i64,
+    shape: String,
     width: i64,
     height: i64,
     joined: i64,
@@ -1259,7 +1307,7 @@ pub async fn list(
 ) -> Result<Json<Vec<Summary>>, AppError> {
     let ids: Vec<&str> = query.ids.split(',').filter(|id| id.len() == ID_LEN).take(MAX_LISTED).collect();
     let mut puzzles = sqlx::query_as::<_, Summary>(
-        "SELECT id, title, cols, rows, width, height, joined, created_at, updated_at, finished_at,
+        "SELECT id, title, cols, rows, shape, width, height, joined, created_at, updated_at, finished_at,
             COALESCE(owner_user = ?1, 0) AS mine
          FROM jigsaws WHERE id IN (SELECT value FROM json_each(?2)) OR owner_user = ?1
          ORDER BY id IN (SELECT value FROM json_each(?2)) DESC, updated_at DESC LIMIT ?3",
@@ -1348,6 +1396,8 @@ pub async fn remove(
 
 #[derive(Deserialize)]
 pub struct JoinQuery {
+    /// 前端用的是哪一版協定；最早的那一版沒有說
+    v: Option<u32>,
     player: Option<String>,
     tab: Option<String>,
     name: Option<String>,
@@ -1376,14 +1426,18 @@ pub async fn connect(
         (None, Some(player)) => Some((format!("guest:{}", &token_hash(&player)[..16]), or(name, "訪客"))),
         (None, None) => None,
     };
-    let who = identity.map(|(key, name)| Who {
-        key,
-        tab: query.tab.filter(valid).unwrap_or_default(),
-        name,
-        ip: client_key(&headers),
-        user_id: user.as_ref().map(|u| u.id),
-        admin: is_admin(user.as_ref()),
-    });
+    let who = match identity {
+        _ if query.v != Some(PROTOCOL) => Err(OUTDATED),
+        None => Err(("bad_request", "缺少 player，或 player 太長")),
+        Some((key, name)) => Ok(Who {
+            key,
+            tab: query.tab.filter(valid).unwrap_or_default(),
+            name,
+            ip: client_key(&headers),
+            user_id: user.as_ref().map(|u| u.id),
+            admin: is_admin(user.as_ref()),
+        }),
+    };
     // 預設每條連線先配 128 KiB 的讀取緩衝；這裡收的都很小，人多的時候省下來
     ws.max_message_size(MAX_FRAME_BYTES)
         .read_buffer_size(4 * 1024)
@@ -1391,9 +1445,10 @@ pub async fn connect(
         .on_upgrade(move |socket| session(socket, state, id, who))
 }
 
-async fn session(mut socket: WebSocket, state: AppState, id: String, who: Option<Who>) {
-    let Some(who) = who else {
-        return close_with(socket, ("bad_request", "缺少 player，或 player 太長")).await;
+async fn session(mut socket: WebSocket, state: AppState, id: String, who: Result<Who, Reject>) {
+    let who = match who {
+        Ok(who) => who,
+        Err(reject) => return close_with(socket, reject).await,
     };
     let (tx, mut rx) = mpsc::channel(QUEUE);
     // tx 只留在桌子那邊：被移出去的時候佇列跟著關掉，這裡就知道要斷線
@@ -1480,6 +1535,7 @@ mod tests {
             title: "測試".into(),
             cols: 3,
             rows: 2,
+            shape: "star".into(),
             seed: 7,
             width: 600,
             height: 400,
@@ -1546,7 +1602,7 @@ mod tests {
 
     /// 把第 p 片放到底板上正確的位置
     fn place(table: &mut Table, peer: &Peer, p: u32) {
-        peer.send(table, json!({ "type": "grab", "p": p, "x": 0, "y": 0 }));
+        peer.send(table, json!({ "type": "grab", "p": [p], "x": 0, "y": 0 }));
         peer.send(table, json!({ "type": "drop", "x": 10, "y": -10 }));
     }
 
@@ -1558,9 +1614,9 @@ mod tests {
         assert_eq!((&first[0]["type"], &first[0]["owner"]), (&json!("welcome"), &json!(false)));
         assert_eq!(first[1]["type"], "state");
         assert_eq!(first[1]["groups"].as_array().unwrap().len(), 6);
-        assert_eq!(first[1]["people"][0][1], "a");
+        assert_eq!((&first[1]["people"][0][1], &first[1]["shape"]), (&json!("a"), &json!("star")));
 
-        a.send(&mut table, json!({ "type": "grab", "p": 4, "x": 100, "y": 200 }));
+        a.send(&mut table, json!({ "type": "grab", "p": [4], "x": 100, "y": 200 }));
         let mut b = sit(&mut table, who("b", "2"), 2);
         b.send(&mut table, json!({ "type": "name", "name": "bob" }));
         let kinds = |events: Vec<Value>| events.into_iter().map(|e| e["e"].clone()).collect::<Vec<_>>();
@@ -1570,8 +1626,7 @@ mod tests {
         let state = &seen[1];
         assert_eq!((&seen[2]["type"], &seen[3]["type"]), (&json!("chat"), &json!("ev")));
         assert_eq!(kinds(seen[3]["e"].as_array().unwrap().clone()), ["name"]);
-        assert_eq!(state["held"][0][0], a.pid);
-        assert_eq!(state["held"][0][1], 4);
+        assert_eq!((&state["held"][0][0], &state["held"][0][3]), (&json!(a.pid), &json!(4)));
         assert_ne!(state["people"][0][2], state["people"][1][2], "顏色不一樣");
     }
 
@@ -1582,15 +1637,87 @@ mod tests {
         let mut b = sit(&mut table, who("b", "2"), 2);
         a.read();
         b.read();
-        a.send(&mut table, json!({ "type": "grab", "p": 0, "x": 0, "y": 0 }));
-        b.send(&mut table, json!({ "type": "grab", "p": 0, "x": 0, "y": 0 }));
+        a.send(&mut table, json!({ "type": "grab", "p": [0], "x": 0, "y": 0 }));
+        b.send(&mut table, json!({ "type": "grab", "p": [0], "x": 0, "y": 0 }));
         assert_eq!(b.read(), [json!({ "type": "deny", "p": 0 })]);
         // 沒拿到的人放下，不會動到別人手上的
         b.send(&mut table, json!({ "type": "drop", "x": 0, "y": 0 }));
         a.send(&mut table, json!({ "type": "drop", "x": 0, "y": 0 }));
         let drops: Vec<Value> = b.events(&mut table).into_iter().filter(|e| e["e"] == "drop").collect();
         assert_eq!(drops.len(), 1);
-        assert_eq!((&drops[0]["id"], &drops[0]["lock"], &drops[0]["s"]), (&json!(a.pid), &json!(true), &json!(1)));
+        assert_eq!((&drops[0]["id"], &drops[0]["s"]), (&json!(a.pid), &json!(1)));
+        assert_eq!(drops[0]["hits"], json!([{ "p": 0, "x": 0, "y": 0, "j": [], "n": 1, "lock": true }]));
+    }
+
+    #[test]
+    fn a_handful_goes_up_and_down_together() {
+        let mut table = table();
+        let mut a = sit(&mut table, who("a", "1"), 1);
+        let b = sit(&mut table, who("b", "2"), 2);
+        let at = |t: &Table, p: u32| t.board.at(t.board.group_of(p).unwrap());
+        a.read();
+        b.send(&mut table, json!({ "type": "grab", "p": [1], "x": 0, "y": 0 }));
+        // 1 在 b 手上、9 不存在、2 說了兩次：只拿得到 0 和 2
+        a.send(&mut table, json!({ "type": "grab", "p": [0, 1, 2, 9, 2], "x": 0, "y": 0 }));
+        assert_eq!(table.held.len(), 3);
+        let (from, other) = (at(&table, 0), at(&table, 2));
+        let grab = a.events(&mut table).pop().unwrap();
+        let near = |v: &Value, want: i32| (v.as_i64().unwrap() - i64::from(want)).abs() <= 2;
+        assert_eq!((&grab["e"], &grab["p"]), (&json!("grab"), &json!([0, 2])));
+        assert!(near(&grab["x"], -from.0) && near(&grab["y"], -from.1), "{grab} {from:?}");
+        // 這時候進來的人看得到整手
+        let late = sit(&mut table, who("c", "3"), 3).read();
+        let held = late[1]["held"].as_array().unwrap();
+        assert!(held.iter().any(|h| h[0] == a.pid && h.as_array().unwrap()[3..] == [json!(0), json!(2)]), "{held:?}");
+
+        // 往桌子裡面搬一點，兩組移動的一樣多
+        let by = (from.0.signum() * -40, from.1.signum() * -30);
+        a.send(&mut table, json!({ "type": "drop", "x": from.0 + by.0, "y": from.1 + by.1 }));
+        let drop = a.events(&mut table).pop().unwrap();
+        assert_eq!((&drop["p"], &drop["k"]), (&json!(0), &json!(2)));
+        if drop["hits"] == json!([]) {
+            let to = (at(&table, 0), at(&table, 2));
+            assert_eq!((to.0.0 - from.0, to.0.1 - from.1), (to.1.0 - other.0, to.1.1 - other.1));
+            assert_eq!((&drop["x"], &drop["y"]), (&json!(to.0.0), &json!(to.0.1)));
+        }
+        assert_eq!(table.held.len(), 1, "只剩 b 手上的");
+
+        // 第一片在別人手上：整手都不拿
+        a.send(&mut table, json!({ "type": "grab", "p": [1, 0, 2], "x": 0, "y": 0 }));
+        assert_eq!(a.read(), [json!({ "type": "deny", "p": 1 })]);
+        assert_eq!(table.held.len(), 1);
+
+        // 拿著一手就離開：全部放下
+        a.send(&mut table, json!({ "type": "grab", "p": [3, 4, 5], "x": 0, "y": 0 }));
+        assert_eq!(table.held.len(), 4);
+        table.leave(a.pid, a.conn, Instant::now());
+        b.send(&mut table, json!({ "type": "drop", "x": 9000, "y": 9000 }));
+        assert!(table.held.is_empty());
+    }
+
+    /// 拿了什麼要告訴每個人：正常玩用不完，一直拿起整桌再放下的會被擋掉，而且不影響只拿一片的
+    #[test]
+    fn hauling_everything_over_and_over_runs_out() {
+        let mut table = table();
+        let mut a = sit(&mut table, who("a", "1"), 1);
+        a.read();
+        let all: Vec<u32> = (0..6).chain(6..2000).collect();
+        let now = Instant::now();
+        let mut haul = |table: &mut Table, p: &[u32], now: Instant| {
+            let grab = serde_json::from_value(json!({ "type": "grab", "p": p, "x": 0, "y": 0 })).unwrap();
+            table.handle(a.pid, a.conn, grab, now);
+            let ok = !table.held.is_empty();
+            let drop = serde_json::from_value(json!({ "type": "drop", "x": 9000, "y": 9000 })).unwrap();
+            table.handle(a.pid, a.conn, drop, now);
+            a.read();
+            ok
+        };
+        assert_eq!([0; 5].map(|_| haul(&mut table, &all, now)), [true, true, true, false, false]);
+        assert!(haul(&mut table, &[3], now), "一片一片拿的不受影響");
+        assert!(haul(&mut table, &all, now + Duration::from_secs(2)));
+        // 2000 片全選的訊息也要送得過來
+        let longest = json!({ "type": "grab", "p": (0..2000).collect::<Vec<_>>(), "x": -100_000, "y": -100_000 });
+        assert!(longest.to_string().len() < MAX_FRAME_BYTES);
     }
 
     #[test]
@@ -1599,7 +1726,7 @@ mod tests {
         let a = sit(&mut table, who("a", "1"), 1);
         let mut b = sit(&mut table, who("b", "2"), 2);
         let from = table.board.at(table.board.group_of(5).unwrap());
-        a.send(&mut table, json!({ "type": "grab", "p": 5, "x": from.0, "y": from.1 }));
+        a.send(&mut table, json!({ "type": "grab", "p": [5], "x": from.0, "y": from.1 }));
         let to = pack(table.board.table(), (from.0 + 700, from.1));
         table.point(a.pid, a.conn, Some(to), Instant::now());
         table.leave(a.pid, a.conn, Instant::now());
@@ -1698,7 +1825,7 @@ mod tests {
         let mut a = sit(&mut table, who("a", "1"), 1);
         a.read();
         let mut now = Instant::now();
-        let mut say = |table: &mut Table, text: &str, now: Instant| {
+        let say = |table: &mut Table, text: &str, now: Instant| {
             let message = serde_json::from_value(json!({ "type": "say", "text": text })).unwrap();
             table.handle(a.pid, a.conn, message, now);
         };
@@ -1792,12 +1919,28 @@ mod tests {
     }
 
     #[test]
+    fn a_finger_shows_up_as_soon_as_it_grabs() {
+        let mut table = table();
+        let a = sit(&mut table, who("a", "1"), 1);
+        let mut b = sit(&mut table, who("b", "2"), 2);
+        table.tick(Instant::now());
+        b.drain();
+        a.send(&mut table, json!({ "type": "grab", "p": [1, 2], "x": 500, "y": 500 }));
+        // 手指還沒動：送來的位置跟按下去的地方一樣
+        let at = table.people[&a.pid].pointer;
+        table.point(a.pid, a.conn, Some(at), Instant::now());
+        table.tick(Instant::now());
+        let expected: Vec<u8> = [a.pid, at.0, at.1].iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert!(b.drain().contains(&Message::Binary(expected.into())));
+    }
+
+    #[test]
     fn idle_hands_let_go() {
         let mut table = table();
         let a = sit(&mut table, who("a", "1"), 1);
-        a.send(&mut table, json!({ "type": "grab", "p": 1, "x": 0, "y": 0 }));
+        a.send(&mut table, json!({ "type": "grab", "p": [1, 2], "x": 0, "y": 0 }));
         table.tick(Instant::now());
-        assert_eq!(table.held.len(), 1);
+        assert_eq!(table.held.len(), 2);
         table.tick(Instant::now() + HOLD_IDLE);
         assert!(table.held.is_empty());
     }

@@ -54,7 +54,7 @@ export function FinishLabel({
           再拼一次
         </button>
         <Link className="jg-button quiet" to={`/games/jigsaw?from=${info.id}`}>
-          換個片數
+          換個切法
         </Link>
         <Link className="jg-button quiet" to="/games/jigsaw">
           拼別張圖

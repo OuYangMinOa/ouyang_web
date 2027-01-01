@@ -15,7 +15,12 @@ export function Pop({ label, onClose, children }: { label: string; onClose: () =
       // 點的是上面那排按鈕，交給按鈕自己開關
       if (!box.current?.contains(target) && !target.closest?.('.jg-top-end')) onClose()
     }
-    const escape = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      // 這一下只是收卡片，不要連桌上選起來的也一起取消
+      e.preventDefault()
+      onClose()
+    }
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', escape)
     return () => {
@@ -175,7 +180,7 @@ export function MorePanel({
     <div className="jg-menu">
       <Link className="jg-row" to={`/games/jigsaw?from=${id}`}>
         <Glyph name="resize" size={18} />
-        同一張圖換個片數
+        同一張圖換個切法
       </Link>
       <a className="jg-row" href={imageUrl(id)} download={title}>
         <Glyph name="save" size={18} />

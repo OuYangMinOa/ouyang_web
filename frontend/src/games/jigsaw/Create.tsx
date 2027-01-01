@@ -5,7 +5,7 @@ import { usePageTitle } from '../../pages/usePageTitle'
 import { useAppearance } from '../../theme'
 import { useFileDrop, useFilePicker, usePasteImages } from '../../tools/image-kit/hooks'
 import { createPuzzle, imageUrl, listPuzzles } from './api'
-import { Cut, gridsFor, nearestGrid, type Grid } from './cut'
+import { Cut, emblem, gridsFor, nearestGrid, SHAPES, type Grid, type Shape } from './cut'
 import { Glyph, PIECE_SHAPE, PieceMeter } from './Glyph'
 import { keep } from './memory'
 import { openPicture, pack, type Picture } from './picture'
@@ -25,7 +25,7 @@ const SIZES = [
 
 type Step = { doing: 'reading' } | { doing: 'packing' } | { doing: 'sending'; done: number } | null
 
-/** 建立頁：放上一張圖、選片數，切好就有網址 */
+/** 建立頁：放上一張圖、選片數和形狀，切好就有網址 */
 export function Create() {
   usePageTitle('多人拼圖')
   const navigate = useNavigate()
@@ -37,6 +37,7 @@ export function Create() {
   const [index, setIndex] = useState(0)
   /** 想要幾片：換一張圖時照樣挑最接近的 */
   const wanted = useRef(108)
+  const [shape, setShape] = useState<Shape>('classic')
   const [title, setTitle] = useState('')
   const [step, setStep] = useState<Step>(null)
   const [error, setError] = useState('')
@@ -65,7 +66,7 @@ export function Create() {
   const { dragging, handlers } = useFileDrop(take, () => setError('只收圖片檔'))
   usePasteImages(take)
 
-  // 「同一張圖換個片數」：把那張拼圖的圖拿回來
+  // 「同一張圖換個切法」：把那張拼圖的圖拿回來
   useEffect(() => {
     if (!from) return
     let alive = true
@@ -77,6 +78,7 @@ export function Create() {
         const blob = await res.blob()
         if (!alive) return
         setTitle(info?.title ?? '')
+        setShape(info?.shape ?? 'classic')
         await open(new File([blob], 'picture', { type: blob.type }))
       } catch (e) {
         if (!alive) return
@@ -104,7 +106,7 @@ export function Create() {
       setStep({ doing: 'packing' })
       const blob = await pack(picture)
       setStep({ doing: 'sending', done: 0 })
-      const { id, key } = await createPuzzle(blob, title.trim(), grid, (done) => setStep({ doing: 'sending', done }))
+      const { id, key } = await createPuzzle(blob, title.trim(), grid, shape, (done) => setStep({ doing: 'sending', done }))
       keep(id, key)
       void navigate(`/games/jigsaw/${id}`, { state: { fresh: true } })
     } catch (e) {
@@ -128,7 +130,7 @@ export function Create() {
       <div className="jg-bench">
         <div className="jg-mat" data-over={dragging || undefined}>
           {picture && grid ? (
-            <Preview picture={picture} grid={grid} />
+            <Preview picture={picture} grid={grid} shape={shape} />
           ) : (
             <button type="button" className="jg-drop" onClick={pick} disabled={busy}>
               <Blank />
@@ -172,6 +174,7 @@ export function Create() {
                   )
                 })}
               </div>
+              <ShapePicker value={shape} onChange={setShape} />
               <label className="jg-title">
                 <span>
                   取個名字 <span className="muted">不填也可以</span>
@@ -211,7 +214,7 @@ export function Create() {
               <span>大家一起拼</span>
             </h2>
             <ol className="jg-steps">
-              <li>放上一張圖，選要切成幾片，最多 2000 片。</li>
+              <li>放上一張圖，選要切成幾片、什麼形狀，最多 2000 片。</li>
               <li>把網址傳出去，點開就能一起拼，看得到彼此的滑鼠。</li>
               <li>進度會一直留著，明天、下個月都能接著拼。</li>
             </ol>
@@ -232,6 +235,24 @@ export function Create() {
 
       <RecentPuzzles />
     </div>
+  )
+}
+
+/** 選拼片的形狀：圖示跟真的切出來的是同一套曲線 */
+function ShapePicker({ value, onChange }: { value: Shape; onChange: (shape: Shape) => void }) {
+  return (
+    <fieldset className="jg-shapes">
+      <legend>形狀</legend>
+      {SHAPES.map(({ id, name }) => (
+        <label key={id}>
+          <input type="radio" name="jg-shape" value={id} checked={id === value} onChange={() => onChange(id)} />
+          <svg viewBox="-16 -28 132 156" aria-hidden="true">
+            <path d={emblem(id)} />
+          </svg>
+          {name}
+        </label>
+      ))}
+    </fieldset>
   )
 }
 
@@ -261,14 +282,14 @@ function Blank() {
   )
 }
 
-function Preview({ picture, grid }: { picture: Picture; grid: Grid }) {
+function Preview({ picture, grid, shape }: { picture: Picture; grid: Grid; shape: Shape }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const look = useAppearance()
   useEffect(() => {
     const el = canvas.current
     const ctx = el?.getContext('2d')
     if (!el || !ctx) return
-    const cut = new Cut(grid.cols, grid.rows, 20 + grid.cols)
+    const cut = new Cut(grid.cols, grid.rows, 20 + grid.cols, shape)
     const paint = () => {
       const density = Math.min(2, window.devicePixelRatio || 1)
       const [cw, ch] = [el.clientWidth, el.clientHeight]
@@ -292,14 +313,14 @@ function Preview({ picture, grid }: { picture: Picture; grid: Grid }) {
     sizes.observe(el)
     return () => sizes.disconnect()
     // look：換了風格要重畫
-  }, [picture, grid, look])
+  }, [picture, grid, shape, look])
   return (
     <canvas
       ref={canvas}
       className="jg-preview"
       style={{ aspectRatio: `${picture.width} / ${picture.height}` }}
       role="img"
-      aria-label={`切成 ${grid.cols} × ${grid.rows} 片的樣子`}
+      aria-label={`切成 ${grid.cols} × ${grid.rows} 片${SHAPES.find((s) => s.id === shape)!.name}拼片的樣子`}
     />
   )
 }
