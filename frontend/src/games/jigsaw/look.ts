@@ -39,6 +39,7 @@ export function readLook(host: HTMLElement): Look {
     frame: color('frame'),
     glow: color('glow'),
     tip: color('tip'),
+    pick: color('pick'),
     dark: measure('shade')[3],
   }
   probe.remove()

@@ -47,7 +47,7 @@ export class Finder {
   private inside(piece: number, x: number, y: number): boolean {
     let points = this.shapes.get(piece)
     if (!points) {
-      points = this.cut.outline(piece, 14).points
+      points = this.cut.outline(piece, Math.round(14 * this.cut.bends)).points
       this.shapes.set(piece, points)
     }
     let odd = false

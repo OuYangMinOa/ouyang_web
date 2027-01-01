@@ -154,7 +154,8 @@ export const BODY = [
 uniform vec2 uGrid;
 uniform float uBevel;
 uniform float uSeam;
-uniform float uRise;
+/** 拿起來時往哪裡浮多少 */
+uniform vec2 uRise;
 out vec2 vHome;
 out float vLight;
 out float vRim;
@@ -166,7 +167,7 @@ void main() {
   float shown = (p.edges & int(aKind.y) & 15) != 0 ? uSeam : 1.;
   // 內圈往裡縮，中間就是斜邊
   vHome = aHome + aDir.zw * 2. * k * uBevel / uSize;
-  gl_Position = place(p, vHome, vec2(-.25, -1.) * uRise * p.lift, 0.);
+  gl_Position = place(p, vHome, uRise * p.lift, 0.);
   vLight = dot(aDir.xy, vec2(-.53, -.85)) * shown;
   vRim = shown;
   vEdge = 1. - k;
@@ -207,7 +208,8 @@ export const HALO = [
   `${PIECE}
 /** 往外張開多寬：平放的時候、拿起來再加多少 */
 uniform vec2 uWide;
-uniform vec2 uShift;
+/** 挪多少：平放的時候、拿起來再加多少 */
+uniform vec4 uShift;
 uniform float uBehind;
 /** 影子的顏色和濃度；拿起來時淡掉多少 */
 uniform vec4 uTint;
@@ -226,7 +228,7 @@ void main() {
   float room = aKind.y >= 240u ? 9. : float(aKind.y >> 4) / 128.;
   float span = min(uWide.x + uWide.y * p.lift, mix(9., room, uSoft));
   vec2 wide = aDir.xy * k * open * span;
-  gl_Position = place(p, aHome, wide + uShift * (1. + 2. * p.lift), uBehind);
+  gl_Position = place(p, aHome, wide + uShift.xy + uShift.zw * p.lift, uBehind);
   float a = uTint.a * (1. - uLiftFade * p.lift);
   vec3 holder = vec3(floor(p.ring / 65536.), mod(floor(p.ring / 256.), 256.), mod(p.ring, 256.)) / 255.;
   vec4 plain = vec4(uTint.rgb, 1.) * a;

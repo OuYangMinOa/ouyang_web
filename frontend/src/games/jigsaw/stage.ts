@@ -16,7 +16,7 @@ import { Painter, pieceSize, type Lens } from './painter'
 import { Pings } from './pings'
 import type { Sound } from './sounds'
 import { Table, type Person } from './table'
-import type { Done, Info, Line, ServerMessage } from './types'
+import { PROTOCOL, type Done, type Info, type Line, type ServerMessage } from './types'
 
 export type PersonView = { id: number; name: string; color: number; snaps: number; holding: boolean; here: boolean }
 
@@ -41,6 +41,10 @@ export type Snapshot = {
   chat: ChatLine[]
   /** 接下來點桌面是要點「？」 */
   asking: boolean
+  /** 框選中（工具列的按鈕）、選起來幾片、正在一起搬好幾組 */
+  selecting: boolean
+  picked: number
+  hauling: boolean
   /** 只看邊緣的片 */
   edges: boolean
   /** 拼完、收尾的動畫也播完了，說明牌掛這裡 */
@@ -97,6 +101,9 @@ export const EMPTY: Snapshot = {
   done: null,
   chat: [],
   asking: false,
+  selecting: false,
+  picked: 0,
+  hauling: false,
   edges: false,
   label: null,
   picture: null,
@@ -117,6 +124,8 @@ export class Stage {
   private readonly host: HTMLElement
   private readonly options: StageOptions
   private readonly canvas: HTMLCanvasElement
+  /** 正在拉的框 */
+  private readonly lasso: HTMLElement
   private readonly cursors: Cursors
   private readonly pings: Pings
   private readonly link: Link
@@ -170,12 +179,15 @@ export class Stage {
     this.options = options
     this.name = options.name
     this.canvas = document.createElement('canvas')
+    this.lasso = document.createElement('div')
+    this.lasso.className = 'jg-lasso'
+    this.lasso.hidden = true
     const layer = document.createElement('div')
     layer.className = 'jg-cursors'
     layer.setAttribute('aria-hidden', 'true')
     const above = document.createElement('div')
     above.className = 'jg-pings'
-    host.append(this.canvas, layer, above)
+    host.append(this.canvas, this.lasso, layer, above)
     this.cursors = new Cursors(layer, this.calm)
     this.pings = new Pings(above, (x, y) => this.fly(x, y))
     this.density = Math.min(MAX_DENSITY, window.devicePixelRatio || 1)
@@ -193,7 +205,7 @@ export class Stage {
       () => {
         const url = new URL(`/api/games/jigsaw/${encodeURIComponent(options.id)}/ws`, location.href)
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-        url.search = new URLSearchParams({ player: options.player, tab: options.tab, name: this.name }).toString()
+        url.search = new URLSearchParams({ v: String(PROTOCOL), player: options.player, tab: options.tab, name: this.name }).toString()
         return url.href
       },
       {
@@ -247,6 +259,8 @@ export class Stage {
         me: table.me,
         owner: table.owner,
         done: table.done,
+        picked: table.selected,
+        hauling: (table.hold?.hand.length ?? 0) > 1,
         people: [...table.people.values()]
           .map(({ id, name, color, snaps, hold, here }) => ({ id, name, color, snaps, holding: hold !== null, here }))
           .sort((a, b) => b.snaps - a.snaps || a.id - b.id),
@@ -288,7 +302,7 @@ export class Stage {
     const { table } = this
     if (!table) return
     if (on) this.options.say(table.edgesLeft ? '先把外框拼起來：只留下邊緣的片' : '外框已經拼好了')
-    table.edgesOnly = on && table.edgesLeft
+    table.showEdges(on)
     this.patch({ edges: table.edgesOnly })
     this.wake()
   }
@@ -321,6 +335,14 @@ export class Stage {
     clearTimeout(this.askTimer)
     this.hands?.arm(on)
     if (this.view.asking !== on) this.patch({ asking: on })
+  }
+
+  /** 框選：接下來在桌面上拖是拉框，點拼片是選起來。關掉的時候就都不選了 */
+  select(on: boolean) {
+    if (on) this.ask(false)
+    this.hands?.select(on)
+    if (!on) this.table?.unpick()
+    if (this.view.selecting !== on) this.patch({ selecting: on })
   }
 
   /** 說一句話；false 是沒說出去，字要留著 */
@@ -391,8 +413,8 @@ export class Stage {
     try {
       const picture = await createImageBitmap(blob)
       if (this.off.signal.aborted) return
-      const { cols, rows, seed } = table.info
-      const cut = new Cut(cols, rows, seed)
+      const { cols, rows, seed, shape } = table.info
+      const cut = new Cut(cols, rows, seed, shape)
       const painter = new Painter(this.canvas, cut, picture, this.tableRect())
       painter.onReady = () => this.wake()
       await painter.prepare()
@@ -424,6 +446,14 @@ export class Stage {
       putBack: () => table.putBack(performance.now()),
       ping: (sx, sy) => this.ping(sx, sy),
       disarm: () => this.ask(false),
+      picked: (piece) => table.isPicked(piece),
+      toggle: (piece) => {
+        const holder = table.toggle(piece)
+        if (holder) this.options.say(`${holder.name} 正拿著這片`)
+      },
+      unpick: () => table.unpick(),
+      boxed: (keep) => table.endBox(keep),
+      leave: () => this.select(false),
       hover: (piece) => {
         table.hover = piece >= 0 ? table.board.of[piece] : null
       },
@@ -594,6 +624,7 @@ export class Stage {
       setTimeout(() => this.table?.done && this.patch({ label: this.hang().label }), 2300)
     },
     again: () => {
+      this.select(false)
       this.finale = 0
       this.play('burst')
       this.patch({ label: null })
@@ -642,6 +673,7 @@ export class Stage {
     let busy = hands.tick(dt)
     busy = camera.tick(now, dt) || busy
     busy = this.follow(now) || busy
+    this.frameBox(table, camera, hands.box)
     busy = table.tick(now, dt, painter.pieces) || busy
     busy = this.dress(now, dt) || busy
     const t = this.finale ? now - this.finale : Infinity
@@ -664,6 +696,19 @@ export class Stage {
     this.pings.place(camera)
     this.running = busy
     if (busy) this.wake()
+  }
+
+  /** 正在拉的框：畫出來，框到的片馬上浮起來 */
+  private frameBox(table: Table, camera: Camera, box: Rect | null) {
+    const { lasso } = this
+    lasso.hidden = box === null
+    if (!box) return
+    table.box(box)
+    const [x0, y0] = camera.toScreen(box[0], box[1])
+    const [x1, y1] = camera.toScreen(box[2], box[3])
+    lasso.style.transform = `translate3d(${x0.toFixed(1)}px, ${y0.toFixed(1)}px, 0)`
+    lasso.style.width = `${(x1 - x0).toFixed(1)}px`
+    lasso.style.height = `${(y1 - y0).toFixed(1)}px`
   }
 
   /** 裱框、原圖的淡入淡出 */

@@ -22,6 +22,8 @@ type Toast = { id: number; text: string }
 const TOAST_MS = 2600
 const NOTHING = () => () => {}
 const matches = (query: string) => window.matchMedia(query).matches
+/** 蘋果的電腦用 ⌘ 選（按住 Ctrl 點是右鍵） */
+const CTRL = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'
 
 /** 一張拼圖：整個畫面都是桌面，按鈕浮在上面。桌面本身在 `stage.ts`。 */
 export function Play({ id }: { id: string }) {
@@ -124,6 +126,7 @@ export function Play({ id }: { id: string }) {
   const { label } = view
   const finished = done !== null && label !== null
   const ready = status === 'live' || status === 'lost'
+  const choosing = ready && !finished && (view.selecting || view.picked > 0)
 
   const [chatting, setChatting] = useState(false)
   const closeChat = useCallback(() => setChatting(false), [])
@@ -313,7 +316,11 @@ export function Play({ id }: { id: string }) {
         </figure>
       )}
 
-      {ready && status === 'live' && <FirstHint />}
+      {choosing ? (
+        <Picked count={view.picked} hauling={view.hauling} onClear={() => stage?.select(false)} />
+      ) : (
+        status === 'live' && !done && <FirstHint />
+      )}
 
       {ready && <Chat lines={view.chat} open={chatting} onClose={closeChat} onSay={talk} onHeard={heard} />}
 
@@ -335,6 +342,17 @@ export function Play({ id }: { id: string }) {
           />
           <Icon name="edges" label="只看邊緣的片" on={view.edges} onClick={() => stage?.showEdges(!view.edges)} />
           <hr />
+          <Icon
+            name="select"
+            label="框選，一次搬好幾片"
+            hint={`框選，一次搬好幾片（按住 ${CTRL} 拖一個框，或按住 ${CTRL} 一片一片點）`}
+            on={view.selecting}
+            onClick={() => {
+              stage?.select(!view.selecting)
+              // 手機的聊天會蓋住提示和半個桌面
+              if (matches('(max-width: 640px)')) setChatting(false)
+            }}
+          />
           <Icon
             name="ask"
             label="點「？」叫大家看"
@@ -396,6 +414,32 @@ function Icon({
   )
 }
 
+/** 選起來幾片了；會搬之前多說一句怎麼搬 */
+function Picked({ count, hauling, onClear }: { count: number; hauling: boolean; onClear: () => void }) {
+  const [known, setKnown] = useState(() => load('jigsaw:hauled', false))
+  // 搬過一次就會了
+  if (hauling && !known) setKnown(true)
+  useEffect(() => {
+    if (known) save('jigsaw:hauled', true)
+  }, [known])
+  return (
+    <div className="jg-picked">
+      <p role="status">
+        {count ? (
+          <>
+            選了 <strong>{count}</strong> 片{!known && '，拖其中一片就一起搬'}
+          </>
+        ) : (
+          '拖出一個框，或點一下要選的片'
+        )}
+      </p>
+      <button type="button" className="jg-icon" aria-label={count ? '都不選了' : '不框選了'} title={`${count ? '都不選了' : '不框選了'}（Esc）`} onClick={onClear}>
+        <Glyph name="close" size={18} />
+      </button>
+    </div>
+  )
+}
+
 /** 第一次來：一句話說怎麼操作，動手之後就收起來，之後不再出現 */
 function FirstHint() {
   const [show, setShow] = useState(() => !load('jigsaw:hinted', false))
@@ -412,7 +456,7 @@ function FirstHint() {
   const touch = matches('(pointer: coarse)')
   return (
     <p className="jg-hint">
-      {touch ? '拖拼片，兩指放大縮小' : '拖拼片，拖空的地方移動桌面，滾輪放大縮小，按 G 點「？」叫大家看'}
+      {touch ? '拖拼片，兩指放大縮小' : `拖拼片，拖空的地方移動桌面，滾輪放大縮小；按住 ${CTRL} 框選好幾片，按 G 點「？」`}
     </p>
   )
 }

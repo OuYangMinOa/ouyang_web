@@ -12,6 +12,8 @@
   --jg-frame: color-mix(in oklab, var(--board), var(--board-line) 62%);
   --jg-glow: color-mix(in oklab, var(--accent), var(--on-sky-light) 72%);
   --jg-tip: var(--surface);
+  /* 自己選起來的片外面那一圈；--jg-tip 再包在它外面 */
+  --jg-pick: var(--accent);
 }
 
 .jg-root {
@@ -52,7 +54,17 @@
 .jg-table > canvas {
   touch-action: none;
 }
-.jg-table > canvas[data-over='piece'] {
+.jg-table > canvas:is([data-over='piece'], [data-over='picked']) {
+  cursor: grab;
+}
+/* 框選：空的地方拉框，點沒選的片是選起來，拖選起來的是一起搬 */
+.jg-table > canvas[data-hand='select'] {
+  cursor: crosshair;
+}
+.jg-table > canvas[data-hand='select'][data-over='piece'] {
+  cursor: pointer;
+}
+.jg-table > canvas[data-hand='select'][data-over='picked'] {
   cursor: grab;
 }
 .jg-table > canvas[data-hand='hold'],
@@ -61,6 +73,23 @@
 }
 .jg-table > canvas[data-hand='ping'] {
   cursor: help;
+}
+/* 正在拉的框（stage.ts） */
+.jg-lasso {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  border: 1.5px dashed var(--jg-pick);
+  border-radius: 5px;
+  /* 壓在什麼顏色的圖上都要看得到：虛線的兩邊再描一圈底色 */
+  outline: 1.5px solid color-mix(in srgb, var(--jg-tip) 75%, transparent);
+  background: color-mix(in srgb, var(--jg-pick) 13%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--jg-tip) 60%, transparent);
+  pointer-events: none;
+}
+.jg-lasso[hidden] {
+  display: none;
 }
 .jg-cursors {
   overflow: hidden;
@@ -500,6 +529,7 @@
 /* ───────── 牌子和按鈕 ───────── */
 .jg-plate,
 .jg-tools,
+.jg-picked,
 .jg-pop,
 .jg-label,
 .jg-peek,
@@ -925,6 +955,40 @@ a.jg-icon {
   background: var(--border);
 }
 
+/* 選起來幾片了，掛在工具列上面 */
+.jg-picked {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(var(--jg-b) + 62px);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: calc(100% - var(--jg-l) - var(--jg-r));
+  padding: 1px 2px 1px 17px;
+  box-sizing: border-box;
+  border-radius: var(--radius-card);
+  color: var(--text-h);
+  font-size: 14px;
+  line-height: 1.5;
+  transform: translateX(-50%);
+  animation: jg-tag 0.16s ease-out;
+}
+.jg-picked p {
+  margin: 0;
+}
+.jg-picked strong {
+  color: var(--accent);
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.jg-root .jg-picked .jg-icon {
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+}
+
 /* ───────── 原圖 ───────── */
 .jg-peek {
   position: absolute;
@@ -1212,9 +1276,15 @@ a.jg-icon {
   .jg-tools hr:first-of-type {
     display: none;
   }
-  /* 七個按鈕，360px 也要放得下 */
+  /* 八個按鈕，360px 也要放得下 */
+  .jg-tools {
+    gap: 0;
+  }
   .jg-tools .jg-icon {
-    width: 41px;
+    width: 40px;
+  }
+  .jg-tools hr {
+    margin: 0 3px;
   }
   .jg-floats li:nth-last-child(n + 4) {
     display: none;
@@ -1227,9 +1297,17 @@ a.jg-icon {
   .jg-root[data-finished] .jg-plate .jg-meter {
     display: none;
   }
-  /* 第一次來的提示還在，讓到它上面 */
-  .jg-hint ~ .jg-floats {
-    bottom: calc(var(--jg-b) + 126px);
+}
+/* 工具列上面已經有提示了，飄過的話讓到它上面；打開聊天的話換提示讓開，掛在聊天右邊 */
+@media (max-width: 1239px) {
+  :is(.jg-hint, .jg-picked) ~ .jg-floats {
+    bottom: calc(var(--jg-b) + 118px);
+  }
+}
+@media (min-width: 641px) and (max-width: 1239px) {
+  .jg-root:has(.jg-chat) :is(.jg-hint, .jg-picked) {
+    left: calc(50% + 171px);
+    max-width: calc(100% - 342px - var(--jg-l) - var(--jg-r));
   }
 }
 /* 夠寬的話，聊天就在工具列旁邊，不用讓到它上面 */
@@ -1254,7 +1332,7 @@ a.jg-icon {
 
 /* 前面的 .jg-root 是為了蓋過上面各自的 animation；::after 放進 :is() 會整條失效，要分開寫 */
 @media (prefers-reduced-motion: reduce) {
-  .jg-root :is(.jg-pop, .jg-peek, .jg-label, .jg-tag, .jg-chat, .jg-floats li, .jg-ping > *, .jg-away),
+  .jg-root :is(.jg-pop, .jg-peek, .jg-label, .jg-tag, .jg-picked, .jg-chat, .jg-floats li, .jg-ping > *, .jg-away),
   .jg-root .jg-away i::after {
     animation: none;
   }
@@ -1270,18 +1348,18 @@ a.jg-icon {
   --jg-panel: var(--surface);
 }
 :root:is([data-style='doodle'], [data-style='sticker'], [data-style='mist'])
-  :is(.jg-plate, .jg-tools, .jg-pop, .jg-label, .jg-peek, .jg-top-end > button) {
+  :is(.jg-plate, .jg-tools, .jg-picked, .jg-pop, .jg-label, .jg-peek, .jg-top-end > button) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 /* 貼紙的實心影子很大，並排的牌子會壓到隔壁，改用按鈕的小影子 */
-:root[data-style='sticker'] .jg-root :is(.jg-plate, .jg-tools, .jg-top-end > button) {
+:root[data-style='sticker'] .jg-root :is(.jg-plate, .jg-tools, .jg-picked, .jg-top-end > button) {
   box-shadow: var(--shadow-ctl);
 }
 /* 山嵐很安靜：不要彈跳的動畫 */
 :root[data-style='mist']
   .jg-root
-  :is(.jg-pop, .jg-peek, .jg-label, .jg-tag, .jg-chat, .jg-floats li, .jg-ping > *, .jg-away),
+  :is(.jg-pop, .jg-peek, .jg-label, .jg-tag, .jg-picked, .jg-chat, .jg-floats li, .jg-ping > *, .jg-away),
 :root[data-style='mist'] .jg-root .jg-away i::after {
   animation: none;
 }
@@ -1402,10 +1480,16 @@ button.jg-drop:disabled {
 }
 
 .jg-form {
+  /* 一格一格的選項，沒選到時的底色 */
+  --tile: transparent;
   display: grid;
   gap: 18px;
   align-content: center;
   min-width: 0;
+}
+/* 紙做的風格：背景的圓點、格線和自己的影子不要透出來 */
+:root:is([data-style='doodle'], [data-style='sticker']) .jg-form {
+  --tile: var(--surface);
 }
 .jg-form fieldset {
   display: grid;
@@ -1481,7 +1565,71 @@ button.jg-drop:disabled {
 }
 .jg-sizes button[aria-pressed='true'] {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  background: color-mix(in srgb, var(--accent) 11%, var(--tile));
+}
+/* 形狀：一格一片，選到的那片換成強調色 */
+.jg-form .jg-shapes {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.jg-shapes legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 14px;
+}
+.jg-shapes label {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  padding: 7px 2px 6px;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--radius-ctl);
+  background: var(--tile);
+  color: var(--text-h);
+  font-size: 14px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+.jg-shapes input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.jg-shapes svg {
+  display: block;
+  height: 46px;
+  overflow: visible;
+}
+.jg-shapes path {
+  fill: color-mix(in oklab, var(--surface), var(--text) 62%);
+  transition: fill 0.15s;
+}
+@media (hover: hover) {
+  .jg-shapes label:hover {
+    background: color-mix(in srgb, var(--text) 7%, var(--tile));
+  }
+}
+.jg-shapes label:has(:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, var(--tile));
+}
+.jg-shapes label:has(:checked) path {
+  fill: var(--accent);
+}
+.jg-shapes label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.jg-shapes:disabled label,
+fieldset:disabled .jg-shapes label {
+  cursor: default;
+  opacity: 0.6;
 }
 .jg-title {
   display: grid;

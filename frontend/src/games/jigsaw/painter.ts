@@ -9,7 +9,7 @@
  */
 
 import type { Cut } from './cut'
-import { buildMesh, VERTEX_BYTES } from './mesh'
+import { BEVEL, buildMesh, VERTEX_BYTES } from './mesh'
 import { BLUR, BODY, CAST, HALO, TABLE } from './shaders'
 
 /** `pieces` 裡每一片有 8 個數字，著色器照這個順序讀 */
@@ -26,8 +26,9 @@ export const EDGES = 4
 /** 離桌面多高，1 是拿在手上 */
 export const LIFT = 5
 export const FLASH = 6
-/** 拿著的人的顏色 0xrrggbb，-1 是沒有 */
+/** 外面那一圈：拿著的人的顏色 0xrrggbb，-1 是沒有，`CHOSEN` 是自己選起來的 */
 export const RING = 7
+export const CHOSEN = -2
 
 export type Rgb = [number, number, number]
 
@@ -42,8 +43,10 @@ export type Look = {
   frame: Rgb
   /** 接上時閃的光 */
   glow: Rgb
-  /** 別人的滑鼠外面那一圈 */
+  /** 別人的滑鼠外面那一圈；選起來的片外面也是 */
   tip: Rgb
+  /** 選起來的片 */
+  pick: Rgb
   /** 影子多濃 */
   dark: number
 }
@@ -72,14 +75,16 @@ type Program = { id: WebGLProgram; at: Record<string, WebGLUniformLocation> }
 type Level = { vao: WebGLVertexArrayObject; buffers: WebGLBuffer[]; body: Uint32Array; halo: Uint32Array }
 
 /** 一片小於幾個螢幕像素時，一條邊切成幾小段；片少的時候會放得很大，最細的再細一點 */
-const detailFor = (count: number): [below: number, detail: number][] => [
-  [18, 8],
-  [64, 16],
-  [Infinity, count > 900 ? 30 : 48],
+const detailFor = ({ cols, rows, bends }: Cut): [below: number, detail: number][] => [
+  [18, Math.round(8 * bends)],
+  [64, Math.round(16 * bends)],
+  [Infinity, Math.round((cols * rows > 900 ? 30 : 48) * bends)],
 ]
 
 /** 拿起來時影子暈多開（片） */
 const SOFT = 0.13
+/** 拿起來時往左上浮多少（真正的長度） */
+const RISE = [-0.00875, -0.035] as const
 
 export class PainterError extends Error {}
 
@@ -118,7 +123,7 @@ export class Painter {
     this.table = table
     this.size = pieceSize(picture.width, picture.height, cut.cols, cut.rows)
     const count = cut.cols * cut.rows
-    this.detail = detailFor(count)
+    this.detail = detailFor(cut)
     this.dataRows = Math.ceil(count / 64)
     this.pieces = new Float32Array(this.dataRows * 128 * 4)
     this.counts = new Int32Array(count)
@@ -205,9 +210,9 @@ export class Painter {
     gl.useProgram(body.id)
     gl.uniform1i(body.at.uPicture, 0)
     gl.uniform2f(body.at.uGrid, cols, rows)
-    gl.uniform1f(body.at.uBevel, Math.min(0.075, Math.max(0.042, 1.3 / zoom)))
+    gl.uniform1f(body.at.uBevel, Math.min(0.075, Math.max(BEVEL, 1.3 / zoom)))
     gl.uniform1f(body.at.uSeam, frame.seam)
-    gl.uniform1f(body.at.uRise, 0.035)
+    gl.uniform2f(body.at.uRise, ...RISE)
     gl.uniform2f(body.at.uSweep, ...frame.sweep)
     gl.uniform3f(body.at.uGlow, ...look.glow)
 
@@ -221,22 +226,24 @@ export class Painter {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     gl.depthMask(false)
     this.shadows(level, resting, look, frame.layer, 0)
+    this.rings(level, resting, look, zoom, density, frame.layer)
 
     // 拿在手上的
-    if (frame.floating.length) {
-      this.castSoft(level, frame.floating, look, zoom, width, height)
+    const floating = this.visible(frame.floating, eye)
+    if (floating.length) {
+      this.castSoft(level, floating, look, zoom, width, height)
       gl.bindVertexArray(level.vao)
       // 剛放下、還沒完全貼到桌面的：柔和的影子淡掉，換成貼著桌面的
-      this.shadows(level, frame.floating, look, 0, 1)
+      this.shadows(level, floating, look, 0, 1)
       gl.depthMask(true)
       gl.clear(gl.DEPTH_BUFFER_BIT)
       gl.enable(gl.DEPTH_TEST)
       gl.useProgram(body.id)
       gl.disable(gl.BLEND)
-      this.drawPieces(level.body, frame.floating)
+      this.drawPieces(level.body, floating)
       gl.enable(gl.BLEND)
       gl.depthMask(false)
-      this.rings(level, frame.floating, zoom, density, frame.layer)
+      this.rings(level, floating, look, zoom, density, frame.layer)
     }
     gl.depthMask(true)
     gl.bindVertexArray(null)
@@ -281,7 +288,7 @@ export class Painter {
     const { id, at } = this.programs.halo
     gl.useProgram(id)
     gl.uniform2f(at.uWide, 0.075, 0.09)
-    gl.uniform2f(at.uShift, 0.014, 0.026)
+    gl.uniform4f(at.uShift, 0.014, 0.026, 0.028, 0.052)
     gl.uniform1f(at.uBehind, layer / 2)
     gl.uniform4f(at.uTint, ...look.shade, look.dark)
     gl.uniform1f(at.uLiftFade, fade)
@@ -291,28 +298,34 @@ export class Painter {
     this.drawPieces(level.halo, outer)
   }
 
-  /** 拿著的人的顏色：一圈實線，外面再暈開一點 */
-  private rings(level: Level, list: number[], zoom: number, density: number, layer: number) {
-    const held = list.filter((p) => this.pieces[p * STRIDE + RING] >= 0)
-    if (!held.length) return
-    const { gl } = this
+  /**
+   * 拼片外面的一圈。別人拿著的是他的顏色，一條實線再暈開一點；
+   * 自己選起來的是強調色，外面再包一圈底色，壓在什麼顏色的圖上都看得清楚
+   */
+  private rings(level: Level, list: number[], look: Look, zoom: number, density: number, layer: number) {
+    const { gl, pieces } = this
+    const edge = list.filter((p) => pieces[p * STRIDE + RING] !== -1 && pieces[p * STRIDE + EDGES] !== 15)
+    if (!edge.length) return
+    const held = edge.filter((p) => pieces[p * STRIDE + RING] >= 0)
+    const chosen = edge.filter((p) => pieces[p * STRIDE + RING] === CHOSEN)
     const { id, at } = this.programs.halo
     const line = Math.min(0.09, Math.max(0.022, (2.2 * density) / zoom))
     gl.useProgram(id)
     // 跟著片一起浮起來
-    gl.uniform2f(at.uShift, -0.003, -0.012)
+    gl.uniform4f(at.uShift, 0, 0, ...RISE)
     gl.uniform1f(at.uBehind, layer / 2)
     gl.uniform1f(at.uLiftFade, 0)
-    gl.uniform2f(at.uUse, 1, 0)
-    for (const [wide, alpha, soft] of [
-      [line * 3.2, 0.5, 1],
-      [line, 1, 0],
-    ]) {
+    const draw = (who: number[], wide: number, soft: number, color: Rgb | null, alpha: number) => {
+      gl.uniform2f(at.uUse, color ? 0 : 1, 0)
       gl.uniform2f(at.uWide, wide, 0)
-      gl.uniform4f(at.uTint, 0, 0, 0, alpha)
+      gl.uniform4f(at.uTint, ...(color ?? look.pick), alpha)
       gl.uniform1f(at.uSoft, soft)
-      this.drawPieces(level.halo, held)
+      this.drawPieces(level.halo, who)
     }
+    draw(held, line * 3.2, 1, null, 0.5)
+    draw(held, line, 0, null, 1)
+    draw(chosen, line * 2, 0, look.tip, 1)
+    draw(chosen, line * 1.25, 0, look.pick, 1)
   }
 
   private castSoft(level: Level, list: number[], look: Look, zoom: number, width: number, height: number) {
@@ -333,7 +346,7 @@ export class Painter {
     const { halo, blur, cast } = this.programs
     gl.useProgram(halo.id)
     gl.uniform2f(halo.at.uWide, 0, 0)
-    gl.uniform2f(halo.at.uShift, 0.028, 0.052)
+    gl.uniform4f(halo.at.uShift, 0.028, 0.052, 0.056, 0.104)
     gl.uniform1f(halo.at.uBehind, 0)
     gl.uniform2f(halo.at.uUse, 0, 1)
     gl.uniform1f(halo.at.uSoft, 0)

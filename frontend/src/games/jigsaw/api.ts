@@ -1,7 +1,7 @@
 /** 拼圖的 HTTP 介面（後端見 `backend/src/jigsaw.rs`）；拼的時候走 WebSocket，見 `link.ts` */
 
 import { api, ApiError } from '../../api'
-import type { Grid } from './cut'
+import type { Grid, Shape } from './cut'
 import type { Summary } from './types'
 
 const BASE = '/games/jigsaw'
@@ -16,10 +16,10 @@ export const removePuzzle = (id: string, key?: string) =>
   api<void>(`${BASE}/${encodeURIComponent(id)}`, { method: 'DELETE', headers: key ? { 'x-jigsaw-key': key } : {} })
 
 /** 上傳要看得到進度，fetch 做不到，用 XMLHttpRequest */
-export function createPuzzle(picture: Blob, title: string, { cols, rows }: Grid, onProgress: (done: number) => void) {
+export function createPuzzle(picture: Blob, title: string, { cols, rows }: Grid, shape: Shape, onProgress: (done: number) => void) {
   return new Promise<{ id: string; key: string }>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', `/api${BASE}?${new URLSearchParams({ title, cols: String(cols), rows: String(rows) })}`)
+    xhr.open('POST', `/api${BASE}?${new URLSearchParams({ title, cols: String(cols), rows: String(rows), shape })}`)
     xhr.setRequestHeader('Content-Type', picture.type)
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total)
     xhr.onload = () => {
